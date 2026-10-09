@@ -44,6 +44,7 @@ const shared = ['data.jsx', 'firebase-config.js', 'firebase-init.js'];
 [
   'index.html', 'app.jsx', 'md.jsx', 'tweaks-panel.jsx', 'styles.css', 'shared-schema.js', 'assets',
   'google328d5e92062bd713.html',
+  '.well-known',                // Discord domain verification (/.well-known/discord)
   // Crawler / agent surface. These MUST be real files: Firebase Hosting matches
   // static files before rewrites, so shipping them is what stops the SPA
   // catch-all from answering /robots.txt with the HTML shell at HTTP 200.
