@@ -3,7 +3,7 @@
     {
       "target": "amritdash",
       "public": "dist/site",
-      "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+      "ignore": ["firebase.json", "**/.DS_Store", "**/.git*", "**/node_modules/**"],
       "headers": [
         {
           "source": "**/*.@(js|css)",
@@ -20,6 +20,10 @@
         {
           "source": "**/*.@(svg|jpg|jpeg|png|webp|avif|gif|ico|woff2)",
           "headers": [{ "key": "Cache-Control", "value": "public, max-age=86400, stale-while-revalidate=604800" }]
+        },
+        {
+          "source": "/.well-known/discord",
+          "headers": [{ "key": "Content-Type", "value": "text/plain; charset=utf-8" }]
         },
         {
           "source": "/@(robots.txt|sitemap.xml|llms.txt)",
