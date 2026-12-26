@@ -3,7 +3,7 @@
 
 const { createGithubClient, githubError } = require('./github-client');
 const { matchRepo, parseRepoUrl } = require('./repo-identity');
-const { collectImages, deleteImages, pickRoles } = require('./repo-images');
+const { collectImages, deleteImages } = require('./repo-images');
 const { draftProject, mergeLinks } = require('./drafter');
 const { createLedger } = require('./ledger');
 
@@ -87,6 +87,13 @@ function earlierResult({ entry, item, site, itemId, changeKey, force }) {
   return result(settled === 'rejected' ? 'rejected-before' : 'known', { itemId: item ? itemId : null });
 }
 
+// The project a draft would change keeps the pictures it has.
+function keepPictures({ proposal, unsure }, target) {
+  const kept = ['image', 'gallery'].filter((slot) => target[slot]);
+  for (const slot of kept) proposal[slot] = target[slot];
+  return unsure.filter((field) => !kept.includes(field));
+}
+
 // Drafts a claimed repository and saves the item. If that fails, or the repository became a
 // project meanwhile, the claim is released and the images stored here are deleted.
 // `previous` is the item being replaced, if any.
@@ -108,17 +115,19 @@ async function draftClaimed(deps, {
     }
     const readme = await client.getReadme(repo.fullName);
     const languages = await client.getLanguages(repo.fullName);
-    // A change keeps the images its project has.
-    if (!changeKey) {
-      images = await collectImages({
+    let candidates = [];
+    // A change looks for images only when its project has no thumbnail.
+    if (!changeKey || !target.image) {
+      ({ images, candidates } = await collectImages({
         client, repo, readme, itemId, bucket, fetchImpl: deps.fetchImpl, max: maxImages, deadline,
-      });
+      }));
     }
-    const { proposal, unsure, failed } = await draftProject({
-      repo, readme, languages, guidance, expertise: site.expertise, examples: site.examples,
+    const drafted = await draftProject({
+      repo, readme, languages, guidance, candidates, expertise: site.expertise, examples: site.examples,
       existing: changeKey ? target : null, generateDraft: deps.generateDraft,
     });
-    if (!changeKey) Object.assign(proposal, pickRoles(images));
+    const { proposal, failed } = drafted;
+    const unsure = target ? keepPictures(drafted, target) : drafted.unsure;
     // Accepting the links must not drop the ones the project already has.
     if (target && !changeKey) proposal.links = mergeLinks(target.links, proposal.links);
 

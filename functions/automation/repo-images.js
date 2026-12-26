@@ -9,12 +9,22 @@ const { sniffImage } = require('../agent/multimodal');
 const PREFIX = 'public/review/';
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
+const MAX_IMAGES = 8; // offered per repository
 const MAX_ATTEMPTS = 20; // addresses tried per source (README, folders)
+const LOGO_ATTEMPTS = 4; // of the folder attempts
+const MAX_LOGOS = 2; // taken from folders
 const MAX_HELD = 64 * 1024 * 1024; // bytes kept in memory before storing
 const TIMEOUT_MS = 15000; // one download, redirects and body included
 const TOTAL_MS = 60000; // all downloads for one repository
 const WIDE = 400; // pixels; anything narrower is only good as a thumbnail
 const MAX_README = 300000; // characters searched for images
+
+// What is sent to the model. With base64 on top, 12 MB fits in the smallest documented
+// request limit (Gemini, 20 MB). Claude refuses sides over 8000 pixels. Gemini takes no GIF
+// and OpenAI no animated one, so none is sent.
+const MAX_SENT_EACH = 4 * 1024 * 1024;
+const MAX_SENT = 12 * 1024 * 1024;
+const MAX_SENT_SIDE = 8000;
 
 const RAW_HOST = 'raw.githubusercontent.com';
 const IMAGE_HOSTS = new Set([
@@ -37,6 +47,7 @@ const IMAGE = new RegExp(
 );
 const DEFINITION = /^ {0,3}\[([^[\]]{1,200})\]:\s{0,20}(?:<([^<>\n]{1,2000})>|(\S{1,2000}))/gm;
 const SRC = /(?:^|["'\s])src\s{0,20}=\s{0,20}(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i;
+const ALT_ATTRIBUTE = /(?:^|["'\s])alt\s{0,20}=\s{0,20}(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i;
 
 // Blanks code and HTML comments in one pass, so neither can hide what follows the other.
 function visibleText(text) {
@@ -78,6 +89,12 @@ function visibleText(text) {
 const labelKey = (label) => label.trim().replace(/\s+/g, ' ').toLowerCase();
 const unescape = (target) => target.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
+function attribute(attributes, pattern) {
+  const found = pattern.exec(attributes);
+  return found ? found[1] ?? found[2] ?? found[3] : '';
+}
+
+// -> [{ target, alt }]
 function imageTargets(readme) {
   const text = visibleText(readme);
   const definitions = new Map();
@@ -86,13 +103,10 @@ function imageTargets(readme) {
     if (!definitions.has(key)) definitions.set(key, unescape(angled || plain));
   }
   return [...text.matchAll(IMAGE)].map(([, alt, angled, plain, label, attributes]) => {
-    if (attributes !== undefined) {
-      const src = SRC.exec(attributes);
-      return src && (src[1] ?? src[2] ?? src[3]);
-    }
+    if (attributes !== undefined) return { target: attribute(attributes, SRC), alt: attribute(attributes, ALT_ATTRIBUTE) };
     const target = angled || plain;
-    return target ? unescape(target) : definitions.get(labelKey(label || alt));
-  }).filter(Boolean).map((target) => target.trim().replace(/&amp;/gi, '&'));
+    return { target: target ? unescape(target) : definitions.get(labelKey(label || alt)), alt };
+  }).filter(({ target }) => target).map(({ target, alt }) => ({ target: target.trim().replace(/&amp;/gi, '&'), alt }));
 }
 
 function decode(text) {
@@ -146,11 +160,17 @@ function toImageUrl(target, { readmePath, fullName, ref }) {
   return file ? `https://${RAW_HOST}/${file[1]}/${file[2]}` : url.href;
 }
 
-function readmeImageUrls({ text, readmePath, fullName, ref }) {
-  const found = imageTargets(String(text || '').slice(0, MAX_README))
-    .map((target) => toImageUrl(target, { readmePath, fullName, ref }));
-  return [...new Set(found.filter(Boolean))];
+// -> [{ address, alt }], each address once
+function readmeImages({ text, readmePath, fullName, ref }) {
+  const found = new Map();
+  for (const { target, alt } of imageTargets(String(text || '').slice(0, MAX_README))) {
+    const address = toImageUrl(target, { readmePath, fullName, ref });
+    if (address && !found.has(address)) found.set(address, { address, alt });
+  }
+  return [...found.values()];
 }
+
+const readmeImageUrls = (readme) => readmeImages(readme).map(({ address }) => address);
 
 /* ---------- folders ---------- */
 
@@ -161,34 +181,72 @@ const IGNORED = new Set([
   'test', 'tests', '__tests__', 'spec', 'testdata', '__snapshots__', 'fixtures', '__fixtures__',
 ]);
 
+const LOGO_NAME = /logo|icon/i;
+const SHOT_NAME = /banner|cover|og-image|social-preview|hero|thumbnail/;
+
+// The lowest rank is tried first. Icon folders come last: they can hold more files than
+// there are attempts. undefined when neither the name nor a folder says anything.
+function shotRank(name, folders, inIconFolder) {
+  const isShot = name.includes('screenshot');
+  const folder = FOLDERS.findIndex((one) => folders.includes(one));
+  if (!isShot && folder < 0 && !SHOT_NAME.test(name)) return undefined;
+  if (inIconFolder) return 9;
+  if (isShot) return 0;
+  if (folder === 0) return 1;
+  return SHOT_NAME.test(name) ? 2 : 2 + folder;
+}
+
+// Keeps the largest of files that differ only in the size in their name, such as
+// icon-192.png and icon-512.png.
+function largestOfEachSet(logos) {
+  const sets = new Map();
+  for (const logo of logos) {
+    const key = logo.path.toLowerCase().replace(/[^/]+$/, (name) => name.replace(/[-_@]?\d+(?:x\d+)?x?/g, ''));
+    const best = sets.get(key);
+    // Without a size in both names, the larger file is the better guess.
+    const by = best && best.pixels && logo.pixels && best.pixels !== logo.pixels ? 'pixels' : 'size';
+    if (!best || logo[by] > best[by]) sets.set(key, logo);
+  }
+  return [...sets.values()];
+}
+
+// -> { logos, shots }: paths of images that could be a logo and of the others, best first
 function folderImagePaths(files) {
-  const ranked = [];
+  const logos = [];
+  const shots = [];
   for (const { path, size } of files) {
     const folders = path.toLowerCase().split('/');
     const name = folders.pop();
     if (!/\.(png|jpe?g|gif|webp)$/.test(name) || size > MAX_BYTES) continue;
     if (folders.some((folder) => IGNORED.has(folder))) continue;
-    // A name with "screenshot" comes first in any folder, then FOLDERS in order. Icon
-    // folders come last: they can hold more files than there are attempts.
-    const isShot = name.includes('screenshot');
-    const folderRank = FOLDERS.findIndex((folder) => folders.includes(folder));
-    if (!isShot && folderRank < 0) continue;
-    const isIcon = folders.some((folder) => folder === 'icon' || folder === 'icons');
-    ranked.push({ path, rank: isIcon ? FOLDERS.length : isShot ? -1 : folderRank });
+    const inIconFolder = folders.some((folder) => folder === 'icon' || folder === 'icons');
+    if (LOGO_NAME.test(name) && !name.includes('screenshot') && !SHOT_NAME.test(name)) {
+      const rank = inIconFolder ? 3 : name.includes('favicon') ? 2 : name.includes('logo') ? 0 : 1;
+      const pixels = Math.max(0, ...(name.match(/\d+/g) || []).map(Number));
+      logos.push({ path, size, rank, pixels, depth: folders.length });
+    } else {
+      const rank = shotRank(name, folders, inIconFolder);
+      if (rank !== undefined) shots.push({ path, rank });
+    }
   }
-  return ranked.sort((a, b) => a.rank - b.rank).map(({ path }) => path);
+  const paths = (list) => list.map(({ path }) => path);
+  return {
+    // The project's own logo is mostly near the root, with a short name.
+    logos: paths(largestOfEachSet(logos).sort((a, b) => a.rank - b.rank || a.depth - b.depth || a.path.length - b.path.length)),
+    shots: paths(shots.sort((a, b) => a.rank - b.rank)),
+  };
 }
 
 /* ---------- roles ---------- */
+
+const isLogo = ({ name, width, height }) => LOGO_NAME.test(name) && Math.max(width, height) <= 1.25 * Math.min(width, height);
 
 // -> addresses for a project's `image` and `gallery`; '' where nothing fits.
 function pickRoles(images) {
   const wide = images.filter(({ width }) => width >= WIDE);
   const gallery = wide.find(({ width, height }) => width > height) || wide[0];
-  const logo = images.find(({ name, width, height }) => /logo|icon/i.test(name)
-    && Math.max(width, height) <= 1.25 * Math.min(width, height));
   const [largest] = [...images].sort((a, b) => b.width * b.height - a.width * a.height);
-  const image = logo || gallery || largest;
+  const image = images.find(isLogo) || gallery || largest;
   return { image: image ? image.url : '', gallery: gallery ? gallery.url : '' };
 }
 
@@ -284,37 +342,55 @@ async function listFiles(client, fullName, ref) {
   }
 }
 
-// README images first. Folder images are added when no README image is wide enough for
-// the gallery. Images that cannot be used are skipped. `files` is what client.listFiles
-// returned; leave it out and the list is fetched only if needed. Nothing is fetched after
+// -> the images that are sent to the model, the smallest first until the total is reached
+function sendable(images) {
+  let total = 0;
+  return new Set([...images].sort((a, b) => a.buffer.length - b.buffer.length).filter(({ ext, width, height, buffer }) => {
+    if (ext === 'gif' || buffer.length > MAX_SENT_EACH || Math.max(width, height) > MAX_SENT_SIDE) return false;
+    total += buffer.length;
+    return total <= MAX_SENT;
+  }));
+}
+
+// At most `max` images: README images first, then a place for a logo from the folders, then
+// other folder images. Images that cannot be used are skipped. `files` is what
+// client.listFiles returned; leave it out and the list is fetched. Nothing is fetched after
 // `deadline` (milliseconds since 1970); what was found by then is stored and returned.
+// -> { images, candidates }: `images` is for the review item. `candidates` are the same
+// images for the model, with `alt` (README text or '') and `picture`: { mime, data } in
+// base64, or null when the image is not to be sent.
 async function collectImages({
-  client, repo, readme, files, itemId, max = 6, fetchImpl, bucket,
+  client, repo, readme, files, itemId, max = MAX_IMAGES, fetchImpl, bucket,
   timeoutMs = TIMEOUT_MS, maxHeldBytes = MAX_HELD, deadline = Date.now() + TOTAL_MS,
 }) {
   if (typeof itemId !== 'string' || !/^[\w-]+$/.test(itemId)) throw new Error('not a valid item ID');
   const endsAt = Math.floor(deadline); // AbortSignal.timeout refuses fractions
   const { fullName, defaultBranch: ref } = repo;
   const seen = new Set(); // content hashes
+  const tried = new Set(); // addresses
   let held = 0;
   // Too narrow for the gallery. These must not crowd out better images.
   const isMinor = ({ width }) => width < WIDE;
 
-  // Downloads until `max` images that are not minor are found, plus at most `max` minor ones.
-  async function find(addresses, source) {
+  // Downloads until `wide` images that are not minor are found, plus at most `max` minor
+  // ones, and no more than `total` together.
+  async function find(listed, source, {
+    wide = max, total = Infinity, attempts = MAX_ATTEMPTS, heldLimit = maxHeldBytes, stopAfter = 3 * timeoutMs,
+  } = {}) {
     let minor = 0;
     const found = [];
-    // Stalled README links leave the folders some time.
-    const stopAt = Math.min(endsAt, Date.now() + 3 * timeoutMs);
-    const candidates = addresses.filter((address) => isAllowed(new URL(address))).slice(0, MAX_ATTEMPTS);
-    for (const address of candidates) {
-      if (found.length - minor >= max || Date.now() >= stopAt) break;
+    // Stalled links leave the next source some time.
+    const stopAt = Math.min(endsAt, Date.now() + stopAfter);
+    const usable = listed.filter(({ address }) => !tried.has(address) && isAllowed(new URL(address))).slice(0, attempts);
+    for (const { address, alt } of usable) {
+      if (found.length - minor >= wide || found.length >= total || Date.now() >= stopAt) break;
+      tried.add(address);
       try {
         const buffer = await download(fetchImpl, address, Math.min(timeoutMs, stopAt - Date.now() + 1));
         const name = decode(new URL(address).pathname).split('/').pop();
-        const image = { ...inspect(buffer), buffer, name, source };
+        const image = { ...inspect(buffer), buffer, name, source, alt };
         const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-        if (seen.has(hash) || held + buffer.length > maxHeldBytes) continue;
+        if (seen.has(hash) || held + buffer.length > heldLimit) continue;
         if (isMinor(image)) {
           if (minor >= max) continue;
           minor += 1;
@@ -329,34 +405,47 @@ async function collectImages({
     return found;
   }
 
+  // The README leaves memory for a logo.
   const found = readme
-    ? await find(readmeImageUrls({ text: readme.text, readmePath: readme.path, fullName, ref }), 'readme')
+    ? await find(readmeImages({ text: readme.text, readmePath: readme.path, fullName, ref }), 'readme', { heldLimit: maxHeldBytes * 7 / 8 })
     : [];
-  if (found.every(isMinor) && Date.now() < endsAt) {
-    const listed = files || await listFiles(client, fullName, ref);
-    const addresses = folderImagePaths(listed).map((path) => rawUrl(fullName, ref, path)).filter(Boolean);
-    found.push(...await find(addresses, 'folder'));
+  let logos = [];
+  if (Date.now() < endsAt) {
+    const { logos: logoPaths, shots } = folderImagePaths(files || await listFiles(client, fullName, ref));
+    const addresses = (paths) => paths.map((path) => ({ address: rawUrl(fullName, ref, path), alt: '' })).filter(({ address }) => address);
+    logos = await find(addresses(logoPaths), 'folder', { total: MAX_LOGOS, attempts: LOGO_ATTEMPTS, stopAfter: timeoutMs });
+    const wide = max - found.filter((image) => !isMinor(image)).length;
+    found.push(...logos, ...await find(addresses(shots), 'folder', { wide, attempts: MAX_ATTEMPTS - LOGO_ATTEMPTS }));
   }
 
-  // The others are sure of half the places, or as many as they can fill.
-  const others = found.filter((image) => !isMinor(image)).length;
-  let minorLeft = max - Math.min(others, Math.ceil(max / 2));
-  const chosen = found.filter((image) => {
+  // One logo is sure of a place, unless `max` is 1. Of the other places, images that
+  // are not minor are sure of half, or as many as they can fill.
+  const logo = max > 1 && ([...logos, ...found].find(isLogo) || logos[0]);
+  const others = found.filter((image) => image !== logo);
+  const places = logo ? max - 1 : max;
+  let minorLeft = places - Math.min(others.filter((image) => !isMinor(image)).length, Math.ceil(places / 2));
+  const chosen = new Set(others.filter((image) => {
     if (!isMinor(image)) return true;
     minorLeft -= 1;
     return minorLeft >= 0;
-  }).slice(0, max);
+  }).slice(0, places));
 
-  const images = [];
-  for (const image of chosen) {
-    const { name, width, height, source } = image;
+  const stored = [];
+  for (const image of found.filter((one) => one === logo || chosen.has(one))) {
     try {
-      images.push({ ...await store(bucket, itemId, image.buffer, image), name, width, height, source });
+      stored.push({ ...image, ...await store(bucket, itemId, image.buffer, image) });
     } catch (error) {
       logFailure('saving an image', error);
     }
   }
-  return images;
+  const sent = sendable(stored);
+  return {
+    images: stored.map(({ url, path, name, width, height, source }) => ({ url, path, name, width, height, source })),
+    candidates: stored.map((image) => {
+      const { url, name, width, height, source, alt, mime, buffer } = image;
+      return { url, name, width, height, source, alt, picture: sent.has(image) ? { mime, data: buffer.toString('base64') } : null };
+    }),
+  };
 }
 
 // Deletes review copies whose address is not in `keepUrls`. Failures are logged, not thrown.

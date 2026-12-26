@@ -29,7 +29,7 @@ beforeEach(async () => {
   clock = T0;
   logs = [];
   world = {
-    repos: { 'octo/demo': repo() }, readme: '![shot](shot.png)', asked: [], prompts: [], capCalls: 0, capOk: true,
+    repos: { 'octo/demo': repo() }, readme: '![shot](shot.png)', files: [], asked: [], prompts: [], capCalls: 0, capOk: true,
     answer: async () => JSON.stringify(ANSWER), images: { [`${RAW}/shot.png`]: png(800, 500) }, saved: new Map(), deleted: [],
   };
   for (const name of ['github_repos', 'review_items', 'content']) await db.recursiveDelete(db.collection(name));
@@ -73,7 +73,7 @@ const client = {
     return world.readme === null ? null : { path: 'README.md', text: world.readme };
   },
   getLanguages: async () => ['JavaScript'],
-  listFiles: async () => [],
+  listFiles: async () => world.files,
 };
 
 const deps = () => ({
@@ -168,6 +168,59 @@ test('maxImages, guidance and the deadline are passed on', async () => {
   const late = repo({ repoId: 43, fullName: 'octo/late', name: 'late' });
   await run({ repo: late, deadline: Date.now() - 1 });
   assert.deepEqual((await item('repo_43')).flags, ['needs-images']);
+});
+
+test('the model chooses the thumbnail and the gallery picture', async () => {
+  world.files = [{ path: 'public/logo.png', size: 9 }];
+  world.images[`${RAW}/public/logo.png`] = png(512, 512);
+  world.answer = async ({ images }) => JSON.stringify({ ...ANSWER, image: 1, gallery: images.length });
+  await run();
+  const saved = await item();
+  const [shot, logo] = saved.images;
+  assert.deepEqual([shot.name, logo.name], ['shot.png', 'logo.png']);
+  assert.deepEqual([saved.proposal.image, saved.proposal.gallery, saved.flags], [shot.url, logo.url, []]);
+  assert.deepEqual(world.prompts[0].images.map(({ data }) => data), [png(800, 500), png(512, 512)].map((b) => b.toString('base64')));
+  for (const image of saved.images) assert.deepEqual(Object.keys(image).sort(), ['height', 'name', 'path', 'source', 'url', 'width']);
+  // Drafting again chooses again.
+  world.answer = async () => JSON.stringify({ ...ANSWER, image: 2, gallery: 1 });
+  await again();
+  const second = await item();
+  assert.deepEqual([second.proposal.image, second.proposal.gallery], [second.images[1].url, second.images[0].url]);
+});
+
+test('when the model wants no picture, the owner chooses from the images', async () => {
+  world.answer = async () => JSON.stringify({ ...ANSWER, image: null, gallery: null });
+  await run();
+  const saved = await item();
+  assert.deepEqual([saved.proposal.image, saved.flags, saved.unsure, saved.images.length], ['', ['needs-images'], ['cat', 'image'], 1]);
+});
+
+test('a second try without pictures costs one turn of the cap', async () => {
+  world.answer = async ({ images }) => {
+    if (images) throw new Error('no pictures please');
+    return JSON.stringify({ ...ANSWER, image: 1 });
+  };
+  await run();
+  assert.deepEqual([world.prompts.length, world.capCalls, (await item()).flags], [2, 1, []]);
+});
+
+test('an update keeps the images its project has and fills missing ones, never ticked', async () => {
+  const drafted = async (over, change = null) => {
+    for (const name of ['github_repos', 'review_items']) await db.recursiveDelete(db.collection(name));
+    await site({ draft: [project({ id: 'mine', title: 'Demo', ...over })] });
+    await run({ change });
+    return item(change ? 'repo_42_abc' : 'repo_42');
+  };
+  world.answer = async () => JSON.stringify({ ...ANSWER, image: null, gallery: 1 });
+  const kept = await drafted({});
+  assert.deepEqual([kept.kind, kept.proposal.image, kept.proposal.gallery, kept.unsure, kept.flags], ['update', 'i', 'g', ['cat'], []]);
+  world.answer = async () => JSON.stringify({ ...ANSWER, image: 1, gallery: 1 });
+  for (const change of [null, { projectId: 'mine', changeKey: 'abc' }]) {
+    const filled = await drafted({ image: '', gallery: 'g' }, change);
+    assert.deepEqual([filled.proposal.image, filled.proposal.gallery, filled.flags], [filled.images[0].url, 'g', []]);
+    assert.ok(!filled.acceptFields.includes('image') && !filled.acceptFields.includes('gallery'));
+  }
+  assert.deepEqual((await drafted({}, { projectId: 'mine', changeKey: 'abc' })).images, []);
 });
 
 /* ---------- simultaneous calls and failures ---------- */

@@ -72,7 +72,7 @@ Steps in version one:
 | `github.findRepos` | accounts, relationship (owner, collaborator, organisation member), include forks (default no), include archived (default no), name contains, topics, pushed within N days |
 | `github.findProjectChanges` | none; checks repositories already linked to projects for a changed description, homepage or new release |
 | `filter.known` | none; always required after a find step. For new repositories it drops anything already handled. For project changes it drops changes already proposed or rejected |
-| `images.collect` | maximum candidates (default 6) |
+| `images.collect` | maximum candidates (default 8) |
 | `ai.draftProject` | extra writing guidance (optional text) |
 | `review.submit` | none; always the last step |
 
@@ -110,15 +110,19 @@ First run: older public, non-fork repositories that are not on the site do appea
 
 ### Images
 
+Up to 8 candidates per repository, and none are generated:
+
 1. Images shown in the README, in order.
-2. Otherwise, images in folders such as `screenshots`, `images`, `docs`, `assets` or `media`, preferring filenames that contain "screenshot".
-3. Otherwise the item is flagged **Needs images**.
+2. A logo or app icon from the repository's folders, which is sure of a place.
+3. Images in folders such as `screenshots`, `images`, `docs`, `assets` or `media`, and in any folder those with a telling name such as "screenshot", "banner", "cover" or "hero".
+
+The drafting model sees the candidates and chooses the thumbnail and the large picture. Without a valid answer, fixed rules choose. If no candidate exists, or the model finds none fitting, the item is flagged **Needs images**. Items that update a project keep the images it has.
 
 Badges, SVGs and images narrower than 400 pixels are ignored as gallery candidates; a smaller logo or app icon may be offered as the thumbnail. Downloads are accepted only from GitHub's own hosts, with size and type checks, and redirects are re-checked against the same list. Candidates are copied into the portfolio's storage so projects do not break when a repository changes. Unused copies are deleted when an item is approved or rejected.
 
 ### AI drafting
 
-The model receives repository facts, languages, up to 12,000 characters of README, the list of allowed skills, and three existing projects as style examples. Repository text is marked as untrusted. The call has **no tools**, and its JSON answer is validated:
+The model receives repository facts, languages, up to 12,000 characters of README, the list of allowed skills, and three existing projects as style examples. Repository text is marked as untrusted. The candidate images go along in the same call; if that call fails, other than by a timeout, it is made once more with only their names and sizes. The call has **no tools**, and its JSON answer is validated:
 
 - Skills must exist in the Expertise section.
 - Links are never taken from the model. The server builds them from the repository URL and its homepage.
@@ -147,7 +151,7 @@ Opened item:
 - Every field can be edited before approval, and edits are saved.
 - An update card shows each changed field as old and new, with a tick per field, and offers "Not the same, make it a new project".
 - Collaborator repositories show the relationship and an optional "your role" line that can be added to the description. It never blocks approval.
-- Title, description and thumbnail are required, because the public site has no fallback for a missing thumbnail. An item without images offers upload, or generation with the existing image tool when Amrit clicks it. An empty gallery image uses the thumbnail.
+- Title, description and thumbnail are required, because the public site has no fallback for a missing thumbnail. An item without images offers upload. An empty gallery image uses the thumbnail.
 - **Approve adds the project to the draft only**, at the top of Projects. A notice then says it is ready and how many other unpublished changes the existing Publish button would also send. Publishing remains a separate click.
 - **Undo approval** removes just that project (or restores just the changed fields) and returns the item to Pending. It does not use the agent's whole-draft undo.
 - Approving works while the admin is open: unsaved edits are saved first, and if the draft changed underneath, the server retries on the fresh copy.

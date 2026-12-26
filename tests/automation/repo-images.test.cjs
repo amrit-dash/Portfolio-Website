@@ -70,12 +70,12 @@ function fakeBucket({ failSave = () => false, failDelete = () => false } = {}) {
 
 async function collect({ readme = '', routes = {}, files = [], bucket = fakeBucket(), ...rest }) {
   const net = web(routes);
-  const images = await collectImages({
+  const { images, candidates } = await collectImages({
     repo: REPO, itemId: 'repo_42', max: 6, bucket, files, fetchImpl: net.fetchImpl,
     readme: readme === null ? null : { path: 'README.md', text: readme },
     ...rest,
   });
-  return { images, bucket, ...net, names: images.map((i) => i.name) };
+  return { images, candidates, bucket, ...net, names: images.map((i) => i.name) };
 }
 
 async function quietly(t, run) {
@@ -198,29 +198,58 @@ test('a hostile README is read in reasonable time', () => {
 
 /* ---------- folders ---------- */
 
+const listed = (paths) => folderImagePaths(paths.map((path) => (typeof path === 'string' ? { path, size: 1 } : path)));
+
 test('folder images: screenshots by name first, then by folder', () => {
-  const paths = [
+  assert.deepEqual(listed([
     'media/m.png', 'assets/z.webp', 'docs/d.gif', 'web/images/i.jpeg', 'Screenshots/s.JPG',
     'src/App-Screenshot.png', 'docs/screenshot-2.png', 'src/other.png', 'docs/readme.md', 'images/logo.svg', 'images',
-  ];
-  assert.deepEqual(folderImagePaths(paths.map((path) => ({ path, size: 1 }))), [
-    'src/App-Screenshot.png', 'docs/screenshot-2.png', 'Screenshots/s.JPG', 'web/images/i.jpeg',
-    'docs/d.gif', 'assets/z.webp', 'media/m.png',
+  ]), {
+    logos: [],
+    shots: [
+      'src/App-Screenshot.png', 'docs/screenshot-2.png', 'Screenshots/s.JPG', 'web/images/i.jpeg',
+      'docs/d.gif', 'assets/z.webp', 'media/m.png',
+    ],
+  });
+});
+
+test('folder images: telling names count in any folder', () => {
+  const shots = ['banner.png', 'public/og-image.png', 'app/cover.jpg', 'src/Hero.webp', 'x/social-preview.png', 'x/thumbnail.png', 'logo-banner.png'];
+  assert.deepEqual(listed(['docs/a.png', ...shots, 'public/other.png', 'screenshots/s.png']), {
+    logos: [], shots: ['screenshots/s.png', ...shots, 'docs/a.png'],
+  });
+  assert.deepEqual(listed(['logo.png', 'public/App-Logo.png', 'dist/logo.png', 'node_modules/x/logo.png', 'logo.svg']).logos, ['logo.png', 'public/App-Logo.png']);
+});
+
+test('folder images: one file for each set of icon sizes, favicons and icon folders last', () => {
+  const { logos, shots } = listed([
+    'public/favicon-16x16.png', 'public/favicon-32x32.png', 'public/icon-512.png', 'public/icon-192.png', 'public/icon-1024x1024.png',
+    'ios/AppIcon.appiconset/Icon-App-20x20@3x.png', 'ios/AppIcon.appiconset/Icon-App-60x60@2x.png',
+    'assets/icons/home-icon.png', 'src/ui/search-icon.png', 'src/ui/icon.png', { path: 'web/logo.png', size: 5 },
+    'screenshot-1.png', 'screenshot-2.png',
   ]);
+  assert.deepEqual(logos, [
+    'web/logo.png', 'public/icon-1024x1024.png', 'src/ui/icon.png', 'src/ui/search-icon.png', 'ios/AppIcon.appiconset/Icon-App-60x60@2x.png',
+    'public/favicon-32x32.png', 'assets/icons/home-icon.png',
+  ]);
+  assert.deepEqual(shots, ['screenshot-1.png', 'screenshot-2.png']);
+  // Without a size in one of the names, the larger file wins.
+  const pair = (size) => listed([{ path: 'public/logo192.png', size: 20 }, { path: 'public/logo.png', size }]).logos;
+  assert.deepEqual([pair(90), pair(5)], [['public/logo.png'], ['public/logo192.png']]);
 });
 
 test('folder images: icon folders come last', () => {
-  assert.deepEqual(folderImagePaths(['assets/icons/screenshot.png', 'docs/Icon/a.png', 'media/m.png', 'assets/icon.png']
-    .map((path) => ({ path, size: 1 }))), ['assets/icon.png', 'media/m.png', 'assets/icons/screenshot.png', 'docs/Icon/a.png']);
+  assert.deepEqual(listed(['assets/icons/screenshot.png', 'docs/Icon/a.png', 'media/m.png', 'assets/b.png']).shots, [
+    'assets/b.png', 'media/m.png', 'assets/icons/screenshot.png', 'docs/Icon/a.png',
+  ]);
 });
 
 test('folder images: vendored, build and test folders are ignored at any depth', () => {
   const skipped = ['node_modules', 'test', 'tests', '__tests__', 'fixtures', 'vendor', 'dist', 'build', 'Pods', '.next', 'target'];
-  assert.deepEqual(folderImagePaths(skipped.flatMap((d) => [
-    { path: `${d}/images/screenshot.png`, size: 1 }, { path: `docs/${d}/a.png`, size: 1 },
-  ])), []);
-  assert.deepEqual(folderImagePaths([{ path: 'docs/test.png', size: 1 }]), ['docs/test.png']);
-  assert.deepEqual(folderImagePaths([{ path: 'docs/huge.png', size: 9 * 1024 * 1024 }]), []);
+  const nothing = { logos: [], shots: [] };
+  assert.deepEqual(listed(skipped.flatMap((d) => [`${d}/images/screenshot.png`, `docs/${d}/a.png`, `${d}/logo.png`])), nothing);
+  assert.deepEqual(listed(['docs/test.png']).shots, ['docs/test.png']);
+  assert.deepEqual(listed([{ path: 'docs/huge.png', size: 9 * 1024 * 1024 }]), nothing);
 });
 
 /* ---------- roles ---------- */
@@ -418,15 +447,59 @@ test('stops at max images and gives up after a run of dead links', async () => {
   assert.deepEqual(fallback.names, ['a.png']);
 });
 
-test('folder images are used only when the README gives none', async () => {
+test('README images come first and folder images fill the places left', async () => {
   const files = [{ path: 'docs/my shot#1.png', size: 9 }];
   const routes = { [`${RAW}/docs/my%20shot%231.png`]: png(), [`${RAW}/a.png`]: png(640, 480) };
-  const readmeWins = await collect({ readme: '![x](a.png)', files, routes });
-  assert.deepEqual(readmeWins.images.map((i) => [i.name, i.source]), [['a.png', 'readme']]);
+  const both = await collect({ readme: '![x](a.png)', files, routes });
+  assert.deepEqual(both.images.map((i) => [i.name, i.source]), [['a.png', 'readme'], ['my shot#1.png', 'folder']]);
   for (const readme of [null, '# No images', '![x](dead.png)']) {
     const { images } = await collect({ readme, files, routes });
     assert.deepEqual(images.map((i) => [i.name, i.source]), [['my shot#1.png', 'folder']]);
   }
+});
+
+test('a logo in public/ is found although the README is full of screenshots', async () => {
+  const shots = Array.from({ length: 10 }, (_, i) => `s${i}.png`);
+  const paths = ['public/logo192.png', 'public/logo512.png', ...Array.from({ length: 30 }, (_, i) => `src/ui/a${i}x-icon.png`), 'docs/late.png'];
+  const { names, images, asked } = await collect({
+    max: undefined, readme: shots.map((n) => `![x](${n})`).join(''), files: paths.map((path) => ({ path, size: 9 })),
+    routes: Object.fromEntries([...shots, ...paths].map((n) => [`${RAW}/${n}`, n.startsWith('s') && !n.includes('/') ? png(1200, 800, n) : png(96, 96, n)])),
+  });
+  assert.deepEqual(names, [...shots.slice(0, 7), 'logo512.png']);
+  assert.equal(images[7].source, 'folder');
+  assert.ok(!asked().includes(`${RAW}/public/logo192.png`) && !asked().includes(`${RAW}/docs/late.png`));
+  assert.ok(asked().length <= 12, `${asked().length} requests`);
+});
+
+test('icons leave attempts for a screenshot, and a README image is not fetched twice', async () => {
+  const icons = Array.from({ length: 30 }, (_, i) => `src/${'x'.repeat(i + 1)}-icon.png`);
+  const paths = [...icons, 'public/logo.png', 'web/screenshot.png'];
+  const { names, asked } = await collect({
+    readme: '![x](public/logo.png)', files: paths.map((path) => ({ path, size: 9 })),
+    routes: { [`${RAW}/public/logo.png`]: png(512, 512), [`${RAW}/web/screenshot.png`]: png() },
+  });
+  assert.deepEqual(names, ['logo.png', 'screenshot.png']);
+  assert.equal(asked().filter((url) => url.endsWith('/logo.png')).length, 1);
+});
+
+test('candidates carry the alt text and the pictures that may be sent', async () => {
+  const MB = 1024 * 1024;
+  const big = (n, mb) => Buffer.concat([png(800, 500, n), Buffer.alloc(mb * MB)]);
+  const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.from([32, 3, 244, 1]), Buffer.alloc(20)]);
+  const { images, candidates } = await collect({
+    max: 8,
+    readme: '![Main *screen*](a.png)<img alt="The logo" src="logo.png">![b](b.png)![c](c.png)![d](d.png)![g](g.gif)![h](h.png)![l](long.png)',
+    routes: {
+      [`${RAW}/a.png`]: big('a', 3.9), [`${RAW}/logo.png`]: png(64, 64), [`${RAW}/b.png`]: big('b', 3.8), [`${RAW}/c.png`]: big('c', 3.7),
+      [`${RAW}/d.png`]: big('d', 3.6), [`${RAW}/g.gif`]: gif, [`${RAW}/h.png`]: big('h', 4), [`${RAW}/long.png`]: png(800, 8001),
+    },
+  });
+  assert.deepEqual(candidates.map(({ alt }) => alt), ['Main *screen*', 'The logo', 'b', 'c', 'd', 'g', 'h', 'l']);
+  // 12 MB together, the smallest first; 4 MB each; no GIF; no side over 8000 pixels.
+  assert.deepEqual(candidates.filter(({ picture }) => picture).map(({ name }) => name), ['logo.png', 'b.png', 'c.png', 'd.png']);
+  assert.deepEqual(candidates[1].picture, { mime: 'image/png', data: png(64, 64).toString('base64') });
+  assert.deepEqual(images.map(({ url }) => url), candidates.map(({ url }) => url));
+  for (const image of images) assert.deepEqual(Object.keys(image).sort(), ['height', 'name', 'path', 'source', 'url', 'width']);
 });
 
 test('a README with only small images also gets folder images, within max', async () => {
@@ -458,8 +531,8 @@ test('a README with only small images also gets folder images, within max', asyn
   const bigRoutes = Object.fromEntries(big.map((n) => [`${RAW}/${n}`, png(800, 500, n)]));
   const enough = await collect({ readme: readme([...icons, ...big]), files: [], routes: { ...routes, ...bigRoutes }, max: 2 });
   assert.equal(enough.calls.length, icons.length + 2);
-  // A screenshot after the icons still counts, and the folder is then left alone.
-  const late = await collect({ readme: readme([...icons, 'wide.png']), files: files(8), routes });
+  // A screenshot after the icons still counts.
+  const late = await collect({ readme: readme([...icons, 'wide.png']), files: [], routes });
   assert.deepEqual(late.names, ['icon0.png', 'icon1.png', 'icon2.png', 'icon3.png', 'icon4.png', 'wide.png']);
 });
 
@@ -510,11 +583,11 @@ test('an overall deadline covers the README and the folders', async () => {
   assert.equal(past.calls.length, 0);
 });
 
-test('lists the files itself only when it needs them and was not given them', async () => {
+test('lists the files itself when it was not given them', async () => {
   const asked = [];
   const client = { listFiles: async (...args) => { asked.push(args); return [{ path: 'docs/b.png', size: 9 }]; } };
   const routes = { [`${RAW}/docs/b.png`]: png(), [`${RAW}/a.png`]: png() };
-  await collect({ readme: '![x](a.png)', files: null, client, routes });
+  await collect({ readme: '![x](a.png)', files: [], client, routes });
   assert.deepEqual(asked, []);
   const { names } = await collect({ readme: null, files: null, client, routes });
   assert.deepEqual(names, ['b.png']);
