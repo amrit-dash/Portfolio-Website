@@ -538,7 +538,7 @@
   //   { text, projectId? }: a sentence, with the project in the draft it is about.
   // `item` is what the answer names, `itemStatus` its status, `url` the pasted link. `isForced`: it was asked before.
   function linkOutcome(result, { itemStatus, item, url, isForced = false, draftProjects = [] } = {}) {
-    const { outcome, itemId, projectId, inProgress } = result;
+    const { outcome, itemId, projectId, repoId, inProgress } = result;
     if (result.error) return { text: explain(result, 'link') };
     if (outcome === 'created') return { open: itemId, isNew: true };
     if (outcome === 'cap') return { text: explain({ error: 'cap' }) };
@@ -550,7 +550,9 @@
     }
     if (inProgress) return { text: 'This repository is being drafted already. Look in Review in a minute.' };
     if (outcome === 'known' && itemStatus === 'pending') {
-      const title = item && item.kind === 'update' && repoNameIn(url) !== item.repo.fullName.toLowerCase() && (item.current || item.proposal).title;
+      // A repository keeps its ID when it is renamed.
+      const isOther = item && (repoId && item.repoId ? repoId !== item.repoId : repoNameIn(url) !== item.repo.fullName.toLowerCase());
+      const title = isOther && item.kind === 'update' && (item.current || item.proposal).title;
       return {
         open: itemId, isNew: false,
         ...(title ? { note: `Nothing was drafted. This repository probably belongs to "${title}", and an update of that project waits in Review. Decide on that one, then paste the link again.` } : {}),

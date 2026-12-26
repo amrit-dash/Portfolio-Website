@@ -720,6 +720,10 @@ test('a pasted link can lead to an update that came from another repository', ()
     assert.equal(outcome(url).note, undefined, url);
   }
   assert.equal(outcome('https://github.com/octo/renamed', { ...waiting, kind: 'new' }).note, undefined, 'its own item, under an earlier name');
+  // The ID decides when both sides have it: a name can change, or go to another repository.
+  const byId = (repoId, url, item) => L.linkOutcome({ outcome: 'known', itemId: 'i', repoId }, { itemStatus: 'pending', url, item });
+  assert.equal(byId(1, 'https://github.com/octo/renamed', { ...waiting, repoId: 1 }).note, undefined, 'renamed');
+  assert.match(byId(2, 'https://github.com/octo/quiz', { ...waiting, repoId: 1 }).note, /"Quiz Maker"/, 'the old name of another one');
 });
 
 /* ---------- messages ---------- */

@@ -913,7 +913,7 @@ function AdminApp() {
       case 'media': return <E.MediaEditor content={content} setAt={setAt} analytics={analytics} />;
       case 'appearance': return <E.AppearanceEditor content={content} setAt={setAt} />;
       case 'review': return <window.ADMIN_REVIEW.ReviewPage firstOpenId={firstOpenId} content={content} publishedSnapshot={publishedSnapshot} publishedAt={publishedAt} synced={synced} pending={pendingReview} flushDraftNow={flushDraftNow} setAgentBusy={setAgentBusy} adoptRemoteDraft={adoptRemoteDraft} />;
-      case 'bot': return <BOT.BotAdmin content={content} setAt={setAt} saveLLMConfig={saveLLMConfig} />;
+      case 'bot': return <BOT.BotAdmin content={content} setAt={setAt} saveLLMConfig={saveLLMConfig} synced={synced} />;
       case 'workflows': return <window.ADMIN_WORKFLOWS.WorkflowsPage content={content} go={go} leaveGuard={leaveGuard} />;
       case 'agent': return <window.ADMIN_AGENT.AgentPage route={route} go={go} openPreview={openPreview} setAgentBusy={setAgentBusy} publish={publish} canPublish={canPublish} publishing={publishing} />;
       case 'sync': return (

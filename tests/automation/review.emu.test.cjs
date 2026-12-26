@@ -406,16 +406,16 @@ test('two updates of one project keep each other\'s links', async () => {
     kind: 'update', targetProjectId: 'mine', current: target(), acceptFields: ['links'],
     proposal: { links: [link('octo/first'), link('octo/two')] },
   }, { repoId: 43, name: 'octo/two' });
-  await ok('approveItem', { id: first });
-  await ok('approveItem', { id: second });
+  await approveLater(first);
+  await approveLater(second);
   const hrefs = async () => (await projects())[1].links.map((l) => l.href.split('/').slice(3).join('/'));
   assert.deepEqual(await hrefs(), ['octo/first', 'octo/demo', 'octo/two']);
-  // The first one no longer has the links it left, so they stay as they are.
+  // The second one follows the first, so the links go back with the second.
   assert.deepEqual((await ok('undoApproval', { id: first })).kept, ['links']);
   assert.deepEqual((await ok('undoApproval', { id: second })).restored, ['links']);
-  assert.deepEqual(await hrefs(), ['octo/first', 'octo/demo']);
-  await ok('approveItem', { id: first });
-  await ok('approveItem', { id: second });
+  assert.deepEqual(await hrefs(), ['octo/first']);
+  await approveLater(first);
+  await approveLater(second);
   assert.deepEqual(await hrefs(), ['octo/first', 'octo/demo', 'octo/two']);
 });
 
@@ -483,28 +483,52 @@ test('approving a change moves the baseline to the state it was drafted from, an
   assert.deepEqual(world.asked, []);
 });
 
-test('approvals can be undone in any order; the baseline is that of the approvals left', async () => {
+const ORDERS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+const approveLater = async (id) => { clock += 1000; await ok('approveItem', { id }); };
+
+test('approvals can be undone in any order; the baseline and the draft are those of the approvals left', async () => {
   // BEFORE -> AFTER -> BEFORE -> AFTER again, all approved.
   const states = [[BEFORE, AFTER], [AFTER, BEFORE], [BEFORE, AFTER]];
-  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
-  for (const order of orders) {
+  const shown = ({ homepage }) => ({ desc: `See ${homepage}.`, links: [link('octo/demo'), { label: 'Live Site', href: homepage }] });
+  for (const order of ORDERS) {
     const first = await seedState();
     const { change, ...rest } = await item(first);
     const itemIds = [first, 'repo_42_back', `${first}_2`];
-    await Promise.all(itemIds.slice(1).map((id, i) => {
-      const [before, after] = states[i + 1];
-      return db.doc(`review_items/${id}`).set({ ...rest, changeKey: i ? rest.changeKey : 'back', change: { ...change, before, after } });
+    await Promise.all(itemIds.map((id, i) => {
+      const [before, after] = states[i];
+      return db.doc(`review_items/${id}`).set({
+        ...rest, changeKey: i === 1 ? 'back' : rest.changeKey, change: { ...change, before, after }, acceptFields: ['desc', 'links'],
+        current: { ...rest.current, ...shown(before) }, proposal: { ...rest.proposal, ...shown(after) },
+      });
     }));
+    await setProject(0, shown(BEFORE));
     await db.doc('github_repos/42').update({ decidedChangeKeys: ['older'], baselineItemId: null });
-    for (const id of itemIds) await ok('approveItem', { id });
+    const [start] = await projects();
+    for (const id of itemIds) await approveLater(id);
     const left = [0, 1, 2];
     for (const n of order) {
       await ok('undoApproval', { id: itemIds[n] });
       left.splice(left.indexOf(n), 1);
       const expected = left.length ? states[left.at(-1)][1] : BEFORE;
       assert.deepEqual(await memory(), { baseline: expected, decidedChangeKeys: ['older'] }, `${order} after ${n}`);
+      assert.deepEqual(await projects(), [{ ...start, ...shown(expected) }], `${order} after ${n}`);
     }
   }
+});
+
+test('undoing in any order keeps what the owner edited between two approvals', async () => {
+  const first = await seedChange();
+  const second = `${first}_2`;
+  await approveLater(first); // Old text. -> New text.
+  await setProject(0, { desc: 'My own words.' });
+  const { applied: _, ...rest } = await item(first);
+  await db.doc(`review_items/${second}`).set({
+    ...rest, applied: null, status: 'pending', current: { ...rest.current, desc: 'My own words.' }, proposal: { ...rest.proposal, desc: 'Newer text.' },
+  });
+  await approveLater(second);
+  assert.deepEqual((await ok('undoApproval', { id: first })).kept, ['desc']);
+  assert.deepEqual((await ok('undoApproval', { id: second })).restored, ['desc']);
+  assert.equal((await projects())[0].desc, 'My own words.');
 });
 
 test('a baseline that moved without an approval stays when an older approval is undone', async () => {
@@ -675,9 +699,10 @@ test('images of an item that was approved once are kept', async () => {
   world.github['octo/demo'] = rawRepo();
   await ok('restoreItem', { id });
   assert.deepEqual(world.deleted, []);
-  await db.doc(`review_items/${id}`).update({ images: [imageOf(id, 'ccc')] }); // drafted after the approval
+  assert.equal((await item(id)).wasApproved, true, 'drafting again does not forget the approval');
+  await db.doc(`review_items/${id}`).update({ images: [imageOf(id, 'ccc')] });
   await ok('rejectItems', { ids: [id] });
-  assert.deepEqual(world.deleted, [`public/review/${id}/ccc.png`]);
+  assert.deepEqual(world.deleted, []);
 });
 
 test('rejecting a change remembers it and leaves the repository status alone', async () => {

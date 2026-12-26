@@ -123,6 +123,8 @@
       get badFields() { return bad(); },
       get error() { return error; },
       get status() { return running ? 'saving' : error ? 'failed' : bad().length ? 'bad' : edited().length ? 'waiting' : 'saved'; },
+      // Whether closing the tab now would lose something.
+      get isUnsaved() { return !isStopped && (!!running || edited().length > 0); },
       edit(changes) {
         typed = { ...typed, ...changes };
         isWarned = false;

@@ -633,7 +633,7 @@ test('a repository of the same name waits while its project has an open update',
   world.repos['octo/second'] = second;
   assert.deepEqual(await draftFromLink({ ...deps(), fetchImpl: async () => Response.json({
     id: 9, full_name: 'octo/second', name: 'second', owner: { login: 'octo' }, html_url: second.url, private: false,
-  }) }, { url: second.url }), open);
+  }) }, { url: second.url }), { ...open, repoId: 9 });
   assert.deepEqual([await ledger(9), await count('review_items'), world.prompts.length, world.capCalls], [undefined, 1, ...spent]);
   // Once the other is decided, a later run proposes it.
   await db.doc(`review_items/${CHANGE_ID}`).update({ status: 'rejected' });
@@ -749,7 +749,7 @@ test('draftFromLink drafts one public repository', async () => {
   }
   assert.deepEqual([await count('review_items'), await count('github_repos'), world.capCalls], [0, 0, 0]);
   const res = await handle({ action: 'draftFromLink', url: 'https://github.com/octo/demo/tree/main' });
-  assert.deepEqual(res, { status: 200, body: { outcome: 'created', itemId: 'repo_42', projectId: null } });
+  assert.deepEqual(res, { status: 200, body: { outcome: 'created', itemId: 'repo_42', projectId: null, repoId: 42 } });
   assert.equal((await item()).relationship, 'link');
   await decide('rejected');
   const ask = (force) => draftFromLink({ ...deps(), fetchImpl: api(routes) }, { url: 'github.com/octo/demo', force });

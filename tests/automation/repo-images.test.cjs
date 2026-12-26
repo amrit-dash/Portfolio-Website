@@ -297,6 +297,11 @@ const PROJECTS = [
   ], ['app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', 'app/src/main/res/drawable-xxxhdpi/ic_menu_icon.png'], []],
   ['Android app with a logo for each density', DENSITIES.flatMap((d) => [`app/src/main/res/drawable-${d}/logo.png`, `app/src/main/res/mipmap-${d}/ic_launcher.png`]),
     ['app/src/main/res/drawable-xxxhdpi/logo.png', 'app/src/main/res/mipmap-xxxhdpi/ic_launcher.png'], []],
+  ['old Android app', [
+    ...['mdpi', 'hdpi', 'xhdpi'].flatMap((d) => ['ic_action_share_icon', 'ic_menu_icon', 'ic_tab_icon', 'ic_x_icon', 'ic_launcher'].map((n) => `res/drawable-${d}/${n}.png`)),
+  ], ['res/drawable-xhdpi/ic_launcher.png', 'res/drawable-xhdpi/ic_x_icon.png'], []],
+  ['web app with only a maskable icon', ['public/maskable-icon-512x512.png', 'public/maskable-icon-192x192.png', 'public/favicon.png'],
+    ['public/favicon.png', 'public/maskable-icon-512x512.png'], []],
   ['monorepo', [
     'apps/docs/public/favicon.png', 'apps/web/public/icons/menu-icon.png', 'apps/web/public/logo.png', 'apps/web/public/og-image.png',
     'packages/ui/src/assets/check-icon.png', 'packages/ui/src/assets/pattern.png',
@@ -331,8 +336,11 @@ test('folder images: logos of well-known services come last', () => {
   assert.equal(folderImagePaths(files, 'demo').logos[0], 'a/icon.png');
 });
 
-test('folder images: a size above 1024 is a large one, maskable icons are skipped', () => {
-  assert.deepEqual(listed(['x/icons/icon-512.png', 'x/icons/icon-2048.png', 'x/a-icon.png', 'x/icons/icon-maskable-512.png', 'x/maskable_icon.png']).logos, ['x/icons/icon-2048.png', 'x/a-icon.png']);
+test('folder images: a size above 1024 is a large one, maskable icons come last', () => {
+  assert.deepEqual(listed(['x/icons/icon-512.png', 'x/icons/icon-2048.png', 'x/a-icon.png', 'x/icons/icon-maskable-512.png', 'x/icons/icon-maskable-192.png', 'x/google-logo.png']).logos, [
+    'x/icons/icon-2048.png', 'x/a-icon.png', 'x/google-logo.png', 'x/icons/icon-maskable-512.png',
+  ]);
+  assert.deepEqual(listed(['x/maskable_icon_monochrome.png']).logos, []);
 });
 
 test('folder images: names with long runs of digits are read quickly', () => {

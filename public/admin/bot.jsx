@@ -94,7 +94,7 @@ function LiveTest({ bot }) {
 }
 
 /* ---- Main bot admin ---- */
-function BotAdmin({ content, setAt, saveLLMConfig }) {
+function BotAdmin({ content, setAt, saveLLMConfig, synced }) {
   const { PageHead, Panel, Field, DelBtn, Input, SecretInput, TextArea, Select, Btn, AdminIcon, TagInput, BulletEditor } = window.ADMIN_UI;
   const bot = content.bot;
   const [tab, setTab] = useBState('context');
@@ -104,12 +104,21 @@ function BotAdmin({ content, setAt, saveLLMConfig }) {
   // ---- Providers tab: LOCAL working copy, nothing persists until Save ----
   const cloneProv = () => JSON.parse(JSON.stringify(bot.providers || { active: 'gemini', byProvider: {} }));
   const [pcfg, setPcfg] = useBState(cloneProv);
+  // The loaded draft replaces the old copy this page started from. Edits made here stay on
+  // top; everything else, such as the other keys, has to be what was loaded.
+  const pcfgBase = useBRef(bot.providers);
+  useBEffect(() => {
+    if (!synced) return;
+    const base = pcfgBase.current;
+    pcfgBase.current = bot.providers;
+    setPcfg((p) => window.DRAFT_MERGE.mergeDraftEdits(base, p, cloneProv()));
+  }, [synced]);
   const [fetchedModels, setFetchedModels] = useBState({}); // { providerId: [ids] }
   const [modelErr, setModelErr] = useBState({});           // { providerId: 'message' }
   const [fetching, setFetching] = useBState(null);          // providerId currently fetching
   const [testing, setTesting] = useBState(null);            // providerId currently being test-pinged
   const [testRes, setTestRes] = useBState({});              // { providerId: { ok, text } }
-  const [saveState, setSaveState] = useBState(null);        // null | 'saving' | 'saved' | 'error'
+  const [saveState, setSaveState] = useBState(null);        // null | 'saving' | 'saved' | 'error' | 'not-loaded'
   const [expandedProv, setExpandedProv] = useBState(null);
   useBEffect(() => {
     if (tab !== 'providers') return;
@@ -182,6 +191,7 @@ function BotAdmin({ content, setAt, saveLLMConfig }) {
   };
 
   const saveProviders = async () => {
+    if (!synced) { setSaveState('not-loaded'); return; } // the edits stay here, to be saved later
     setSaveState('saving');
     setAt('bot.providers', pcfg);                                  // persist into the draft
     const merged = { ...content, bot: { ...bot, providers: pcfg } };
@@ -469,6 +479,7 @@ function BotAdmin({ content, setAt, saveLLMConfig }) {
             </Btn>
             {saveState === 'saved' && <span className="dirty saved"><span className="dot" />Saved & activated ✓</span>}
             {saveState === 'error' && <span className="login__err" style={{ margin: 0 }}>Sign in required / save failed</span>}
+            {saveState === 'not-loaded' && !synced && <span className="login__err" role="status" style={{ margin: 0 }}>Not saved: your draft has not loaded yet. Try again in a moment.</span>}
             {provDirty && saveState !== 'saving' && <span className="helptext" style={{ color: 'var(--warn, #e0a341)' }}>unsaved changes</span>}
             <span className="helptext" style={{ marginLeft: 'auto' }}>default: <b style={{ color: 'var(--accent)' }}>{(PROVS.find((p) => p.id === pcfg.active) || {}).label || pcfg.active}</b></span>
           </div>

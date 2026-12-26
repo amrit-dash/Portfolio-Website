@@ -130,6 +130,32 @@ test('a decided item is not saved any more', async () => {
   assert.equal(sent.length, 0);
 });
 
+test('closing the tab is held up only while an edit is not saved', async () => {
+  const { form, hold } = open({ answers: [undefined, { error: 'unreachable' }] });
+  assert.equal(form.isUnsaved, false);
+  form.edit({ title: 'T' });
+  assert.equal(form.isUnsaved, true, 'waiting');
+  const release = hold();
+  const saving = form.flush();
+  assert.equal(form.isUnsaved, true, 'on its way');
+  release();
+  await saving;
+  assert.equal(form.isUnsaved, false);
+  form.edit({ title: 'U' });
+  assert.equal((await form.flush()).ok, false);
+  assert.equal(form.isUnsaved, true, 'the save failed');
+  await form.flush();
+  assert.equal(form.isUnsaved, false);
+  form.edit({ links: [{ label: 'Demo', href: '' }] });
+  await form.flush();
+  assert.equal(form.isUnsaved, true, 'cannot be saved as it is');
+  form.edit({ links: [LINK, { label: '', href: '' }] });
+  assert.equal(form.isUnsaved, false, 'an empty row is no edit');
+  form.edit({ title: 'T' });
+  form.stop();
+  assert.equal(form.isUnsaved, false, 'decided, so there is nothing left to save');
+});
+
 test('an update shows only the fields that differ, against the live project', () => {
   const values = { ...PROPOSAL, title: 'New title', acceptFields: ['title'] };
   const live = { ...PROPOSAL, gallery: undefined, cat: 'Edited', links: [LINK] };

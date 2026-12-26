@@ -203,19 +203,45 @@ function removeProject({ applied, project, confirm }) {
   }
 }
 
-function restoreFields({ applied: { before, after }, project }) {
+const put = (target, field, source) => {
+  if (Object.hasOwn(source, field)) target[field] = source[field];
+  else delete target[field];
+};
+
+// The updates of the same project that were approved after this one, the oldest first.
+async function laterUpdates(deps, { tx, item, ref }) {
+  const { docs } = await tx.get(deps.db.collection('review_items').where('applied.projectId', '==', item.applied.projectId));
+  const decided = (one) => one.decidedAt.toMillis();
+  return docs.map((doc) => ({ ref: doc.ref, item: doc.data() }))
+    .filter((one) => one.ref.id !== ref.id && one.item.applied.before && decided(one.item) > decided(item))
+    .sort((a, b) => decided(a.item) - decided(b.item));
+}
+
+// A field that a later approval changed again holds that one's value, so it stays. When
+// that approval started from this one's value, undoing it now has to go back further:
+// `relinked` are the approvals whose `before` changes, as [{ ref, before }], and `passedOn`
+// the fields this is about.
+function restoreFields({ applied: { before, after }, project, later }) {
   const next = { ...project };
-  const [restored, kept] = [[], []];
+  const [restored, kept, passedOn] = [[], [], []];
+  const relinked = new Map();
   for (const field of Object.keys(after).sort()) {
-    if (isSame(project[field], after[field])) {
+    const follower = later.find(({ item }) => Object.hasOwn(item.applied.after, field));
+    if (follower) {
+      kept.push(field);
+      const { ref, item: { applied } } = follower;
+      if (!isSame(applied.before[field], after[field])) continue;
+      passedOn.push(field);
+      if (!relinked.has(ref.id)) relinked.set(ref.id, { ref, before: { ...applied.before } });
+      put(relinked.get(ref.id).before, field, before);
+    } else if (isSame(project[field], after[field])) {
       restored.push(field);
-      if (Object.hasOwn(before, field)) next[field] = before[field];
-      else delete next[field];
+      put(next, field, before);
     } else {
       kept.push(field);
     }
   }
-  return { next, restored, kept };
+  return { next, restored, kept, passedOn, relinked: [...relinked.values()] };
 }
 
 // Takes an approval back out of the draft; the item is pending again.
@@ -235,16 +261,22 @@ function undoApproval(deps, { id, confirm }) {
     // The approval that followed this one now follows the one before it.
     const followers = item.change
       ? (await tx.get(deps.db.collection('review_items').where('applied.baselineItemId', '==', id))).docs : [];
+    const later = isNew ? [] : await laterUpdates(deps, found);
 
     if (project && isNew) {
       removeProject({ applied, project, confirm });
       writeProjects(deps, found, drafted.filter((one) => one !== project));
       result.removed = true;
     } else if (project) {
-      const { next, restored, kept } = restoreFields({ applied, project });
+      const { next, restored, kept, passedOn, relinked } = restoreFields({ applied, project, later });
       if (restored.length) writeProjects(deps, found, drafted.map((one) => (one === project ? next : one)));
       Object.assign(result, { restored, kept });
-      Object.assign(changes, compareWith(item, next));
+      // Links of this approval that a later one took along go when that one is undone. The
+      // item is compared with links without them, so that approving it adds them again.
+      const links = passedOn.includes('links')
+        ? mergeLinkEdits({ live: next.links, base: after.links, proposed: before.links }) : next.links;
+      Object.assign(changes, compareWith(item, links === next.links ? next : { ...next, links }));
+      for (const { ref, before: earlier } of relinked) tx.update(ref, { 'applied.before': earlier });
     }
     if (live && !isNew) result.published = result.restored.some((field) => !isSame(before[field], after[field]) && isSame(live[field], after[field]));
     writeStatus(deps, found, { status: 'pending', ...changes });

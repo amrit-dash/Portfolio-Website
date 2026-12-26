@@ -184,7 +184,8 @@ const IGNORED = new Set([
 
 const LOGO_NAME = /logo|icon|launcher|android-chrome/i;
 const SHOT_NAME = /banner|cover|og-image|opengraph|social-preview|hero|thumbnail/;
-const NOT_A_LOGO = /[-_](?:foreground|background|monochrome)\b|maskable/; // parts of an icon, or cut for a mask
+const NOT_A_LOGO = /[-_](?:foreground|background|monochrome)\b/; // parts of an icon
+const SMALL_LAUNCHER = /(?:^|\/)(?:drawable|mipmap)[^/]*\/[^/]*launcher[^/]*$/; // an Android app's own icon
 const MAIN_ICON = /^(?:app[-_]?)?icon$/;
 
 // The lowest rank is tried first. Icon folders come last: they can hold more files than
@@ -259,6 +260,7 @@ function logoRank(path, pixels, inIconFolder) {
   const isSmall = pixels > 0 && pixels < LOGO_SIDE;
   if (name.includes('logo') && !inIconFolder && !isSmall) return 0;
   if (pixels >= LOGO_SIDE || (MAIN_ICON.test(name.split('.')[0]) && !isSmall)) return 1;
+  if (SMALL_LAUNCHER.test(path)) return 1.9; // of an old app; the other drawables are interface icons
   if (name.includes('favicon')) return 3;
   if (isSmall) return 4;
   return inIconFolder ? 5 : 2;
@@ -282,7 +284,8 @@ function folderImagePaths(files, repoName) {
       if (NOT_A_LOGO.test(name)) continue;
       const pixels = promisedWidth(lower);
       let rank = logoRank(lower, pixels, inIconFolder);
-      if (isServiceLogo(path.split('/').pop(), repoName)) rank = 9;
+      if (name.includes('maskable')) rank = 10; // cut for a mask, so only without a better one
+      else if (isServiceLogo(path.split('/').pop(), repoName)) rank = 9;
       else if (rank === 1 && isFlutter && folders.some((folder) => folder === 'web' || folder === 'macos')) rank = 1.5;
       logos.push({ path, size, pixels, rank, density: densityOf(lower), depth: folders.length });
     } else {

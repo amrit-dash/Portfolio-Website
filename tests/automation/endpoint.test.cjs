@@ -39,6 +39,14 @@ test('an unexpected error gives a fixed message, and only its code or class is l
   assert.equal(messages.size, 1);
 });
 
+test('the details of an error do not replace its code or message', async (t) => {
+  t.after(() => { delete ACTIONS.boom; });
+  const details = { fields: ['desc'], error: 'other', message: 'Other.' };
+  ACTIONS.boom = async () => { throw Object.assign(new Error('Not now.'), { code: 'review-busy', details }); };
+  const res = await createAutomationHandler({ alog: () => {} })({ action: 'boom' });
+  assert.deepEqual(res, { status: 409, body: { error: 'review-busy', message: 'Not now.', fields: ['desc'] } });
+});
+
 // Runs one expected failure through the handler and returns what the caller would see.
 async function redacted(t, message) {
   t.after(() => { delete ACTIONS.boom; });

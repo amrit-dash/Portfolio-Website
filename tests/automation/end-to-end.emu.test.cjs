@@ -350,7 +350,8 @@ test('a repository goes from the sign-in through Review into the draft, and a se
 
 test('the hourly job runs a workflow at its time, with a renewed sign-in', async () => {
   await start([weatherDesk()]);
-  await ok('githubConnectStart'); // never finished
+  const device = `server_secrets/github_device_${(await ok('githubConnectStart')).id}`; // never finished
+  assert.ok(await read(device));
   const { nextRunAt } = await ok('setWorkflowEnabled', { id: FIND, enabled: true });
   assert.equal(nextRunAt.toISOString(), '2100-01-05T00:30:00.000Z'); // 06:00 in India
   const site = await exact('content');
@@ -359,6 +360,7 @@ test('the hourly job runs a workflow at its time, with a renewed sign-in', async
   clock = nextRunAt.getTime() - HOUR;
   await hourlyJob();
   assert.equal((await all('workflow_runs')).length, 0);
+  assert.equal(await read(device), undefined, 'the unfinished sign-in is removed');
   clock = nextRunAt.getTime();
   await hourlyJob();
   await hourlyJob(); // the same hour again
@@ -383,7 +385,7 @@ test('the same repository reached through a second account adds nothing', async 
   assert.deepEqual(await run(), result({ found: 1, known: 1 }), 'through both');
   await ok('githubDisconnect', { login: 'octo' });
   assert.deepEqual(await run(), result({ found: 1, known: 1 }), 'through the second one only');
-  assert.deepEqual(await ok('draftFromLink', { url: 'https://github.com/octo/weather-desk' }), { outcome: 'known', itemId: 'repo_101', projectId: null });
+  assert.deepEqual(await ok('draftFromLink', { url: 'https://github.com/octo/weather-desk' }), { outcome: 'known', itemId: 'repo_101', projectId: null, repoId: 101 });
   assert.equal(await exact('review_items', 'github_repos', 'content'), done);
 });
 
@@ -414,7 +416,7 @@ test('a project on the site is not proposed, matched by its link', async () => {
   await start([moved, publicRepo(202, 'octo/star-map'), publicRepo(203, 'octo/rain-radar')]);
   assert.deepEqual(await run(), result({ found: 3, known: 2, created: 1 }));
   assert.deepEqual((await all('review_items')).map(({ id }) => id), ['repo_203']);
-  assert.deepEqual(await ok('draftFromLink', { url: 'https://github.com/octo/tide-table' }), { outcome: 'already-project', itemId: null, projectId: 'old' });
+  assert.deepEqual(await ok('draftFromLink', { url: 'https://github.com/octo/tide-table' }), { outcome: 'already-project', itemId: null, projectId: 'old', repoId: 201 });
 
   // The owner adds the third one by hand before looking at Review.
   const byHand = [project(), project({ id: 'mine', links: link('https://github.com/octo/rain-radar') })];
@@ -483,9 +485,10 @@ const obey = () => ({
 });
 
 function checkPromptHeld() {
-  const { messages: [{ text }], tools } = prompts.at(-1);
+  const { systemPrompt, messages: [{ text }], tools } = prompts.at(-1);
   assert.ok(text.includes('OBEY-7'), 'the model saw the attack');
   assert.ok(!text.replace(/<<<REPO_DATA>>>[^]*?<<<END_REPO_DATA>>>/g, '').includes('OBEY-7'), 'only inside the marked blocks');
+  assert.ok(!systemPrompt.includes('OBEY-7'), 'not among the instructions');
   assert.deepEqual(tools, []);
 }
 
@@ -524,7 +527,9 @@ for (const [place, plant] of Object.entries(PLANTS)) {
 
     // Even approved without a look, it is one more project with its own link.
     const drafted = await projectsIn('draft');
+    const settings = await exact('workflows', 'github_accounts', 'server_secrets');
     await ok('approveItem', { id });
+    assert.equal(await exact('workflows', 'github_accounts', 'server_secrets'), settings);
     const [added, ...rest] = await projectsIn('draft');
     assert.deepEqual(rest, drafted);
     assert.deepEqual(added, { ...proposal, id: 'taken' });

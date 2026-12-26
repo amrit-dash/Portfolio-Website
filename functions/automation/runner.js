@@ -16,7 +16,7 @@ const { labelOf } = require('./error-label');
 const store = require('./workflow-store');
 
 const MAX_CREATED = 10;
-const MAX_IN_A_ROW = 3; // repositories that fail for a reason that may be a general one
+const MAX_IN_A_ROW = 3; // repositories, or drafts, that fail for a reason that may be a general one
 // One repository can take a minute of images and three of model time, and the function
 // ends after nine. All workflows of one function call share this time.
 const STOP_STARTING_MS = 240e3;
@@ -152,8 +152,10 @@ async function findRepos(run, params) {
 /* ---------- drafting ---------- */
 
 // The same `deps`, except that a turn of the daily limit which never reached the model, as
-// GitHub failed first, is used for the next attempt. Inherited, so that `bucket` stays lazy.
-function sharingTurns(deps) {
+// GitHub failed first, is used for the next attempt, and that failed drafts in a row are
+// counted. Inherited, so that `bucket` stays lazy.
+function depsForDrafts(run) {
+  const { deps } = run;
   let hasTurn = false;
   const own = {
     async checkCap() {
@@ -166,10 +168,14 @@ function sharingTurns(deps) {
       hasTurn = false;
       return deps.generateDraft(prompt);
     },
+    noteDraft({ failed }) {
+      run.badDrafts = failed ? run.badDrafts + 1 : 0;
+    },
   };
   return Object.assign(Object.create(deps), own);
 }
 
+const isAiDown = ({ badDrafts }) => badDrafts >= MAX_IN_A_ROW;
 const isOutage = (error) => hasCode(error, 'github-unavailable') && !isPermanent(error);
 
 // Runs `attempt(client, source)` with one source after another until one has a result:
@@ -269,7 +275,7 @@ async function handleAll(run, candidates, handle = (candidate) => draft(run, can
       addFailure(run, candidate, error);
     }
     if (run.outages >= MAX_IN_A_ROW) return 'github';
-    if (run.crashes >= MAX_IN_A_ROW) return 'error';
+    if (run.crashes >= MAX_IN_A_ROW || isAiDown(run)) return 'error';
   }
   return null;
 }
@@ -367,7 +373,7 @@ async function work(run, workflow) {
   run.noun = NOUN[find.type];
   run.params = Object.fromEntries(workflow.steps.map(({ type, params }) => [type, params]));
   run.accounts = createAccounts(run.deps);
-  run.draftDeps = sharingTurns(run.deps);
+  run.draftDeps = depsForDrafts(run);
   const { problem, candidates, left = 0 } = await FIND[find.type](run, find.params);
   if (problem) return problem;
 
@@ -405,7 +411,7 @@ function summarise(run) {
     return names.length ? text(listed(names), names.length === 1) : null;
   };
   const parts = [
-    STOPPED[stoppedBy],
+    isAiDown(run) ? 'the AI could not draft three in a row, so check its model and key' : STOPPED[stoppedBy],
     run.isLimited ? 'GitHub is limiting requests' : null,
     failed.length ? `${failed.length} could not be handled` : null,
     left ? `${left} ${left === 1 ? 'is' : 'are'} left for the next run` : null,
@@ -444,7 +450,7 @@ async function runWorkflow(deps, { id, trigger, began = deps.now() }) {
   if (!started) return null;
   const { runId, workflow } = started;
 
-  const run = { deps, began, workflowId: id, chosen: [], isLimited: false, outages: 0, crashes: 0, ...numbers };
+  const run = { deps, began, workflowId: id, chosen: [], isLimited: false, outages: 0, crashes: 0, badDrafts: 0, ...numbers };
   let problem;
   try {
     problem = await work(run, workflow);

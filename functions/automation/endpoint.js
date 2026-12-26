@@ -74,7 +74,7 @@ function createAutomationHandler(deps) {
         deps.alog('WARNING', 'automation', { ok: false, action, summary: `${action} failed: ${message}` });
         const resetAt = e.resetAt ? { resetAt: e.resetAt.toISOString() } : {};
         // `details` holds field names, a project ID or a list of errors, for the page to act on.
-        return { status: ERROR_STATUS[e.code], body: { error: e.code, message, ...resetAt, ...e.details } };
+        return { status: ERROR_STATUS[e.code], body: { ...e.details, error: e.code, message, ...resetAt } };
       }
       deps.alog('ERROR', 'automation', { ok: false, action, summary: `${action} failed: ${labelOf(e)}` });
       return { status: 500, body: { error: 'internal', message: 'Something went wrong. Try again.' } };

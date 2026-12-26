@@ -154,6 +154,7 @@ async function draftClaimed(deps, {
       ? await draftUpdate({ ...change, project: target, repo, guidance, generateDraft })
       : await draftFromRepo(deps, { repo, itemId, client, site, target, guidance, maxImages, deadline, images });
     const { proposal, unsure, failed, chosen } = drafted;
+    if (deps.noteDraft) deps.noteDraft({ failed }); // the runner counts failures
 
     const suggested = change ? UPDATE_FIELDS.filter((field) => !isDeepStrictEqual(proposal[field], target[field])) : acceptFields || ['links'];
     // After a failure the model has not seen the change, so the owner hears of it.
@@ -177,6 +178,7 @@ async function draftClaimed(deps, {
       ...(change ? { change: { fields: changedFields(change.before, change.after), before: change.before, after: change.after } } : {}),
       workflowId,
       applied: null,
+      ...(previous && previous.wasApproved ? { wasApproved: true } : {}),
       createdAt: (previous && previous.createdAt) || deps.now(),
       updatedAt: deps.now(),
       decidedAt: null,
@@ -378,13 +380,13 @@ async function lookUpRepo(deps, fullName) {
   return { client, repo: await client.getRepo(fullName) };
 }
 
-// Drafts the repository behind a pasted GitHub link. Results as for processRepo.
+// Drafts the repository behind a pasted GitHub link. Results as for processRepo, with its `repoId`.
 async function draftFromLink(deps, { url, force = false }) {
   const fullName = parseRepoUrl(url);
   if (!fullName) throw githubError('github-not-found', 'That is not a link to a GitHub repository.');
   const { repo, client } = await lookUpRepo(deps, fullName);
   if (!repo) throw githubError('github-not-found', 'GitHub has no public repository at that link.');
-  return processRepo(deps, { repo, relationship: 'link', force, client });
+  return { ...await processRepo(deps, { repo, relationship: 'link', force, client }), repoId: repo.repoId };
 }
 
 // Replaces the text and images of a pending or rejected item, which is then pending.

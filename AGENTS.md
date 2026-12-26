@@ -182,7 +182,7 @@ Hybrid catalog: generic `readContent` / `setContentPath` for most edits; structu
 | `reorder` | yes | Reorder collection by id/index list |
 | `applyVibePreset` | yes | Apply cosmetic vibe preset |
 | `setProjectImage` | yes | Place thumb/gallery URL (no generation) |
-| `generateImage` | yes | Generate raster via Gemini (`gemini-nano-banana-3`) or OpenAI (`gpt-image-2.6-flare`) → Storage → attach |
+| `generateImage` | yes | Generate raster via Gemini (by default `gemini-nano-banana-3`) or OpenAI (by default `gpt-image-2.6-flare`) → Storage → attach |
 | `setCv` | yes | Set CV PDF path (light/dark) |
 | `publish` | side effect | Ship draft → published; strips keys from public copy |
 | `undoLastChange` | side effect | Restore latest pre-turn snapshot |
@@ -260,7 +260,7 @@ Hybrid catalog: generic `readContent` / `setContentPath` for most edits; structu
 | `listReviewItems` | Review items: id, title, status, kind, flags |
 | `draftProjectFromRepo` | Draft a public GitHub repository into Review |
 
-The agent has no tool to switch a workflow on, approve, reject, or connect an account. `addItem` with a project that links to a GitHub repository drafts it into Review instead.
+The agent has no tool to switch a workflow on, approve, reject, or connect an account. `addItem` with a project that links to a GitHub repository drafts it into Review instead, and `executeTool` refuses any other write that would add a project with a GitHub link.
 
 **54 tools** total in `ALL_TOOLS` (includes `fetchUrl` and the custom-vibe, appearance and bot-context tools, which have no row above). Tool results may include `links[]` admin deep links (rendered in Agent chat). Helpers: `functions/agent/admin-links.js`.
 

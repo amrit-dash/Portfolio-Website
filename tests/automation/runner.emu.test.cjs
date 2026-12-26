@@ -411,6 +411,34 @@ test('three unexpected errors in a row stop the run, for one AI turn', async () 
   assert.deepEqual(numbers(await run()), { ok: true, found: 6, known: 0, created: 2, failed: 4, left: 0, stoppedBy: null });
 });
 
+// `failing`: the drafts, counted over the whole test, for which the model does not answer.
+const failingAt = (failing) => {
+  let n = 0;
+  return deps({
+    generateDraft: async (prompt) => {
+      n += 1;
+      if (failing(n)) throw new Error('KEY refused');
+      return deps().generateDraft(prompt);
+    },
+  });
+};
+const AI_DOWN = 'the AI could not draft three in a row, so check its model and key';
+
+test('three failed drafts in a row stop the run and stay in Review; a good one starts the count again', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(8) };
+  const result = await run('wf', failingAt(() => true));
+  assert.deepEqual(numbers(result), { ok: false, found: 8, known: 0, created: 3, failed: 0, left: 5, stoppedBy: 'error' });
+  assert.equal(result.summary, `Added 3 repositories to Review; ${AI_DOWN}; 5 are left for the next run.`);
+  assert.equal(world.capLeft, 997);
+  const items = (await db.collection('review_items').get()).docs.map((doc) => doc.data());
+  assert.deepEqual(items.map(({ status, flags }) => [status, flags.includes('draft-failed')]), Array(3).fill(['pending', true]));
+  // Two in a row are not enough.
+  world.lists.octo = { owner: many(7, 11) };
+  assert.deepEqual(numbers(await run('wf', failingAt((n) => n % 3 !== 0))), { ok: true, found: 7, known: 0, created: 7, failed: 0, left: 0, stoppedBy: null });
+});
+
 /* ---------- limits and refusals of one account ---------- */
 
 test('a limit on unsigned requests stops all watched accounts, and no signed-in one', async () => {
@@ -994,6 +1022,26 @@ test('a change that calls for no edit costs one AI call and is then settled', as
   const same = deps({ generateDraft: async (prompt) => { world.prompts.push(prompt); return JSON.stringify({ desc: 'Text 1.', tags: ['CSS'] }); } });
   for (let i = 0; i < 2; i += 1) assert.deepEqual(numbers(await run('wf', same)), { ...none, found: 1, known: 1 });
   assert.deepEqual([world.prompts.length, await ids('review_items'), (await entryOf(1)).baseline], [1, [], stateOf(1, { releaseTag: 'v2' })]);
+});
+
+test('three failed drafts in a row stop updates too; one that needs no edit is a good draft', async () => {
+  await current(8);
+  for (const n of allIds(8)) moved(n);
+  const result = await run('wf', failingAt(() => true));
+  assert.deepEqual(numbers(result), { ...none, ok: false, found: 8, created: 3, left: 5, stoppedBy: 'error' });
+  assert.equal(result.summary, `Added 3 project updates to Review; ${AI_DOWN}; 5 are left for the next run.`);
+  assert.deepEqual(await ids('review_items'), allIds(3).map((n) => itemIdOf(n, { homepage: `https://new${n}.example.com` })));
+
+  // The next four changes: failed, failed, no edit needed, failed, failed.
+  for (const n of allIds(8)) setRepo(n);
+  for (const n of allIds(8).slice(3)) world.releases[`octo/r${n}`] = 'v2';
+  let n = 0;
+  const use = deps({ generateDraft: async () => {
+    n += 1;
+    if (n !== 3) throw new Error('KEY refused');
+    return JSON.stringify({ desc: 'Text 6.', tags: ['CSS'] });
+  } });
+  assert.deepEqual(numbers(await run('wf', use)), { ...none, found: 8, known: 4, created: 4 });
 });
 
 test('ten updates at most, and the next run goes on', async () => {

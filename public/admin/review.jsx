@@ -375,6 +375,11 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
   const openForm = useRvRef(null); // { id, form } of the open item
   const decided = useReviewItems(tab, tab !== 'pending');
   const { items, retry } = tab === 'pending' ? pending : decided;
+  useRvEffect(() => {
+    const onUnload = (e) => { if (openForm.current && openForm.current.form.isUnsaved) { e.preventDefault(); e.returnValue = ''; } };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, []);
   const toShow = useRvRef(firstOpenId);
   useRvEffect(() => {
     const row = toShow.current && document.getElementById('review-open-' + toShow.current);
