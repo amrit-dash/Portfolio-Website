@@ -9,6 +9,7 @@
      POST /track      — analytics ingest; increments counters + daily buckets,
                         appends a capped event feed, enriches with geo + source.
      POST /clearStats — owner-only; wipes analytics (counters, buckets, events).
+     POST /automation — owner-only; workflow and Review actions.
      POST /inboxPurge  — owner-only; rules-only junk/duplicate cleanup (no LLM).
      POST /inboxProcess — owner-only; purge + AI triage; persists to config/inboxRun.
      (scheduled) inboxWeekly — Monday 03:00 IST auto-triage of new inbox questions.
@@ -624,6 +625,32 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: 300, memory: '512
 });
 
 /* ===================================================== */
+/*  /automation — owner-only workflow + Review actions    */
+/* ===================================================== */
+const { createAutomationHandler } = require('./automation/endpoint');
+const automation = createAutomationHandler({
+  db,
+  FieldValue,
+  admin,
+  fetchImpl: fetch,
+  // Placeholder until the drafter exists.
+  generateDraft: async () => { throw new Error('generateDraft is not wired yet'); },
+  now: () => new Date(),
+  alog,
+  getSettings,
+  getAgentConfig,
+});
+
+exports.automation = onRequest({ invoker: 'public', timeoutSeconds: 540, memory: '512MiB' }, async (req, res) => {
+  cors(req, res);
+  if (req.method === 'OPTIONS') return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
+  if (!(await verifyOwner(req))) return res.status(403).json({ error: 'forbidden' });
+  const { status, body } = await automation(req.body || {});
+  return res.status(status).json(body);
+});
+
+/* ===================================================== */
 /*  /refine — owner-only inline field rewriter            */
 /*  Single-shot, NO tools. Reuses the agent's own key      */
 /*  (config/agent) + refinerModel (or the active model).   */
@@ -754,13 +781,13 @@ exports.refine = onRequest({ invoker: 'public' }, async (req, res) => {
 /* ===================================================== */
 // UI source → the Cloud Run service(s) whose logs it surfaces.
 const LOG_SOURCES = {
-  agent: ['agent', 'refine'],
+  agent: ['agent', 'refine', 'automation', 'automationHourly'],
   bot: ['chat', 'inboxProcess', 'inboxPurge', 'inboxWeekly'],
-  all: ['agent', 'refine', 'chat', 'inboxProcess', 'inboxPurge', 'inboxWeekly', 'models', 'track', 'clearStats'],
+  all: ['agent', 'refine', 'automation', 'automationHourly', 'chat', 'inboxProcess', 'inboxPurge', 'inboxWeekly', 'models', 'track', 'clearStats'],
 };
 // service name → coarse surface label for the UI.
 function logSurface(svc) {
-  if (svc === 'agent' || svc === 'refine') return 'agent';
+  if (svc === 'agent' || svc === 'refine' || svc === 'automation' || svc === 'automationHourly') return 'agent';
   if (svc === 'chat' || svc === 'inboxProcess' || svc === 'inboxPurge' || svc === 'inboxWeekly') return 'bot';
   return 'system';
 }

@@ -69,6 +69,17 @@ service cloud.firestore {
     // Daily agent turn counter — server only.
     match /agent_daily/{doc} { allow read, write: if false; }
 
+    // ---- Workflows and Review ----
+    // Written only by owner-verified functions (Admin SDK); the owner may read.
+    match /workflows/{doc}       { allow read: if isOwner(); allow write: if false; }
+    match /workflow_runs/{doc}   { allow read: if isOwner(); allow write: if false; }
+    match /review_items/{doc}    { allow read: if isOwner(); allow write: if false; }
+    match /github_accounts/{doc} { allow read: if isOwner(); allow write: if false; }
+    match /github_repos/{doc}    { allow read: if isOwner(); allow write: if false; }
+
+    // GitHub tokens and device codes — server only, the owner included.
+    match /server_secrets/{document=**} { allow read, write: if false; }
+
     // Default deny.
     match /{document=**} { allow read, write: if false; }
   }
