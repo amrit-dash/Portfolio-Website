@@ -118,6 +118,16 @@ test('code fences are found in files with Windows line endings', () => {
   assert.deepEqual(urls('```md\r\n![a](a.png)\r\n```\r\n![ok](ok.png)\r\n![r][s]\r\n\r\n[s]: s.png\r\n'), [`${RAW}/ok.png`, `${RAW}/s.png`]);
 });
 
+test('a long code fence line with an odd line break is read quickly', () => {
+  const started = Date.now();
+  for (const mark of ['`', '~']) {
+    for (const end of ['\u2028', '\r', '\u2028x', '']) urls(mark.repeat(299999) + end);
+  }
+  assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+  // A lone carriage return ends a line, so the fence closes and the image after it counts.
+  assert.deepEqual(urls('~~~\r![a](a.png)\r~~~\r![ok](ok.png)'), [`${RAW}/ok.png`]);
+});
+
 test('code and comments do not hide what follows the other', () => {
   assert.deepEqual(urls('<!--\n```\n![a](a.png)\n-->\n![ok](ok.png)'), [`${RAW}/ok.png`]);
   assert.deepEqual(urls('```html\n<!-- open\n```\n`<!--` ![ok](ok.png)'), [`${RAW}/ok.png`]);
@@ -509,6 +519,28 @@ test('lists the files itself only when it needs them and was not given them', as
   const { names } = await collect({ readme: null, files: null, client, routes });
   assert.deepEqual(names, ['b.png']);
   assert.deepEqual(asked, [['octo/demo', 'main']]);
+});
+
+test('README images are kept when the file list cannot be fetched', async (t) => {
+  const failing = (code) => ({ listFiles: async () => { throw Object.assign(new Error('list'), { code }); } });
+  const routes = { [`${RAW}/icon.png`]: png(64, 64) };
+  const bucket = fakeBucket();
+  for (const code of ['github-unavailable', undefined]) {
+    const { result, warnings } = await quietly(t, () => collect({ readme: '![x](icon.png)', files: null, client: failing(code), routes }));
+    assert.deepEqual(result.names, ['icon.png']);
+    assert.equal(warnings.length, 1);
+    t.mock.restoreAll();
+  }
+  // The caller has to stop for these. Nothing may be left in storage.
+  for (const code of ['github-auth', 'github-rate-limit']) {
+    await assert.rejects(collect({ readme: '![x](icon.png)', files: null, client: failing(code), routes, bucket }), { code });
+  }
+  assert.deepEqual(bucket.saved, []);
+});
+
+test('a fractional deadline works', async () => {
+  const { names } = await collect({ readme: '![x](a.png)', routes: { [`${RAW}/a.png`]: png() }, deadline: Date.now() + 5000.5 });
+  assert.deepEqual(names, ['a.png']);
 });
 
 test('a failed save skips that image and is logged', async (t) => {

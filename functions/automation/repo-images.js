@@ -42,9 +42,9 @@ const SRC = /(?:^|["'\s])src\s{0,20}=\s{0,20}(?:"([^"]*)"|'([^']*)'|([^\s"']+))/
 function visibleText(text) {
   let fence = null;
   let inComment = false;
-  return text.split(/\r?\n/).map((line) => {
+  return text.split(/\r\n?|\n/).map((line) => {
     if (!inComment) {
-      const [, mark = '', rest = ''] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) || [];
+      const [, mark = '', rest = ''] = /^\s*(`{3,}|~{3,})(.*)/s.exec(line) || [];
       if (fence) {
         if (mark[0] === fence[0] && mark.length >= fence.length && !rest.trim()) fence = null;
         return '';
@@ -272,6 +272,18 @@ async function store(bucket, itemId, buffer, { mime, ext }) {
   return { url: storageUrl(bucket, path), path };
 }
 
+// Without a file list the README images still count. A refused sign-in or a rate limit
+// goes to the caller, which has to stop; nothing has been stored by then.
+async function listFiles(client, fullName, ref) {
+  try {
+    return await client.listFiles(fullName, ref);
+  } catch (error) {
+    if (['github-auth', 'github-rate-limit'].includes(error.code)) throw error;
+    logFailure('listing the files', error);
+    return [];
+  }
+}
+
 // README images first. Folder images are added when no README image is wide enough for
 // the gallery. Images that cannot be used are skipped. `files` is what client.listFiles
 // returned; leave it out and the list is fetched only if needed. Nothing is fetched after
@@ -281,6 +293,7 @@ async function collectImages({
   timeoutMs = TIMEOUT_MS, maxHeldBytes = MAX_HELD, deadline = Date.now() + TOTAL_MS,
 }) {
   if (typeof itemId !== 'string' || !/^[\w-]+$/.test(itemId)) throw new Error('not a valid item ID');
+  const endsAt = Math.floor(deadline); // AbortSignal.timeout refuses fractions
   const { fullName, defaultBranch: ref } = repo;
   const seen = new Set(); // content hashes
   let held = 0;
@@ -292,7 +305,7 @@ async function collectImages({
     let minor = 0;
     const found = [];
     // Stalled README links leave the folders some time.
-    const stopAt = Math.min(deadline, Date.now() + 3 * timeoutMs);
+    const stopAt = Math.min(endsAt, Date.now() + 3 * timeoutMs);
     const candidates = addresses.filter((address) => isAllowed(new URL(address))).slice(0, MAX_ATTEMPTS);
     for (const address of candidates) {
       if (found.length - minor >= max || Date.now() >= stopAt) break;
@@ -319,8 +332,8 @@ async function collectImages({
   const found = readme
     ? await find(readmeImageUrls({ text: readme.text, readmePath: readme.path, fullName, ref }), 'readme')
     : [];
-  if (found.every(isMinor) && Date.now() < deadline) {
-    const listed = files || await client.listFiles(fullName, ref);
+  if (found.every(isMinor) && Date.now() < endsAt) {
+    const listed = files || await listFiles(client, fullName, ref);
     const addresses = folderImagePaths(listed).map((path) => rawUrl(fullName, ref, path)).filter(Boolean);
     found.push(...await find(addresses, 'folder'));
   }
