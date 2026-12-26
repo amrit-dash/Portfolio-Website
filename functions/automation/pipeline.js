@@ -16,9 +16,10 @@ const statusOf = (item) => (item ? item.status : null);
 const publicClient = (deps) => createGithubClient({ fetchImpl: deps.fetchImpl });
 const itemRefFor = (deps, id) => deps.db.collection('review_items').doc(id);
 
-// `editable` is what an update can apply to: the draft, or the published site without one.
-async function loadSite(db) {
-  const [draft, published] = (await db.getAll(db.doc('content/draft'), db.doc('content/published')))
+// `reader` is the database or a transaction. `editable` is what an update can apply to:
+// the draft, or the published site without one.
+async function loadSite(reader, db) {
+  const [draft, published] = (await reader.getAll(db.doc('content/draft'), db.doc('content/published')))
     .map((snap) => (snap.data() || {}).content);
   const projectsOf = (content) => (content && Array.isArray(content.projects) ? content.projects.filter(Boolean) : []);
   const editable = draft || published || {};
@@ -30,27 +31,45 @@ async function loadSite(db) {
   };
 }
 
-async function matchSite(deps, { site, repo, client }) {
-  const ledger = createLedger(deps);
-  await ledger.resolveLinks({ projects: site.all, client, repo });
-  const { names = [] } = await ledger.getEntry(repo.repoId) || {};
-  const anywhere = matchRepo({ repo, projects: site.all, names });
-  return anywhere.match === 'exact' ? anywhere : matchRepo({ repo, projects: site.editable, names });
+async function resolveSiteLinks(deps, { repo, client }) {
+  const { all } = await loadSite(deps.db, deps.db);
+  return createLedger(deps).resolveLinks({ projects: all, client, repo });
 }
 
+// -> { onSite: { projectId } } when the repository is a project already, else { target }:
+// the project it probably is, or null. `unresolved` are links GitHub did not answer for.
+// One of them could be this repository, so then only an exact match counts.
+function locate({ site, repo, entry, unresolved }) {
+  const match = (projects) => matchRepo({ repo, projects, names: entry ? entry.names : [] });
+  const exact = match(site.all);
+  if (exact.match === 'exact') return { onSite: { projectId: exact.projectId } };
+  if (unresolved.length) {
+    throw githubError('github-unavailable', 'GitHub could not confirm where a project link leads. Try again later.');
+  }
+  const found = match(site.editable);
+  if (found.match === 'none') return { target: null };
+  // Looked up by its match, because an old project may have no ID.
+  const isFound = (one) => one.match === found.match && one.reason === found.reason;
+  return { target: site.editable.find((project) => isFound(match([project]))) };
+}
+
+const isStillApplied = (item, site) => !!item && item.status === 'approved' && !!item.applied
+  && site.all.some((project) => project.id === item.applied.projectId);
+
 // The result for a repository, or a change to it, that was dealt with before; null when
-// it still has to be drafted. A pending item is never replaced here, not even by force.
-function earlierResult({ entry, item, itemId, changeKey, force }) {
+// it still has to be drafted. Force never replaces a pending item, nor an approved one
+// whose project is on the site.
+function earlierResult({ entry, item, site, itemId, changeKey, force }) {
   if (item && item.status === 'pending') return result('known', { itemId });
   const settled = changeKey
     ? (item && item.status) || (entry && entry.decidedChangeKeys.includes(changeKey))
     : entry && entry.status;
-  if (!settled || force) return null;
+  if (!settled || (force && !isStillApplied(item, site))) return null;
   return result(settled === 'rejected' ? 'rejected-before' : 'known', { itemId: item ? itemId : null });
 }
 
-// Drafts a claimed repository and saves the item. On any failure the claim is released and
-// the images stored here are deleted. `previous` is the item being replaced, if any.
+// Drafts a claimed repository and saves the item. If that fails, or the repository became a
+// project meanwhile, the claim is released and the images stored here are deleted. `previous` is the item being replaced, if any.
 async function draftClaimed(deps, {
   claimId, previous, itemId, repo, client, site, target, changeKey, relationship, workflowId,
   guidance, maxImages, deadline, acceptFields,
@@ -60,6 +79,8 @@ async function draftClaimed(deps, {
   const held = { repoId: repo.repoId, claimId };
   const itemRef = itemRefFor(deps, itemId);
   let images = [];
+  let item;
+  let onSite;
   try {
     if (!(await deps.checkCap()).ok) {
       await ledger.release(held);
@@ -83,14 +104,14 @@ async function draftClaimed(deps, {
 
     const changed = (field) => JSON.stringify(proposal[field]) !== JSON.stringify(target[field]);
     const suggested = changeKey ? UPDATE_FIELDS.filter(changed) : ['links'];
-    const item = {
+    item = {
       kind: target ? 'update' : 'new',
       status: 'pending',
       repoId: repo.repoId,
       repo,
       relationship,
       proposal,
-      targetProjectId: target ? target.id : null,
+      targetProjectId: target ? target.id ?? null : null,
       current: target,
       acceptFields: target ? acceptFields || suggested : [],
       images,
@@ -104,38 +125,69 @@ async function draftClaimed(deps, {
       updatedAt: deps.now(),
       decidedAt: null,
     };
-    await db.runTransaction(async (tx) => {
+    // The site may have changed while the model was working.
+    const unresolved = changeKey ? [] : await resolveSiteLinks(deps, { repo, client });
+    onSite = await db.runTransaction(async (tx) => {
       const entry = await ledger.readClaimed(tx, held);
       const stored = (await tx.get(itemRef)).data();
+      const current = await loadSite(tx, db);
       if (!entry) throw busy('Another call took over this repository. Try again.');
-      if (statusOf(stored) !== statusOf(previous)) {
+      const located = changeKey ? {} : locate({ site: current, repo, entry, unresolved });
+      if (located.onSite) return located.onSite;
+      if (statusOf(stored) !== statusOf(previous) || isStillApplied(stored, current)) {
         throw busy('This item was decided while it was being drafted.');
       }
       tx.set(itemRef, item);
       ledger.writeProposed(tx, { entry, repo, itemId, changeKey });
+      return null;
     });
   } catch (error) {
     await undo(deps, { ledger, held, itemRef, images });
     throw error;
   }
-  // Images of an approved project stay: earlier versions of the site can still show them.
-  if (previous && previous.status !== 'approved') {
-    const inUse = [...images, ...site.all.flatMap((p) => [{ url: p.image }, { url: p.gallery }])];
-    await deleteImages({ bucket, images: previous.images, keepUrls: inUse.map(({ url }) => url) });
+  if (onSite) {
+    await undo(deps, { ledger, held, itemRef, images });
+    return result('already-project', onSite);
   }
-  return result('created', { itemId, projectId: target ? target.id : null });
+  await deleteReplaced(deps, { previous, images });
+  return result('created', { itemId, projectId: item.targetProjectId });
+}
+
+function logCleanup(deps, what) {
+  deps.alog('WARNING', 'automation', { ok: false, summary: `cleaning up failed: ${what}` });
+}
+
+// Deletes the images of a replaced item, except those the site shows by now. Those of an
+// approved item stay: earlier versions of the site can still show them.
+async function deleteReplaced(deps, { previous, images }) {
+  if (!previous || previous.status === 'approved') return;
+  let shown;
+  try {
+    shown = (await loadSite(deps.db, deps.db)).all.flatMap((project) => [project.image, project.gallery]);
+  } catch {
+    logCleanup(deps, 'the site could not be read, so replaced images were kept');
+    return;
+  }
+  await deleteImages({ bucket: deps.bucket, images: previous.images, keepUrls: [...images.map(({ url }) => url), ...shown] });
 }
 
 // Failures here are logged, so the caller sees the first error. An unreleased claim expires.
 async function undo(deps, { ledger, held, itemRef, images }) {
   try {
     await ledger.release(held);
-    // The save may have gone through although its answer was lost, so images in use stay.
-    const { images: stored = [] } = (await itemRef.get()).data() || {};
-    await deleteImages({ bucket: deps.bucket, images, keepUrls: stored.map(({ url }) => url) });
   } catch {
-    deps.alog('WARNING', 'automation', { ok: false, summary: `cleaning up after repository ${held.repoId} failed` });
+    logCleanup(deps, `the claim on repository ${held.repoId} was not released`);
   }
+  let stored;
+  try {
+    stored = (await itemRef.get()).data();
+  } catch {
+    logCleanup(deps, `new images of repository ${held.repoId} were kept, because its item could not be read`);
+    return;
+  }
+  // The save may have gone through although its answer was lost, so images in use stay.
+  const inUse = ((stored && stored.images) || []).map(({ url }) => url);
+  await deleteImages({ bucket: deps.bucket, images, keepUrls: inUse });
 }
 
 // -> { outcome: 'created'|'known'|'rejected-before'|'already-project'|'cap', itemId, projectId }
@@ -149,24 +201,23 @@ async function processRepo(deps, {
   if (!repo || repo.private !== false) throw githubError('github-not-found', 'That repository is not public.');
   const changeKey = change ? change.changeKey : null;
   const itemId = `repo_${repo.repoId}${changeKey ? `_${changeKey}` : ''}`;
-  const site = await loadSite(deps.db);
+  const unresolved = change ? [] : await resolveSiteLinks(deps, { repo, client });
 
-  let projectId = change && change.projectId;
-  if (!change) {
-    const found = await matchSite(deps, { site, repo, client });
-    if (found.match === 'exact') return result('already-project', found);
-    projectId = found.projectId;
-  }
-  const target = projectId == null ? null : site.editable.find((p) => p.id === projectId) || null;
-  if (change && !target) return result('known');
-
-  const refuse = (entry, item) => earlierResult({ entry, item, itemId, changeKey, force });
-  const claim = await createLedger(deps).claim({ repoId: repo.repoId, itemRef: itemRefFor(deps, itemId), refuse });
+  const check = async (entry, item, tx) => {
+    const site = await loadSite(tx, deps.db);
+    const { onSite, target } = change
+      ? { target: site.editable.find((p) => p.id === change.projectId) }
+      : locate({ site, repo, entry, unresolved });
+    if (onSite) return { refused: result('already-project', onSite) };
+    if (change && !target) return { refused: result('known') };
+    return { refused: earlierResult({ entry, item, site, itemId, changeKey, force }), site, target };
+  };
+  const claim = await createLedger(deps).claim({ repoId: repo.repoId, itemRef: itemRefFor(deps, itemId), check });
   if (claim.refused) return claim.refused;
   if (claim.inProgress) return { ...result('known'), inProgress: true };
   return draftClaimed(deps, {
-    claimId: claim.claimId, previous: claim.item, itemId, repo, client, site, target, changeKey,
-    relationship, workflowId, guidance, maxImages, deadline,
+    claimId: claim.claimId, previous: claim.item, itemId, repo, client, site: claim.site, target: claim.target,
+    changeKey, relationship, workflowId, guidance, maxImages, deadline,
   });
 }
 
@@ -197,23 +248,26 @@ async function draftAgain(deps, { id, client = publicClient(deps), deadline }) {
   if (!repo || repo.repoId !== item.repoId) {
     throw githubError('github-not-found', 'That repository is no longer public.');
   }
-  const site = await loadSite(deps.db);
-  if (!item.changeKey) {
-    const found = await matchSite(deps, { site, repo, client });
-    if (found.match === 'exact') return result('already-project', { itemId: id, projectId: found.projectId });
-  }
-  const claim = await createLedger(deps).claim({
-    repoId: repo.repoId, itemRef, refuse: (entry, current) => checkOpen(current),
-  });
+  const unresolved = item.changeKey ? [] : await resolveSiteLinks(deps, { repo, client });
+  const check = async (entry, current, tx) => {
+    checkOpen(current);
+    const site = await loadSite(tx, deps.db);
+    const { onSite } = current.changeKey ? {} : locate({ site, repo, entry, unresolved });
+    return onSite ? { refused: result('already-project', { itemId: id, ...onSite }) } : { site };
+  };
+  const claim = await createLedger(deps).claim({ repoId: repo.repoId, itemRef, check });
+  if (claim.refused) return claim.refused;
   if (claim.inProgress) throw busy('This repository is being drafted already.');
-  const { targetProjectId, changeKey, relationship, workflowId, acceptFields } = claim.item;
-  const target = targetProjectId === null ? null
-    : site.editable.find((p) => p.id === targetProjectId) || claim.item.current;
+  const { site } = claim;
+  const { kind, targetProjectId, current, changeKey, relationship, workflowId, acceptFields } = claim.item;
+  // The item stays what it is. A target without an ID is known only by its stored copy.
+  const latest = targetProjectId && site.editable.find((p) => p.id === targetProjectId);
+  const target = kind === 'update' ? latest || current : null;
   const drafted = await draftClaimed(deps, {
     claimId: claim.claimId, previous: claim.item, itemId: id, repo, client, site, target, changeKey,
     relationship, workflowId, acceptFields, deadline,
   });
-  return drafted.outcome === 'created' ? { ...drafted, outcome: 'drafted' } : drafted;
+  return { ...drafted, itemId: id, outcome: drafted.outcome === 'created' ? 'drafted' : drafted.outcome };
 }
 
 const actions = {

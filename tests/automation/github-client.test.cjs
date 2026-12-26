@@ -221,3 +221,10 @@ test('refreshToken sends no secret, and a refusal is an auth error', async () =>
   await assert.rejects(go(), { code: 'github-auth' });
   await assert.rejects(go(), { code: 'github-unavailable' });
 });
+
+test('an unavailable answer carries its HTTP status', async () => {
+  for (const status of [451, 503]) {
+    const { fetchImpl } = fakeGithub({ 'GET api.github.com/repos/octo/demo': () => reply({}, { status }) });
+    await assert.rejects(createGithubClient({ fetchImpl }).getRepo('octo/demo'), { code: 'github-unavailable', status });
+  }
+});

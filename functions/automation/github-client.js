@@ -67,7 +67,7 @@ function throwForStatus(res) {
   if (res.status === 401) throw githubError('github-auth', 'GitHub no longer accepts this sign-in.');
   if (res.status === 404) throw githubError('github-not-found', 'GitHub has nothing public at that address.');
   if (res.status < 200 || res.status > 299) {
-    throw githubError('github-unavailable', `GitHub answered with status ${res.status}.`);
+    throw githubError('github-unavailable', `GitHub answered with status ${res.status}.`, { status: res.status });
   }
   if (res.data === null) throw githubError('github-unavailable', 'GitHub sent an answer that could not be read.');
 }

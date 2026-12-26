@@ -63,6 +63,7 @@ const bucket = {
 const client = {
   getRepo: async (name) => {
     world.asked.push(name);
+    if (world.onAsk) await world.onAsk(name);
     const found = world.repos[name.toLowerCase()];
     if (found instanceof Error) throw found;
     return found || null;
@@ -85,7 +86,7 @@ const deps = () => ({
   generateDraft: async (prompt) => { world.prompts.push(prompt); return world.answer(prompt); },
 });
 
-const run = (over = {}) => processRepo(deps(), { repo: repo(), relationship: 'owner', workflowId: 'wf', client, ...over });
+const run = (over = {}, use = deps()) => processRepo(use, { repo: repo(), relationship: 'owner', workflowId: 'wf', client, ...over });
 const again = (id = 'repo_42') => draftAgain(deps(), { id, client });
 
 const project = (over = {}) => ({ id: 'p1', title: 'Something Else', cat: 'Web', type: '.app', image: 'i', gallery: 'g', desc: 'd', tags: [], skills: [], links: [], ...over });
@@ -230,6 +231,97 @@ test('a failure leaves an existing ledger entry as it was', async () => {
   assert.deepEqual(await ledger(), before);
 });
 
+// A database whose transactions, once the model was asked, go through `wrap`.
+function brokenDb(wrap, { unreadableItem = false } = {}) {
+  return new Proxy(db, {
+    get(target, key) {
+      if (key === 'runTransaction') {
+        return (work) => (world.prompts.length ? wrap(() => db.runTransaction(work)) : db.runTransaction(work));
+      }
+      if (key === 'collection' && unreadableItem) {
+        return (name) => {
+          const collection = db.collection(name);
+          if (name !== 'review_items') return collection;
+          return { doc: (id) => Object.assign(collection.doc(id), { get: async () => { throw new Error('unreadable'); } }) };
+        };
+      }
+      const value = target[key];
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+test('images are deleted even when the claim cannot be released', async () => {
+  const down = () => { throw new Error('database down'); };
+  await assert.rejects(run({}, { ...deps(), db: brokenDb(down) }), /database down/);
+  assert.deepEqual([world.saved.size, world.deleted.length], [0, 1]);
+  assert.ok(logs.length >= 1);
+});
+
+test('images are kept when it is unknown whether the item uses them', async () => {
+  const down = () => { throw new Error('database down'); };
+  await assert.rejects(run({}, { ...deps(), db: brokenDb(down, { unreadableItem: true }) }), /database down/);
+  assert.equal(world.saved.size, 1);
+});
+
+test('a save whose answer was lost keeps the item and its images', async () => {
+  let lost = false;
+  const loseFirst = async (commit) => {
+    const value = await commit();
+    if (lost) return value;
+    lost = true;
+    throw new Error('answer lost');
+  };
+  await assert.rejects(run({}, { ...deps(), db: brokenDb(loseFirst) }), /answer lost/);
+  const saved = await item();
+  assert.equal(saved.status, 'pending');
+  assert.deepEqual([...world.saved.keys()], saved.images.map(({ path }) => path));
+  assert.equal((await ledger()).status, 'proposed');
+});
+
+/* ---------- the site changes meanwhile ---------- */
+
+test('a project added while drafting stops the item', async () => {
+  world.answer = async () => { await site({ draft: [linked('octo/demo', { id: 'mine' })] }); return JSON.stringify(ANSWER); };
+  assert.deepEqual(await run(), { outcome: 'already-project', itemId: null, projectId: 'mine' });
+  assert.deepEqual([await count('review_items'), world.saved.size], [0, 0]);
+  assert.deepEqual([(await ledger()).status, (await ledger()).claim], ['linked', undefined]);
+});
+
+const approved = () => ({ status: 'approved', applied: { projectId: 'mine', before: null, after: { id: 'mine' } } });
+
+test('force does not undo an approval that has just happened', async () => {
+  await run();
+  await decide('rejected');
+  await site({ draft: [linked('octo/other', { id: 'other', title: 'Other' })] });
+  world.repos['octo/other'] = repo({ repoId: 9, fullName: 'octo/other' });
+  // Runs after the site was read and before the repository is claimed.
+  world.onAsk = async () => {
+    await db.doc('review_items/repo_42').update(approved());
+    await db.doc('github_repos/42').update({ status: 'approved' });
+    await site({ draft: [linked('octo/demo', { id: 'mine', repoId: 42 })] });
+  };
+  assert.deepEqual(await run({ force: true }), { outcome: 'already-project', itemId: null, projectId: 'mine' });
+  assert.deepEqual([(await item()).status, (await item()).applied], ['approved', approved().applied]);
+  assert.deepEqual([(await ledger()).status, (await ledger()).claim, world.capCalls], ['approved', undefined, 1]);
+});
+
+test('force leaves an approved update alone while its project is on the site', async () => {
+  await site({ draft: [project({ id: 'mine', title: 'Demo' })] });
+  await run();
+  await db.doc('review_items/repo_42').update(approved()); // the links were not accepted
+  await db.doc('github_repos/42').update({ status: 'approved' });
+  assert.deepEqual(await run({ force: true }), { outcome: 'known', itemId: 'repo_42', projectId: null });
+  assert.deepEqual((await item()).applied, approved().applied);
+  const change = { projectId: 'mine', changeKey: 'abc123' };
+  await run({ change });
+  await db.doc('review_items/repo_42_abc123').update(approved());
+  assert.equal((await run({ change, force: true })).outcome, 'known');
+  assert.equal((await item('repo_42_abc123')).status, 'approved');
+  await site({});
+  assert.equal((await run({ force: true })).outcome, 'created');
+});
+
 /* ---------- already decided ---------- */
 
 test('a rejected repository comes back only when forced', async () => {
@@ -299,15 +391,38 @@ test('a link that no longer resolves is not looked up on every run', async () =>
   assert.equal((await db.collection('github_repos').where('names', 'array-contains', 'octo/gone').get()).size, 1);
 });
 
-test('looking up links stops for a rate limit or refused sign-in, not for one bad answer', async () => {
+test('looking up links stops for a rate limit or refused sign-in', async () => {
   await site({ draft: [linked('octo/other')] });
   for (const code of ['github-rate-limit', 'github-auth']) {
     world.repos['octo/other'] = githubError(code, 'x');
     await assert.rejects(run(), { code });
     assert.deepEqual([await count('github_repos'), world.capCalls], [0, 0]);
   }
+});
+
+test('while GitHub cannot confirm a project link, nothing new is proposed', async () => {
+  // The project is this repository under its old name.
+  await site({ draft: [linked('octo/old-name', { id: 'mine' })] });
+  for (const status of [undefined, 500, 503, 408]) {
+    world.repos['octo/old-name'] = githubError('github-unavailable', 'x', { status });
+    for (const force of [false, true]) await assert.rejects(run({ force }), { code: 'github-unavailable' });
+  }
+  assert.deepEqual([await count('github_repos'), await count('review_items'), world.capCalls], [0, 0, 0]);
+  world.repos['octo/old-name'] = repo();
+  assert.equal((await run()).outcome, 'already-project');
+});
+
+test('an exact match needs no other link, and a permanent refusal is remembered', async () => {
+  await site({ draft: [linked('octo/other'), linked('octo/demo', { id: 'mine' })] });
   world.repos['octo/other'] = githubError('github-unavailable', 'x');
+  assert.equal((await run()).projectId, 'mine');
+  await db.recursiveDelete(db.collection('github_repos'));
+  await site({ draft: [linked('octo/other')] });
+  world.asked = [];
+  world.repos['octo/other'] = githubError('github-unavailable', 'x', { status: 451 });
   assert.equal((await run()).outcome, 'created');
+  await run({ repo: repo({ repoId: 43, fullName: 'octo/two', name: 'two' }) });
+  assert.deepEqual(world.asked, ['octo/other']);
 });
 
 test('more links than one query can hold', async () => {
@@ -335,6 +450,19 @@ test('a probable match becomes an update of that project', async () => {
     assert.equal((await run({ repo: testmadeeasy })).outcome, outcome);
   }
   assert.equal((await run({ repo: testmadeeasy, force: true })).outcome, 'created');
+});
+
+test('a probable match on a project without an ID is still an update', async () => {
+  const { id, ...target } = project({ title: 'Demo' });
+  await site({ draft: [target] });
+  assert.deepEqual(await run(), { outcome: 'created', itemId: 'repo_42', projectId: null });
+  const check = async () => {
+    const { kind, targetProjectId, current, acceptFields } = await item();
+    assert.deepEqual({ kind, targetProjectId, current, acceptFields }, { kind: 'update', targetProjectId: null, current: target, acceptFields: ['links'] });
+  };
+  await check();
+  await again();
+  await check();
 });
 
 test('a project that is no longer in the draft is not offered for updating', async () => {
@@ -428,6 +556,14 @@ test('drafting again keeps images the site still shows', async () => {
   const [old] = (await item()).images;
   await site({ published: [project({ image: old.url })] });
   await again();
+  assert.ok(world.saved.has(old.path));
+});
+
+test('drafting again keeps an image that was published meanwhile', async () => {
+  await run();
+  const [old] = (await item()).images;
+  world.answer = async () => { await site({ published: [project({ image: old.url })] }); return JSON.stringify(ANSWER); };
+  assert.equal((await again()).outcome, 'drafted');
   assert.ok(world.saved.has(old.path));
 });
 

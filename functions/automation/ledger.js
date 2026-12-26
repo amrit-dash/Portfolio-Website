@@ -14,6 +14,8 @@ const RECHECK_MS = 7 * 24 * 3600 * 1000; // a missing repository may become publ
 const QUERY_MAX = 30; // values one array-contains-any query accepts
 
 const lower = (name) => name.toLowerCase();
+// Refusals such as 403 or 451 stay; a timeout, a server error or no answer may pass.
+const isPermanent = ({ status }) => status >= 400 && status < 500 && status !== 408;
 const union = (...lists) => [...new Set(lists.flat().filter(Boolean))];
 
 function createLedger({ db, now }) {
@@ -53,37 +55,43 @@ function createLedger({ db, now }) {
   }
 
   // Finds out which repository every GitHub link in `projects` leads to, once per link.
-  // `repo` is one whose name is already known. A rate limit or a refused sign-in is thrown;
-  // any other failed lookup is tried again next time.
+  // `repo` is one whose name is already known. A rate limit or a refused sign-in is thrown.
+  // -> the names GitHub could not answer for just now; they may lead to any repository
   async function resolveLinks({ projects, client, repo }) {
     const names = union(projects.flatMap(githubNamesIn));
     const known = await namesOnRecord(names);
+    const unresolved = [];
     for (const name of names.filter((n) => !known.has(n))) {
       let found;
       try {
         found = name === lower(repo.fullName) ? repo : await client.getRepo(name);
       } catch (error) {
-        if (error.code === 'github-unavailable') continue;
-        if (error.code !== 'github-not-found') throw error;
+        if (error.code === 'github-unavailable' && !isPermanent(error)) {
+          unresolved.push(name);
+          continue;
+        }
+        if (!['github-not-found', 'github-unavailable'].includes(error.code)) throw error;
       }
       if (found) await saveLink(name, found);
       else await missingRef(name).set({ ...blank(null, 'missing'), names: [name], updatedAt: now() });
     }
+    return unresolved;
   }
 
-  // `refuse(entry, item)` returns a result when no work is needed. Otherwise the repository
-  // is claimed. -> { refused } | { inProgress: true } | { claimId, item }
-  function claim({ repoId, itemRef, refuse }) {
+  // `check(entry, item, tx)` may read more. It returns { refused } when no work is needed;
+  // otherwise the repository is claimed and what it returned is passed on.
+  // -> { refused } | { inProgress: true } | { claimId, item, ...checked }
+  function claim({ repoId, itemRef, check }) {
     const claimId = crypto.randomUUID();
     return db.runTransaction(async (tx) => {
       const [entrySnap, itemSnap] = await tx.getAll(entryRef(repoId), itemRef);
       const data = entrySnap.data() || { repoId };
       const item = itemSnap.data() || null;
-      const refused = refuse(data.status ? data : null, item);
-      if (refused) return { refused };
+      const checked = await check(data.status ? data : null, item, tx);
+      if (checked.refused) return checked;
       if (data.claim && data.claim.until.toMillis() > now().getTime()) return { inProgress: true };
       tx.set(entryRef(repoId), { ...data, claim: { id: claimId, until: new Date(now().getTime() + CLAIM_MS) } });
-      return { claimId, item };
+      return { ...checked, claimId, item };
     });
   }
 
