@@ -19,9 +19,19 @@ const yesNo = () => ({
   rule: 'must be true or false',
 });
 
-const text = (max) => ({
+// Without control characters and the ones that change the direction of text, which can
+// make a text look like another. Line breaks stay where `multiline`.
+const HIDDEN = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+const plainText = (value, multiline = false) => (multiline
+  ? value.replace(/\r\n?/g, '\n').split('\n').map((line) => line.replace(HIDDEN, '')).join('\n')
+  : value.replace(HIDDEN, '')).trim();
+
+const text = (max, { multiline } = {}) => ({
   default: '',
-  clean: (value) => (typeof value === 'string' && value.trim().length <= max ? value.trim() : undefined),
+  clean: (value) => {
+    const cleaned = typeof value === 'string' ? plainText(value, multiline) : undefined;
+    return cleaned !== undefined && cleaned.length <= max ? cleaned : undefined;
+  },
   rule: `must be text of at most ${max} characters`,
 });
 
@@ -35,10 +45,18 @@ function cleanList(value, pattern) {
 
 const nonEmpty = (list) => (list && list.length ? list : undefined);
 
+// `all` inside a list would read as an account of that name, so only a list of just that is taken.
+function cleanAccounts(value) {
+  if (value === 'all') return value;
+  const list = nonEmpty(cleanList(value, LOGIN));
+  if (!list || !list.includes('all')) return list;
+  return list.length === 1 ? 'all' : undefined;
+}
+
 const FIND_REPOS = {
   accounts: {
     default: 'all',
-    clean: (value) => (value === 'all' ? value : nonEmpty(cleanList(value, LOGIN))),
+    clean: cleanAccounts,
     rule: `must be "all" or a list of 1 to ${MAX.list} GitHub account names`,
   },
   relationship: {
@@ -75,7 +93,7 @@ const SETTINGS = {
       rule: 'must be a whole number from 1 to 8',
     },
   },
-  'ai.draftProject': { guidance: text(500) },
+  'ai.draftProject': { guidance: text(500, { multiline: true }) },
   'review.submit': {},
 };
 
@@ -110,7 +128,9 @@ function checkSchedule(input, errors) {
   if (kind === 'weekly' && !isWhole(weekday, 0, 6)) {
     errors.push('The schedule weekday must be a whole number from 0 (Sunday) to 6 (Saturday).');
   }
-  return { kind, hour, weekday: kind === 'weekly' ? weekday : null };
+  // -0 passes the checks above.
+  const plain = (number) => (number === 0 ? 0 : number);
+  return { kind, hour: plain(hour), weekday: kind === 'weekly' ? plain(weekday) : null };
 }
 
 // -> { type, params }; type is null when the step is not a known one
@@ -177,7 +197,7 @@ function check(input) {
   const errors = [];
   const { name: givenName, enabled = false, schedule: givenSchedule, steps: givenSteps } = input;
 
-  const name = typeof givenName === 'string' ? givenName.trim() : '';
+  const name = typeof givenName === 'string' ? plainText(givenName) : '';
   if (!name) errors.push('The workflow needs a name.');
   if (name.length > MAX.name) errors.push(`The name must be at most ${MAX.name} characters.`);
   if (typeof enabled !== 'boolean') errors.push('The workflow must be on or off (enabled: true or false).');

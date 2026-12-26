@@ -121,9 +121,19 @@ const editedLinks = ({ proposal, current }, target) => mergeLinkEdits({
   live: target.links, base: (current || {}).links, proposed: proposal.links,
 });
 
+const PICTURES = ['image', 'gallery'];
+
 // What an item stores to be compared with its target as it is now. The proposed links are
 // moved along: otherwise a link the target gained would look like one the owner removed.
-const compareWith = (item, target) => ({ current: target, proposal: { ...item.proposal, links: editedLinks(item, target) } });
+// So are pictures that came from the target, or they would look like the owner's own.
+function compareWith(item, target) {
+  const { proposal, flags } = item;
+  const next = { ...proposal, links: editedLinks(item, target) };
+  for (const slot of PICTURES) {
+    if (isSame(proposal[slot], (item.current || {})[slot])) next[slot] = target[slot] || '';
+  }
+  return { current: target, proposal: next, flags: withImageFlag(flags, next) };
+}
 
 // Returns { changed, target } instead when fields to accept were edited in the draft since
 // the owner could last see them here.
@@ -306,10 +316,12 @@ function saveItem(deps, { id, proposal: edits, acceptFields, roleLine }) {
 }
 
 // The proposal of an update shows the pictures of its target. A new project gets those
-// chosen from its own repository, except where the owner picked another of those already.
-function ownPictures({ proposal, images, chosen = pickRoles(images) }) {
-  const pick = (slot) => (images.some(({ url }) => url === proposal[slot]) ? proposal[slot] : chosen[slot]);
-  return { image: pick('image'), gallery: pick('gallery') };
+// chosen from its own repository instead. A picture that is not the target's was put there
+// by the owner, or came from this repository, and stays.
+function ownPictures({ proposal, current, images, chosen = pickRoles(images) }) {
+  const isOwn = (slot) => proposal[slot] && (images.some(({ url }) => url === proposal[slot])
+    || !isSame(proposal[slot], (current || {})[slot]));
+  return Object.fromEntries(PICTURES.map((slot) => [slot, isOwn(slot) ? proposal[slot] : chosen[slot]]));
 }
 
 // "Not the same, make it a new project." -> { outcome: 'converted', itemId }

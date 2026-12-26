@@ -651,14 +651,34 @@ test('a converted item loses the pictures of the project it is not', async () =>
     [{}, {}, a, a, []], // drafted before `chosen` existed
     [{ images: [] }, {}, '', '', ['needs-images']],
     [{ chosen: { image: b, gallery: b } }, { image: a }, a, b, []], // the owner picked one already
-    // The target got other pictures since, and `current` was brought up to date.
-    [{ chosen: { image: b, gallery: a }, current: target({ image: 'assets/new.png', gallery: 'assets/new.png' }) }, {}, b, a, []],
+    [{ chosen: { image: b, gallery: a } }, { image: 'assets/upload.png' }, 'assets/upload.png', a, []], // or uploaded one
+    [{ chosen: { image: b, gallery: a } }, { gallery: 'assets/upload.png' }, b, 'assets/upload.png', []],
+    [{ chosen: { image: '', gallery: a }, flags: ['needs-images'] }, { image: 'assets/upload.png' }, 'assets/upload.png', a, []],
+    [{ chosen: { image: b, gallery: a } }, { image: '' }, b, a, []], // an empty place is not a picture
   ];
   for (const [over, picked, image, gallery, flags] of cases) {
     const id = await seedUpdate({ ...over, proposal: { ...theirs, ...picked } });
     await ok('convertToNew', { id });
     const saved = await item();
     assert.deepEqual([saved.proposal.image, saved.proposal.gallery, saved.flags], [image, gallery, flags]);
+  }
+});
+
+test('pictures the target got since the draft are not taken for uploads', async () => {
+  const own = { image: imageOf('repo_42', 'bbb').url, gallery: imageOf('repo_42', 'aaa').url };
+  const theirs = { image: target().image, gallery: target().gallery };
+  for (const [picked, newer, image, gallery] of [
+    [{}, { image: 'assets/new.png', gallery: 'assets/new.png' }, own.image, own.gallery],
+    [{}, { image: '', gallery: '' }, own.image, own.gallery],
+    [{ image: 'assets/upload.png' }, { image: 'assets/new.png' }, 'assets/upload.png', own.gallery],
+  ]) {
+    const id = await seedUpdate({ chosen: own, acceptFields: ['desc'], proposal: { ...theirs, ...picked, desc: 'New text.' } });
+    // Refusing the approval brings `current` up to date.
+    await setProject(1, { ...newer, desc: 'Edited since.' });
+    await fails('approveItem', { id }, 'changed-since', 409, { fields: ['desc'] });
+    await ok('convertToNew', { id });
+    const { proposal, flags } = await item();
+    assert.deepEqual([proposal.image, proposal.gallery, flags], [image, gallery, []]);
   }
 });
 

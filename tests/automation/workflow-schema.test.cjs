@@ -248,6 +248,15 @@ test('accounts are "all" or a list of GitHub names', () => {
   }
 });
 
+test('a list of just "all" means every account, and "all" cannot be mixed with names', () => {
+  for (const accounts of [['all'], ['ALL'], ['All', 'all']]) assert.equal(findParams({ accounts }).accounts, 'all');
+  for (const accounts of [['all', 'octocat'], ['octocat', 'ALL']]) {
+    const errors = findErrors({ accounts });
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /accounts must be "all" or a list/);
+  }
+});
+
 test('other find settings are checked', () => {
   const bad = {
     relationship: [[], ['member'], 'owner', null, ['owner', 'x']],
@@ -265,6 +274,27 @@ test('other find settings are checked', () => {
     }
   }
   assert.equal(findParams({ pushedWithinDays: null }).pushedWithinDays, null);
+});
+
+test('control and text-direction characters are removed, and only guidance keeps line breaks', () => {
+  const hidden = '\u0000\u0007\u001b\u007f\u0085\u061c\u200e\u200f\u202a\u202e\u2066\u2069';
+  const workflow = valid(input({
+    name: `${hidden}My\n tools${hidden}`,
+    steps: steps({ find: { nameContains: `to${hidden}\r\nol` }, draft: { guidance: `${hidden}\nOne.${hidden}\r\nTwo.\rThree.\n\nFour. ` } }),
+  }));
+  assert.equal(workflow.name, 'My tools');
+  assert.equal(workflow.steps[0].params.nameContains, 'tool');
+  assert.equal(workflow.steps[3].params.guidance, 'One.\nTwo.\nThree.\n\nFour.');
+  assert.deepEqual(valid(workflow), workflow);
+  // Lengths count what is left, and other scripts and emoji stay whole.
+  assert.equal(valid(input({ name: `${hidden}${'a'.repeat(80)}` })).name.length, 80);
+  assert.equal(valid(input({ name: 'नमस्ते 👩‍💻 שלום' })).name, 'नमस्ते 👩‍💻 שלום');
+  assert.match(errorsOf(input({ name: hidden })).join(), /needs a name/);
+});
+
+test('minus zero becomes zero', () => {
+  const { schedule } = valid(input({ schedule: { kind: 'weekly', hour: -0, weekday: -0 } }));
+  assert.ok(Object.is(schedule.hour, 0) && Object.is(schedule.weekday, 0));
 });
 
 /* ---------- hostile input ---------- */
