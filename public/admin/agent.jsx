@@ -498,8 +498,8 @@ async function sendAgentMessage({ text, attachments, route, setAgentBusy }) {
     applyAgentTurnResult(res, (patch) => agentChat.patchLast(patch));
     if (!(res && res.error)) {
       try {
-        const remote = await Store.fsLoadDraft();
-        if (remote) await Store.adoptRemoteDraft(remote);
+        const remote = await Store.fsLoadDraftDoc();
+        if (remote) await Store.adoptRemoteDraft(remote.content, { updatedAtMs: remote.updatedAtMs });
       } catch (e) { /* offline */ }
     }
   } catch (e) {
@@ -540,8 +540,8 @@ async function retryAgentMessage({ failedIndex, route, setAgentBusy }) {
     applyAgentTurnResult(res, (patch) => agentChat.patchLast(patch));
     if (!(res && res.error)) {
       try {
-        const remote = await Store.fsLoadDraft();
-        if (remote) await Store.adoptRemoteDraft(remote);
+        const remote = await Store.fsLoadDraftDoc();
+        if (remote) await Store.adoptRemoteDraft(remote.content, { updatedAtMs: remote.updatedAtMs });
       } catch (e) { /* offline */ }
     }
   } catch (e) {
@@ -651,8 +651,8 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
         revertedPaths: { ...reverted, [i]: true },
       });
       try {
-        const remote = await Store.fsLoadDraft();
-        if (remote) await Store.adoptRemoteDraft(remote);
+        const remote = await Store.fsLoadDraftDoc();
+        if (remote) await Store.adoptRemoteDraft(remote.content, { updatedAtMs: remote.updatedAtMs });
       } catch (e) { /* offline */ }
     }
   };
@@ -661,8 +661,8 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
     if (r && r.ok) {
       agentChat.patchMessage(msgIndex, { undone: true });
       try {
-        const remote = await Store.fsLoadDraft();
-        if (remote) await Store.adoptRemoteDraft(remote);
+        const remote = await Store.fsLoadDraftDoc();
+        if (remote) await Store.adoptRemoteDraft(remote.content, { updatedAtMs: remote.updatedAtMs });
       } catch (e) { /* offline */ }
     }
   };
@@ -670,7 +670,7 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
     if (!publish || publishing || !canPublish) return;
     setPublishErr('');
     try {
-      const ok = await publish();
+      const { ok, message } = await publish();
       if (ok) {
         agentChat.push({
           role: 'assistant',
@@ -679,7 +679,7 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
           ts: Date.now(),
         });
       } else {
-        setPublishErr('Publish failed — try again');
+        setPublishErr(message);
       }
     } catch (e) {
       setPublishErr((e && e.message) || 'Publish failed — try again');

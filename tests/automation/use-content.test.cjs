@@ -58,12 +58,13 @@ function fakeReact() {
 }
 
 // One document per path. `hold('set')` makes the next writes wait until the returned
-// function is called; `fail` makes them throw. With `isEchoFirst` the listeners hear of a write
+// function is called; `fail` makes them throw. `failOn` does so for one path, and
+// `after` runs when a write is done, before the writer goes on. With `isEchoFirst` the listeners hear of a write
 // before the writer does; Firestore gives no order.
 function fakeFirestore(docs) {
   let clock = 1000;
   const listeners = [];
-  const state = { docs, gate: null, fail: false, isEchoFirst: false, writes: 0 };
+  const state = { docs, gate: null, fail: false, isEchoFirst: false, failOn: '', after: null, writes: 0 };
   const stamp = (data) => ({ ...structuredClone(data), updatedAt: { toMillis: ((ms) => () => ms)(clock += 10) } });
   const snapOf = (path) => ({ exists: !!docs[path], data: () => docs[path] });
   const write = (path, { updatedAt, ...data }) => {
@@ -81,18 +82,40 @@ function fakeFirestore(docs) {
   const doc = (path) => ({
     path,
     get: async () => snapOf(path),
-    set: async (data) => { await sent(); write(path, data); },
+    set: async (data) => {
+      await sent();
+      if (state.failOn === path) throw new Error('denied');
+      write(path, data);
+      if (state.after) await state.after(path);
+    },
     onSnapshot: (cb) => { listeners.push({ path, cb }); setImmediate(() => cb(snapOf(path))); return () => {}; },
   });
-  const empty = { empty: true, size: 0, docs: [], forEach() {} };
-  const query = { get: async () => empty, orderBy: () => query, limit: () => query, doc: () => doc('x') };
+  let lastId = 0;
+  const collection = (path) => {
+    const query = {
+      orderBy: () => query, limit: () => query, doc: (id) => doc(`${path}/${id || `auto${lastId += 1}`}`),
+      get: async () => {
+        const found = Object.keys(docs).filter((key) => key.startsWith(path + '/')).map((key) => ({ ...snapOf(key), id: key.split('/').pop(), ref: doc(key) }));
+        return { empty: !found.length, size: found.length, docs: found, forEach: (run) => found.forEach(run) };
+      },
+    };
+    return query;
+  };
   Object.assign(state, {
     server: write, // a change made by the server or another device
     hold() { let open; state.gate = new Promise((resolve) => { open = resolve; }); return () => { state.gate = null; open(); }; },
     db: {
       doc,
-      collection: () => query,
-      batch: () => ({ set() {}, update() {}, delete() {}, commit: async () => {} }),
+      collection,
+      batch: () => {
+        const writes = [];
+        return {
+          set: (ref, data) => writes.push(() => write(ref.path, data)),
+          update: (ref, data) => writes.push(() => Object.assign(docs[ref.path], data)),
+          delete: (ref) => { delete docs[ref.path]; },
+          commit: async () => { await sent(); writes.forEach((run) => run()); },
+        };
+      },
       runTransaction: async (work) => {
         await sent();
         const writes = [];
@@ -108,11 +131,13 @@ function fakeFirestore(docs) {
 const START = { hero: { name: 'Old', line: 'x' }, projects: [{ id: 'p1', title: 'One', tags: [] }] };
 const APPROVED = { id: 'new', title: 'Approved', tags: [] };
 
-async function open({ draft = START, published = START } = {}) {
+async function openAdmin({ draft = START, published = START, isEchoFirst = false, ...docs } = {}) {
   const server = fakeFirestore({
     'content/draft': { content: structuredClone(draft), updatedAt: { toMillis: () => 900 } },
     'content/published': { content: structuredClone(published), updatedAt: { toMillis: () => 800 } },
+    ...docs,
   });
+  server.isEchoFirst = isEchoFirst;
   const storage = new Map();
   const timers = new Map();
   let lastTimer = 0;
@@ -136,7 +161,7 @@ async function open({ draft = START, published = START } = {}) {
     get hook() { return render(window.ADMIN_STORE.useContent); },
     get draft() { return server.docs['content/draft'].content; },
     get hero() { return admin.hook.content.hero.name; },
-    get projects() { return admin.hook.content.projects.map(({ id }) => id); },
+    get projects() { return Array.from(admin.hook.content.projects, ({ id }) => id); },
     type: (name) => admin.hook.setAt('hero.name', name),
     // Lets the 1-second autosave timer fire.
     async autosave() {
@@ -168,9 +193,15 @@ async function open({ draft = START, published = START } = {}) {
   return admin;
 }
 
+// Firestore gives no order between the listener and the answer to a write, so each test
+// runs in both.
+const shared = (name, run) => [false, true].forEach((isEchoFirst) => {
+  test(`${name} (echo ${isEchoFirst ? 'first' : 'last'})`, () => run((options) => openAdmin({ ...options, isEchoFirst })));
+});
+
 /* ---------- flushDraftNow ---------- */
 
-test('an edit typed just before is saved at once, and approving keeps it', async () => {
+shared('an edit typed just before is saved at once, and approving keeps it', async (open) => {
   const admin = await open();
   admin.type('Typed');
   const flushed = await admin.change(async () => { assert.equal(admin.draft.hero.name, 'Typed'); admin.approveOnServer(); });
@@ -180,13 +211,13 @@ test('an edit typed just before is saved at once, and approving keeps it', async
   assert.deepEqual([admin.hero, admin.projects], ['Typed', ['new', 'p1']]);
 });
 
-test('without edits nothing is written', async () => {
+shared('without edits nothing is written', async (open) => {
   const admin = await open();
   assert.equal((await admin.hook.flushDraftNow()).ok, true);
   assert.equal(admin.server.writes, 0);
 });
 
-test('several edits in one event are all saved', async () => {
+shared('several edits in one event are all saved', async (open) => {
   const admin = await open();
   const { setAt, flushDraftNow } = admin.hook;
   setAt('hero.name', 'Typed');
@@ -195,7 +226,7 @@ test('several edits in one event are all saved', async () => {
   assert.deepEqual(admin.draft.hero, { name: 'Typed', line: 'too' });
 });
 
-test('an edit made while a save is on its way is saved as well', async () => {
+shared('an edit made while a save is on its way is saved as well', async (open) => {
   const admin = await open();
   const release = admin.server.hold();
   admin.type('First');
@@ -210,9 +241,8 @@ test('an edit made while a save is on its way is saved as well', async () => {
   assert.equal(admin.hero, 'Second'); // the echo of the first save does not bring it back
 });
 
-for (const isEchoFirst of [false, true]) test(`the echo of an own save does not hold up later edits in a focused field (echo ${isEchoFirst ? 'first' : 'last'})`, async () => {
+shared('the echo of an own save does not hold up later edits in a focused field', async (open) => {
   const admin = await open();
-  admin.server.isEchoFirst = isEchoFirst;
   admin.focused = { tagName: 'INPUT' };
   const release = admin.server.hold();
   admin.type('First');
@@ -224,7 +254,7 @@ for (const isEchoFirst of [false, true]) test(`the echo of an own save does not 
   assert.deepEqual([admin.draft.hero.name, admin.hero], ['Second', 'Second']);
 });
 
-test('a failed save stops, keeps the edit, and the next try saves it', async () => {
+shared('a failed save stops, keeps the edit, and the next try saves it', async (open) => {
   const admin = await open();
   admin.server.fail = true;
   admin.type('Typed');
@@ -239,7 +269,7 @@ test('a failed save stops, keeps the edit, and the next try saves it', async () 
   assert.equal(admin.draft.hero.name, 'Typed');
 });
 
-test('a conflict stops and keeps both changes', async () => {
+shared('a conflict stops and keeps both changes', async (open) => {
   const admin = await open();
   admin.focused = { tagName: 'INPUT' }; // the change from elsewhere is not taken over yet
   admin.server.docs['content/draft'] = { content: { ...START, projects: [APPROVED, ...START.projects] }, updatedAt: { toMillis: () => 5000 } };
@@ -253,7 +283,7 @@ test('a conflict stops and keeps both changes', async () => {
   assert.equal((await admin.hook.flushDraftNow()).ok, true);
 });
 
-test('a newer draft that waits to be taken over stops it, and nothing typed is lost', async () => {
+shared('a newer draft that waits to be taken over stops it, and nothing typed is lost', async (open) => {
   const admin = await open();
   admin.focused = { tagName: 'TEXTAREA' };
   admin.type('Typed');
@@ -269,14 +299,14 @@ test('a newer draft that waits to be taken over stops it, and nothing typed is l
   assert.deepEqual([admin.draft.hero.name, admin.draft.projects.length], ['Typed', 2]);
 });
 
-test('publishing in progress stops it', async () => {
+shared('publishing in progress stops it', async (open) => {
   const admin = await open();
   admin.type('Typed');
   const release = admin.server.hold();
   const publishing = admin.hook.publish();
   assert.match((await admin.hook.flushDraftNow()).message, /being published/);
   release();
-  assert.equal(await publishing, true);
+  assert.equal((await publishing).ok, true);
   assert.equal((await admin.hook.flushDraftNow()).ok, true);
   assert.equal(admin.server.docs['content/published'].content.hero.name, 'Typed');
 });
@@ -284,7 +314,7 @@ test('publishing in progress stops it', async () => {
 /* ---------- while the server works ---------- */
 
 for (const isFocused of [false, true]) {
-  test(`an edit typed while approving is kept, and so is the project (${isFocused ? 'focused' : 'unfocused'} field)`, async () => {
+  shared(`an edit typed while approving is kept, and so is the project (${isFocused ? 'focused' : 'unfocused'} field)`, async (open) => {
     const admin = await open();
     admin.focused = isFocused ? { tagName: 'INPUT' } : null;
     await admin.change(async () => {
@@ -299,22 +329,22 @@ for (const isFocused of [false, true]) {
   });
 }
 
-test('an edit typed while a request fails is still saved', async () => {
+shared('an edit typed while a request fails is still saved', async (open) => {
   const admin = await open();
   await admin.change(async () => { admin.type('Typed'); });
   await admin.autosave();
   assert.equal(admin.draft.hero.name, 'Typed');
 });
 
-test('publishing and a second change wait while the server changes the draft', async () => {
+shared('publishing and a second change wait while the server changes the draft', async (open) => {
   const admin = await open();
   await admin.change(async () => {
-    assert.equal(await admin.hook.publish(), false);
+    assert.match((await admin.hook.publish()).message, /being changed/);
     assert.match((await admin.hook.flushDraftNow()).message, /being changed/);
   });
 });
 
-test('an undo that makes the draft equal to the site takes the project out for good', async () => {
+shared('an undo that makes the draft equal to the site takes the project out for good', async (open) => {
   const admin = await open();
   await admin.change(async () => admin.approveOnServer());
   await settle();
@@ -326,15 +356,15 @@ test('an undo that makes the draft equal to the site takes the project out for g
   assert.deepEqual([admin.draft.hero.name, admin.draft.projects.length], ['Later', 1]);
 });
 
-test('an undo right after publishing is taken over although the listener is paused', async () => {
+shared('an undo right after publishing is taken over although the listener is paused', async (open) => {
   const admin = await open();
   await admin.change(async () => admin.approveOnServer());
-  assert.equal(await admin.hook.publish(), true);
+  assert.equal((await admin.hook.publish()).ok, true);
   await admin.change(async () => { admin.server.server('content/draft', { content: structuredClone(START) }); await settle(); });
   assert.deepEqual(admin.projects, ['p1']);
 });
 
-test('an undo that brings back exactly what was saved last is not taken for an echo', async () => {
+shared('an undo that brings back exactly what was saved last is not taken for an echo', async (open) => {
   const admin = await open();
   admin.type('Typed');
   await admin.change(async () => admin.approveOnServer());
@@ -344,4 +374,168 @@ test('an undo that brings back exactly what was saved last is not taken for an e
   });
   await admin.autosave();
   assert.deepEqual([admin.projects, admin.draft.projects.length, admin.hero], [['p1'], 1, 'Typed']);
+});
+
+/* ---------- replacing the whole draft ---------- */
+
+const version = (content) => ({ content, isCurrent: false, publishedAt: { toMillis: () => 100 } });
+const OLD = { hero: { name: 'Version', line: 'x' }, projects: [{ id: 'p0', title: 'Zero', tags: [] }] };
+const VERSIONS = { 'content/published/versions/v1': version(OLD), 'content/draft_archive': { content: OLD } };
+const replacements = [
+  ['revert to a published version', (admin) => admin.hook.revertToPublishedVersion('v1')],
+  ['restore of the archive', (admin) => admin.hook.revertDraftFromArchive()],
+];
+
+for (const [name, replace] of replacements) {
+  shared(`after a ${name}, a change made elsewhere is not written over`, async (open) => {
+    const admin = await open(VERSIONS);
+    admin.type('Before');
+    await admin.autosave();
+    assert.equal(await replace(admin), true);
+    await settle();
+    admin.approveOnServer();
+    await settle();
+    await admin.autosave();
+    assert.deepEqual([admin.hero, admin.projects], ['Version', ['new', 'p0']]);
+    assert.deepEqual([admin.draft.hero.name, admin.draft.projects.length], ['Version', 2]);
+  });
+
+  shared(`a ${name} drops an edit that is not saved, on the screen and in Firestore`, async (open) => {
+    const admin = await open(VERSIONS);
+    admin.type('Unsaved');
+    assert.equal(await replace(admin), true);
+    await settle();
+    await admin.autosave();
+    assert.deepEqual([admin.hero, admin.draft.hero.name, admin.projects], ['Version', 'Version', ['p0']]);
+    admin.type('Next');
+    await admin.autosave();
+    assert.deepEqual([admin.hero, admin.draft.hero.name], ['Next', 'Next']);
+  });
+
+  shared(`a failed ${name} keeps an edit that is not saved`, async (open) => {
+    const admin = await open();
+    admin.type('Unsaved');
+    assert.equal(await replace(admin), false);
+    await admin.autosave();
+    assert.deepEqual([admin.hero, admin.draft.hero.name], ['Unsaved', 'Unsaved']);
+  });
+}
+
+shared('discarding drops unpublished edits, and keeps a change made elsewhere', async (open) => {
+  const admin = await open();
+  admin.type('Saved');
+  await admin.autosave();
+  admin.type('Unsaved');
+  admin.server.docs['content/draft'] = { content: { ...admin.draft, projects: [APPROVED, ...START.projects] }, updatedAt: { toMillis: () => 5000 } }; // not heard of yet
+  assert.equal(await admin.hook.discardDraft(), true);
+  await admin.autosave();
+  assert.deepEqual([admin.hero, admin.projects], ['Old', ['new', 'p1']]);
+  assert.deepEqual([admin.draft.hero.name, admin.draft.projects.length], ['Old', 2]);
+  admin.server.server('content/draft', { content: { ...admin.draft, projects: START.projects } });
+  await settle();
+  await admin.autosave();
+  assert.deepEqual([admin.projects, admin.draft.projects.length, admin.hero], [['p1'], 1, 'Old']);
+});
+
+shared('replacing the draft waits while the server changes it', async (open) => {
+  const admin = await open(VERSIONS);
+  await admin.change(async () => {
+    for (const [, replace] of replacements) assert.ok(!await replace(admin));
+    assert.ok(!await admin.hook.discardDraft());
+  });
+  assert.equal(admin.server.writes, 0);
+});
+
+/* ---------- publishing ---------- */
+
+shared('an edit typed while publishing stays on the screen and is saved', async (open) => {
+  const admin = await open();
+  admin.type('Published');
+  const release = admin.server.hold();
+  const publishing = admin.hook.publish();
+  await settle();
+  admin.type('Typed meanwhile');
+  release();
+  assert.equal((await publishing).ok, true);
+  assert.equal(admin.hero, 'Typed meanwhile');
+  assert.equal(admin.hook.hasUnpublishedEdits, true);
+  await admin.autosave();
+  assert.deepEqual([admin.hero, admin.draft.hero.name, admin.server.docs['content/published'].content.hero.name], ['Typed meanwhile', 'Typed meanwhile', 'Published']);
+});
+
+shared('a change made elsewhere while publishing is taken over', async (open) => {
+  const admin = await open();
+  admin.type('Published');
+  admin.server.after = async (path) => { if (path === 'content/published') admin.approveOnServer(); };
+  assert.equal((await admin.hook.publish()).ok, true);
+  await settle();
+  await admin.autosave();
+  assert.deepEqual([admin.hero, admin.projects, admin.draft.projects.length], ['Published', ['new', 'p1'], 2]);
+});
+
+shared('publishing stops when the draft was changed elsewhere, and joins both', async (open) => {
+  const admin = await open();
+  admin.type('Typed');
+  admin.server.docs['content/draft'] = { content: { ...START, projects: [APPROVED, ...START.projects] }, updatedAt: { toMillis: () => 5000 } };
+  const { ok, message } = await admin.hook.publish();
+  assert.deepEqual([ok, /joined/.test(message)], [false, true]);
+  assert.equal(admin.server.docs['content/published'].content.hero.name, 'Old');
+  await admin.autosave();
+  assert.deepEqual([admin.draft.hero.name, admin.draft.projects.length], ['Typed', 2]);
+  assert.equal((await admin.hook.publish()).ok, true);
+});
+
+shared('a write that fails is not called published', async (open) => {
+  const admin = await open();
+  admin.type('Typed');
+  admin.server.failOn = 'content/published';
+  assert.match((await admin.hook.publish()).message, /Publish failed/);
+  assert.equal(admin.hook.publishedSnapshot.hero.name, 'Old');
+  admin.server.failOn = '';
+  await admin.autosave();
+  assert.equal((await admin.hook.publish()).ok, true);
+  assert.equal(admin.server.docs['content/published'].content.hero.name, 'Typed');
+});
+
+/* ---------- several at once ---------- */
+
+shared('autosave waits until the last of two server changes is done', async (open) => {
+  const admin = await open();
+  admin.hook.setAgentBusy(true); // agent turn
+  admin.hook.setAgentBusy(true); // review decision
+  admin.type('Typed');
+  admin.hook.setAgentBusy(false);
+  await admin.autosave();
+  assert.deepEqual([admin.server.writes, admin.hook.agentBusy], [0, true]);
+  admin.hook.setAgentBusy(false);
+  await admin.autosave();
+  assert.deepEqual([admin.draft.hero.name, admin.hook.agentBusy], ['Typed', false]);
+});
+
+const qa = (q, a) => ({ qs: [q], as: [a] });
+const WITH_QA = { ...START, bot: { qa: [qa('one', '1'), qa('two', '2')] } };
+
+shared('a question added elsewhere while another is edited here is kept', async (open) => {
+  const admin = await open({ draft: WITH_QA, published: WITH_QA });
+  admin.hook.setAt('bot.qa', [qa('one', 'typed'), qa('two', '2')]);
+  admin.server.server('content/draft', { content: { ...WITH_QA, bot: { qa: [...WITH_QA.bot.qa, qa('three', '3')] } } });
+  await settle();
+  await admin.autosave();
+  const expected = [qa('one', 'typed'), qa('two', '2'), qa('three', '3')];
+  assert.deepEqual(JSON.parse(JSON.stringify([admin.hook.content.bot.qa, admin.draft.bot.qa])), [expected, expected]);
+  assert.deepEqual([...admin.hook.remoteDraftNotice.lines], []);
+});
+
+shared('the notice names what was changed on both sides, and a deleted project', async (open) => {
+  const two = { ...START, projects: [...START.projects, { id: 'p2', title: 'Two', tags: [] }] };
+  const admin = await open({ draft: two, published: two });
+  admin.type('Mine');
+  admin.hook.setAt('projects', [two.projects[0], { ...two.projects[1], desc: 'typed' }]);
+  admin.server.server('content/draft', { content: { hero: { name: 'Theirs', line: 'x' }, projects: START.projects } });
+  await settle();
+  const { lines } = admin.hook.remoteDraftNotice;
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /Yours was kept. Check: Hero & intro\./);
+  assert.match(lines[1], /"Two" \(Projects\) was deleted elsewhere/);
+  assert.deepEqual([admin.hero, admin.projects], ['Mine', ['p1']]);
 });

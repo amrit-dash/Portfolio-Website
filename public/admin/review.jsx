@@ -201,7 +201,7 @@ const REVIEW_WORK = {
 };
 
 /* An opened pending item. `actions` get the form, to save it first. */
-function ReviewItem({ item, content, work, problem, actions }) {
+function ReviewItem({ item, content, work, problem, actions, openForm }) {
   const { Btn, Field, Input } = window.ADMIN_UI;
   const { ProjectBody } = window.ADMIN_EDITORS_WP;
   const L = window.REVIEW_LOGIC;
@@ -217,7 +217,14 @@ function ReviewItem({ item, content, work, problem, actions }) {
   const form = formRef.current;
   useRvEffect(() => { form.receive(item); }, [item]);
   // Closing the item must not drop the last edit.
-  useRvEffect(() => () => { form.flush(); }, []);
+  useRvEffect(() => {
+    const mine = { id: item.id, form };
+    openForm.current = mine;
+    return () => {
+      form.flush();
+      if (openForm.current === mine) openForm.current = null;
+    };
+  }, []);
 
   const { values } = form;
   const isUpdate = item.kind === 'update';
@@ -345,12 +352,12 @@ function ReviewPage({ content, publishedSnapshot, publishedAt, synced, pending, 
   const [undoing, setUndoing] = useRvState(null); // { id, fields }: undo needs a yes
   const [isRejecting, setIsRejecting] = useRvState(false);
   const workingRef = useRvRef({});
+  const openForm = useRvRef(null); // { id, form } of the open item
   const decided = useReviewItems(tab, tab !== 'pending');
   const { items, retry } = tab === 'pending' ? pending : decided;
   const tabInfo = REVIEW_TABS.find(({ id }) => id === tab);
   const chosen = (pending.items || []).filter(({ id }) => ticked.includes(id));
 
-  const openTab = (id) => { setTab(id); setUndoing(null); };
   const say = (next) => setNotice({ key: Date.now(), ...next });
   const isLive = (projectId) => ((publishedSnapshot || {}).projects || []).some(({ id }) => id === projectId);
   const isInDraft = (projectId) => (content.projects || []).some(({ id }) => id === projectId);
@@ -358,9 +365,18 @@ function ReviewPage({ content, publishedSnapshot, publishedAt, synced, pending, 
     // "Edit it under Projects" is no help while only visitors still see the project.
     const text = result.error === 'already-project' && isLive(result.projectId) && !isInDraft(result.projectId)
       ? 'This project is out of your draft but still on your live site. Publish your draft first, then try again.'
-      : L.explain(result);
+      : result.error === 'draft-not-saved' ? result.message : L.explain(result);
     setProblems((all) => ({ ...all, [id]: { text, fields: result.fields || [], tone: result.tone } }));
   };
+
+  // Runs `then` when the open item can be closed. What could not be saved keeps it open once.
+  const leaveItem = async (then) => {
+    const open = openForm.current;
+    const message = open && open.form.status !== 'saved' ? await open.form.leave() : '';
+    if (message) fail(open.id, { message }); else then();
+  };
+  const openTab = (id) => leaveItem(() => { setTab(id); setUndoing(null); });
+  const openItem = (id) => leaveItem(() => { setTab('pending'); setOpenId(id); });
 
   // One thing at a time per item.
   const run = async (id, what, job) => {
@@ -491,8 +507,8 @@ function ReviewPage({ content, publishedSnapshot, publishedAt, synced, pending, 
   const renderPending = (item) => (
     <ReviewPendingRow key={item.id} item={item} isTicked={ticked.includes(item.id)} isOpen={openId === item.id}
       onTick={() => setTicked((all) => (all.includes(item.id) ? all.filter((id) => id !== item.id) : [...all, item.id]))}
-      onOpen={() => setOpenId(openId === item.id ? null : item.id)}>
-      <ReviewItem item={item} content={content} work={working[item.id]} problem={problems[item.id]} actions={actions} />
+      onOpen={() => openItem(openId === item.id ? null : item.id)}>
+      <ReviewItem item={item} content={content} work={working[item.id]} problem={problems[item.id]} actions={actions} openForm={openForm} />
     </ReviewPendingRow>
   );
 
@@ -500,7 +516,7 @@ function ReviewPage({ content, publishedSnapshot, publishedAt, synced, pending, 
     const isGone = synced && !isInDraft(item.applied.projectId);
     return (
       <ReviewDecidedRow key={item.id} item={item} work={working[item.id]} problem={problems[item.id]}
-        badge={<>{item.kind === 'update' && <ReviewBadge>UPDATE</ReviewBadge>}{isGone && <ReviewBadge tone="warn">Not on site</ReviewBadge>}</>}
+        badge={<>{item.kind === 'update' && <ReviewBadge>UPDATE</ReviewBadge>}{isGone && <ReviewBadge tone="warn">Not in your draft</ReviewBadge>}</>}
         action={isGone
           ? { label: 'Propose again', icon: 'reset', hint: 'Uses one AI call', run: () => proposeAgain(item) }
           : { label: 'Undo approval', icon: 'reset', run: () => undo(item) }}>
@@ -527,7 +543,7 @@ function ReviewPage({ content, publishedSnapshot, publishedAt, synced, pending, 
       {notice && (
         <ReviewNotice key={notice.key} tone={notice.tone} lines={notice.lines} takeFocus onClose={() => setNotice(null)}
           actions={notice.openId && (tab !== 'pending' || openId !== notice.openId)
-            ? <Btn sm onClick={() => { openTab('pending'); setOpenId(notice.openId); }}>Open it</Btn> : null}>
+            ? <Btn sm onClick={() => openItem(notice.openId)}>Open it</Btn> : null}>
           {notice.projectId ? (
             <>
               <b>{notice.isUpdate ? 'The update is in your draft.' : 'Added to your draft.'}</b>{' '}

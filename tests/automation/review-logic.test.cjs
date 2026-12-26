@@ -154,11 +154,17 @@ test('other changes are counted by section and by project', () => {
   assert.equal(countOtherChanges({ draft: { ...published, projects: [...published.projects].reverse() }, published, projectId: 'mine' }), 1);
 });
 
-test('messages are plain, and unknown ones use the text of the server', () => {
+test('messages are plain, and an unknown answer is never shown raw', () => {
   assert.match(explain({ error: 'changed-since', fields: ['desc', 'image'] }), /description, thumbnail/);
   assert.match(explain({ error: 'github-rate-limit', resetAt: '2026-12-26T10:00:00Z' }), /after \d/);
   assert.match(explain({ outcome: 'cap' }), /limit/);
-  assert.equal(explain({ error: 'review-busy', message: 'Being drafted.' }), 'Being drafted.');
+  assert.match(explain({ error: 'review-busy', message: 'Being drafted.' }), /Wait a minute/);
+  assert.match(explain({ error: 'github-auth', message: 'x' }), /Connect your GitHub account/);
+  assert.match(explain({ error: 'not-signed-in' }), /Sign in again/);
+  assert.equal(explain({ message: 'Written for this page.' }), 'Written for this page.');
+  for (const error of ['http-500', 'http-404', 'bad-response', 'internal', 'constructor', 'unknown']) {
+    assert.equal(explain({ error, message: 'HTTP 500 from /automation — <html>raw body' }), 'The server did not finish. Check this list in a minute, then try again.');
+  }
   assert.match(describeUndo({ removed: true, restored: [], kept: [], published: true }, 'T'), /cannot approve it again/);
   assert.match(describeUndo({ removed: false, restored: ['desc'], kept: ['title'], published: false }, 'T'), /edited it after approving: title/);
 });
@@ -166,4 +172,16 @@ test('messages are plain, and unknown ones use the text of the server', () => {
 test('only http and https links are clickable', () => {
   // eslint-disable-next-line no-script-url
   assert.deepEqual(['https://a.b', ' HTTP://a.b', 'javascript:alert(1)', 'data:x', '//a.b', '', null].map(isHttpLink), [true, true, false, false, false, false, false]);
+});
+
+test('closing an item with something unsaved is held up once', async () => {
+  const { form } = open({ answers: [undefined, { error: 'unreachable' }, { error: 'unreachable' }] });
+  form.edit({ title: 'Fine' });
+  assert.equal(await form.leave(), '');
+  form.edit({ title: 'Lost' });
+  assert.match(await form.leave(), /not saved.*did not answer.*Close this item again/);
+  assert.equal(await form.leave(), '');
+  form.edit({ links: [{ label: 'Half', href: '' }] });
+  assert.match(await form.leave(), /links/);
+  assert.equal(await form.leave(), '');
 });

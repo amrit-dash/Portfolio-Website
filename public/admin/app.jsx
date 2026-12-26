@@ -754,18 +754,20 @@ function AdminApp() {
   const [previewMode, setPreviewMode] = useAState('draft');
   const [previewShowBoot, setPreviewShowBoot] = useAState(false);
   const [flash, setFlash] = useAState(null);
+  const [draftClashes, setDraftClashes] = useAState(null); // stays until it is closed
   const [revertingVersionId, setRevertingVersionId] = useAState(null);
   const [revertingDraft, setRevertingDraft] = useAState(false);
   const {
     content, setAt, replace, publish, discardDraft, syncDraftFromPublished, previewDraft,
     hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, publishedSnapshot,
-    publishedAt, draftUpdatedAt, saveLLMConfig, setAgentBusy, publishing, draftSyncStatus,
+    publishedAt, draftUpdatedAt, saveLLMConfig, agentBusy, setAgentBusy, publishing, draftSyncStatus,
     canPublish, remoteDraftNotice, synced, flushDraftNow, adoptRemoteDraft, revertToPublishedVersion, revertDraftFromArchive,
   } = window.ADMIN_STORE.useContent();
   const pendingReview = window.ADMIN_REVIEW.useReviewItems('pending', !!user);
   const { draftArchive, publishedVersions } = window.ADMIN_STORE.useVersionHistory(synced);
   useAEffect(() => {
     if (!remoteDraftNotice) return;
+    if (remoteDraftNotice.lines.length) setDraftClashes((old) => [...new Set([...(old || []), ...remoteDraftNotice.lines])]);
     setFlash('Draft updated on another device');
     const t = setTimeout(() => setFlash(null), 2800);
     return () => clearTimeout(t);
@@ -789,19 +791,24 @@ function AdminApp() {
   };
   const changePreviewMode = (mode) => { setPreviewMode(mode); if (mode === 'draft') previewDraft(); else window.ADMIN_STORE.Store.clearPreview(); };
 
+  const [publishProblem, setPublishProblem] = useAState(null);
+  // A review decision or an agent turn is changing the draft on the server.
+  const isDraftHeld = () => {
+    if (!agentBusy) return false;
+    setFlash('The draft is being changed right now. Try again in a moment.');
+    setTimeout(() => setFlash(null), 2800);
+    return true;
+  };
   const doPublish = async () => {
     if (!canPublish) return;
-    const ok = await publish();
-    if (!ok) {
-      setFlash('Publish failed — try again');
-      setTimeout(() => setFlash(null), 2800);
-      return;
-    }
+    const { ok, message } = await publish();
+    if (!ok) { setPublishProblem(message); return; }
+    setPublishProblem(null);
     setFlash('Published to site ✓');
     setTimeout(() => setFlash(null), 2600);
   };
   const doSyncFromPublished = async () => {
-    if (!showSyncFromLive) return;
+    if (!showSyncFromLive || isDraftHeld()) return;
     if (!confirm('Replace your entire draft with the live published snapshot? All unpublished edits will be lost. This cannot be undone.')) return;
     const ok = await syncDraftFromPublished();
     if (!ok) { setFlash('Nothing to sync — no published content found'); setTimeout(() => setFlash(null), 2800); return; }
@@ -809,7 +816,7 @@ function AdminApp() {
     setFlash('Draft synced from live site ✓'); setTimeout(() => setFlash(null), 2800);
   };
   const doDiscard = async () => {
-    if (!hasUnpublishedEdits || !publishedSnapshot) return;
+    if (!hasUnpublishedEdits || !publishedSnapshot || isDraftHeld()) return;
     if (!confirm('Discard all unpublished changes and revert the draft to the last published snapshot?')) return;
     const ok = await discardDraft();
     if (ok) {
@@ -820,7 +827,7 @@ function AdminApp() {
     }
   };
   const doRevertVersion = async (versionId) => {
-    if (!versionId || revertingVersionId) return;
+    if (!versionId || revertingVersionId || isDraftHeld()) return;
     setRevertingVersionId(versionId);
     try {
       const ok = await revertToPublishedVersion(versionId);
@@ -836,7 +843,7 @@ function AdminApp() {
     }
   };
   const doRevertDraft = async () => {
-    if (revertingDraft) return;
+    if (revertingDraft || isDraftHeld()) return;
     setRevertingDraft(true);
     try {
       const ok = await revertDraftFromArchive();
@@ -859,7 +866,7 @@ function AdminApp() {
   const E = window.ADMIN_EDITORS, WP = window.ADMIN_EDITORS_WP, BOT = window.ADMIN_BOT;
   const renderRoute = () => {
     switch (route) {
-      case 'overview': return <Overview content={content} analytics={analytics} hasUnpublishedEdits={hasUnpublishedEdits} showSyncFromLive={showSyncFromLive} onPublish={doPublish} onPreview={() => openPreview('draft')} onDiscard={doDiscard} onSyncFromPublished={doSyncFromPublished} onResetAnalytics={resetAnalytics} go={go} canPublish={canPublish} publishing={publishing} />;
+      case 'overview': return <Overview content={content} analytics={analytics} hasUnpublishedEdits={hasUnpublishedEdits} showSyncFromLive={showSyncFromLive} onPublish={doPublish} onPreview={() => openPreview('draft')} onDiscard={doDiscard} onSyncFromPublished={doSyncFromPublished} onResetAnalytics={resetAnalytics} go={go} canPublish={canPublish && !agentBusy} publishing={publishing} />;
       case 'analytics': return <AnalyticsPage analytics={analytics} onReset={resetAnalytics} />;
       case 'hero': return <E.HeroEditor content={content} setAt={setAt} />;
       case 'about': return <E.AboutEditor content={content} setAt={setAt} />;
@@ -884,13 +891,13 @@ function AdminApp() {
           onPreview={() => openPreview('draft')}
           onRevertVersion={doRevertVersion}
           onRevertDraft={doRevertDraft}
-          canPublish={canPublish}
+          canPublish={canPublish && !agentBusy}
           publishing={publishing}
           revertingVersionId={revertingVersionId}
           revertingDraft={revertingDraft}
         />
       );
-      default: return <Overview content={content} analytics={analytics} hasUnpublishedEdits={hasUnpublishedEdits} showSyncFromLive={showSyncFromLive} onPublish={doPublish} onPreview={() => openPreview('draft')} onDiscard={doDiscard} onSyncFromPublished={doSyncFromPublished} onResetAnalytics={resetAnalytics} go={go} canPublish={canPublish} publishing={publishing} />;
+      default: return <Overview content={content} analytics={analytics} hasUnpublishedEdits={hasUnpublishedEdits} showSyncFromLive={showSyncFromLive} onPublish={doPublish} onPreview={() => openPreview('draft')} onDiscard={doDiscard} onSyncFromPublished={doSyncFromPublished} onResetAnalytics={resetAnalytics} go={go} canPublish={canPublish && !agentBusy} publishing={publishing} />;
     }
   };
 
@@ -913,9 +920,21 @@ function AdminApp() {
           {hasUnpublishedEdits && publishedSnapshot && (
             <span className="topbar__hide-sm"><Btn kind="ghost" icon="reset" onClick={doDiscard} title="Discard unpublished edits">Discard</Btn></span>
           )}
-          <Btn kind="primary" icon="publish" onClick={doPublish} disabled={!canPublish}>{publishing ? 'Publishing…' : 'Publish'}</Btn>
+          <Btn kind="primary" icon="publish" onClick={doPublish} disabled={!canPublish || agentBusy} title={agentBusy ? 'The draft is being changed right now' : undefined}>{publishing ? 'Publishing…' : 'Publish'}</Btn>
         </div>
-        <div className="canvas">{renderRoute()}</div>
+        <div className="canvas">
+          {(draftClashes || publishProblem) && (
+            <div className="callout callout--actions" role="alert">
+              <AdminIcon name="info" size={16} />
+              <div className="callout__body">
+                {publishProblem && <p>{publishProblem}</p>}
+                {(draftClashes || []).map((line) => <p key={line}>{line}</p>)}
+              </div>
+              <button type="button" className="iconbtn" aria-label="Close message" onClick={() => { setDraftClashes(null); setPublishProblem(null); }}><AdminIcon name="x" size={13} /></button>
+            </div>
+          )}
+          {renderRoute()}
+        </div>
       </div>
       <PreviewDrawer open={preview} mode={previewMode} onClose={() => { setPreview(false); window.ADMIN_STORE.Store.clearPreview(); }} onMode={changePreviewMode}
         content={content} publishedContent={publishedSnapshot || window.ADMIN_STORE.Store.loadPublished()} showSyncFromLive={showSyncFromLive} onSyncFromPublished={doSyncFromPublished}

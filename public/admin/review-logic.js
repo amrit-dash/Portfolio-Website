@@ -48,6 +48,7 @@
     let timer = null;
     let error = '';
     let isStopped = false;
+    let isWarned = false;
     let earlier = []; // what our saves stored; the listener can report them late
 
     const isEqual = (field, a, b) => isSame(clean(field, a), clean(field, b));
@@ -116,12 +117,21 @@
       get status() { return running ? 'saving' : error ? 'failed' : bad().length ? 'bad' : edited().length ? 'waiting' : 'saved'; },
       edit(changes) {
         typed = { ...typed, ...changes };
+        isWarned = false;
         if (timer) cancel(timer);
         timer = later(() => { timer = null; flush(); }, delay);
         onChange();
       },
       // Saves everything now. -> { ok, message }
       flush,
+      // Asked before the item is closed. -> '' when it may close, or what would be lost.
+      // Asked again without another edit, it may close.
+      async leave() {
+        const saved = await flush();
+        if (saved.ok || isWarned) return '';
+        isWarned = true;
+        return `${error ? 'Your edits are not saved. ' : ''}${saved.message} Close this item again to drop what is not saved.`;
+      },
       // The item as the listener reports it.
       receive(next) {
         const values = valuesOf(next);
@@ -203,13 +213,23 @@
     'review-item-pending': () => 'This item is in Pending already.',
     'review-item-approved': () => 'This item was approved already.',
     'review-item-rejected': () => 'This item was rejected already.',
+    'edited-since': ({ fields = [] }) => `This project was edited after it was approved: ${list(fields)}. Choose Undo approval again to go on.`,
+    'review-busy': () => 'This item is being drafted or changed right now. Wait a minute, then try again.',
+    'github-auth': () => 'GitHub did not accept the saved sign-in, so nothing was changed. Connect your GitHub account again, then try again.',
+    'github-not-configured': () => 'GitHub sign-in is not set up for this site yet. Set it up, then try again.',
+    'not-signed-in': () => 'You are signed out. Sign in again, then try again.',
+    forbidden: () => 'Your sign-in was not accepted. Sign out, sign in as the owner, then try again.',
+    'nothing-selected': () => 'Tick at least one change, then approve.',
     unreachable: () => 'The server did not answer. Check your connection and this list, then try again.',
     cap: () => 'Today\'s limit for AI calls is reached, so nothing was drafted. Try again tomorrow.',
   };
-  // One plain sentence for an error answer, or for an outcome that did nothing.
-  function explain(result) {
-    const sentence = SENTENCES[result.error || result.outcome];
-    return sentence ? sentence(result) : result.message || 'Something went wrong. Try again.';
+  // One plain sentence for an error answer, or for an outcome that did nothing. A message
+  // that came with an unknown code can be a raw answer of some server, so it is not shown.
+  // One without a code was written for this page.
+  function explain({ message, ...result }) {
+    const code = result.error || result.outcome;
+    if (Object.hasOwn(SENTENCES, code)) return SENTENCES[code](result);
+    return !code && message ? message : 'The server did not finish. Check this list in a minute, then try again.';
   }
 
   // What an undo did, for the owner to read.
