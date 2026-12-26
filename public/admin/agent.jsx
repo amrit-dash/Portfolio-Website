@@ -61,31 +61,6 @@ async function prepareImageAttachment(file) {
   return { mime, data, bytes: blob.size, preview: URL.createObjectURL(blob) };
 }
 
-/* Flatten server turnMeta + local undo/revert state onto a UI message. */
-function applyTurnMeta(msg, cache) {
-  if (!msg || msg.role !== 'assistant') return msg;
-  const tm = msg.turnMeta || (msg.turnId && cache && cache[msg.turnId]) || null;
-  if (!tm) return msg;
-  const cached = (msg.turnId && cache && cache[msg.turnId]) || {};
-  const out = {
-    ...msg,
-    turnId: tm.turnId || msg.turnId,
-    auditId: tm.auditId || msg.auditId,
-    changedPaths: tm.changedPaths || msg.changedPaths || [],
-    perPathUndo: tm.perPathUndo || msg.perPathUndo || [],
-    provider: tm.provider || msg.provider,
-    model: tm.model || msg.model,
-    durationMs: tm.durationMs != null ? tm.durationMs : msg.durationMs,
-    repliedAt: tm.repliedAt != null ? tm.repliedAt : msg.repliedAt,
-    bounded: tm.bounded != null ? tm.bounded : msg.bounded,
-    quickReplies: tm.quickReplies || msg.quickReplies,
-    undone: cached.undone != null ? cached.undone : msg.undone,
-    revertedPaths: cached.revertedPaths || msg.revertedPaths || {},
-  };
-  delete out.turnMeta;
-  return out;
-}
-
 function readTurnMetaCache() {
   try { return JSON.parse(localStorage.getItem(AGENT_UI_CACHE_KEY) || '{}'); }
   catch (e) { return {}; }
@@ -247,38 +222,12 @@ function buildUiFromRaw(raw) {
 
 /* Match legacy assistant turns (no turnMeta) to audit docs by chronological order. */
 async function enrichWithAudits(ui, chatId) {
-  const need = ui.filter((m) => m.role === 'assistant' && m.toolCalls && m.toolCalls.length && !(m.turnMeta && m.turnMeta.changedPaths && m.turnMeta.changedPaths.length));
-  if (!need.length) return ui;
+  const { lacksDetails, addAudits } = window.AGENT_LOGIC;
+  if (!ui.some(lacksDetails)) return ui;
   try {
     const audits = await window.ADMIN_STORE.Store.fsLoadAgentAudits(chatId || 'default', 80);
-    audits.reverse();
-    let ai = 0;
-    return ui.map((m) => {
-      if (m.role !== 'assistant' || !(m.toolCalls && m.toolCalls.length) || (m.turnMeta && m.turnMeta.changedPaths && m.turnMeta.changedPaths.length)) return m;
-      const audit = audits[ai++];
-      if (!audit) return m;
-      return {
-        ...m,
-        turnMeta: {
-          turnId: audit.turnId,
-          auditId: audit.id,
-          changedPaths: audit.changedPaths || [],
-          perPathUndo: audit.perPathUndo || [],
-          provider: audit.provider,
-          model: audit.model,
-        },
-      };
-    });
+    return addAudits(ui, audits.reverse());
   } catch (e) { return ui; }
-}
-
-/* Index of the latest assistant turn that still has undoable draft changes. */
-function latestUndoableIndex(messages) {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role === 'assistant' && m.changedPaths && m.changedPaths.length && !m.undone) return i;
-  }
-  return -1;
 }
 
 /* ---------- shared chat store (page + dock see the same conversation) ---------- */
@@ -358,7 +307,7 @@ const agentChat = {
       ui = await enrichWithAudits(ui, 'default');
       if (this.messages.length) return;
       const cache = readTurnMetaCache();
-      ui = ui.map((m) => applyTurnMeta(m, cache));
+      ui = ui.map((m) => window.AGENT_LOGIC.applyTurnMeta(m, cache));
       if (this.messages.length) return;
       if (ui.length) { this.messages = ui; this.emit(); }
     } catch (e) { /* offline / no history */ }
@@ -390,17 +339,6 @@ function formatDiffValue(val) {
     try { return JSON.stringify(val, null, 2); } catch (e) { return String(val); }
   }
   return String(val);
-}
-
-/* Collapse long model echoes of rewritten copy when the diff panel carries the truth. */
-function assistantBubbleText(msg) {
-  const text = (msg.text || '').trim();
-  const hasChanges = !!(msg.changedPaths && msg.changedPaths.length);
-  if (!hasChanges || !text) return text;
-  if (text.length <= 160 && !text.includes('\n\n') && !/^>\s/m.test(text)) return text;
-  const first = text.split('\n').map((l) => l.trim()).find(Boolean) || '';
-  if (first.length <= 120 && !/^>\s/.test(first)) return first;
-  return 'Changes applied to your draft — see the diff below.';
 }
 
 /* Map a changed dot-path to the admin route that edits it. */
@@ -445,24 +383,7 @@ function applyAgentTurnResult(res, patchFn) {
     });
     return;
   }
-  const assistantMsg = {
-    role: 'assistant',
-    pending: false,
-    text: (res && res.reply) || '(no reply)',
-    toolCalls: (res && res.toolCalls) || [],
-    changedPaths: (res && res.changedPaths) || [],
-    perPathUndo: (res && res.perPathUndo) || [],
-    turnId: res && res.turnId,
-    provider: res && res.provider,
-    model: res && res.model,
-    durationMs: res && res.durationMs,
-    repliedAt: res && res.repliedAt,
-    bounded: res && res.bounded,
-    quickReplies: (res && res.quickReplies) || undefined,
-    ts: Date.now(),
-    error: undefined,
-    isFinal: undefined,
-  };
+  const assistantMsg = window.AGENT_LOGIC.answerToMessage(res);
   if (turnClearedHistory(res.toolCalls)) {
     agentChat.collapseToCurrentTurn(assistantMsg);
   } else {
@@ -594,7 +515,7 @@ function Thinking() {
 }
 
 /* ---------- one turn's message bubble ---------- */
-function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, onQuickReply, onRetry, quickReplyDisabled, publish, canPublish, publishing }) {
+function MessageBubble({ msg, msgIndex, go, openPreview, compact, onQuickReply, onRetry, quickReplyDisabled, publish, canPublish, publishing }) {
   const { AdminIcon, Btn, mdInline } = window.ADMIN_UI;
   const Store = window.ADMIN_STORE.Store;
   const [diffOpen, setDiffOpen] = useState(false);
@@ -645,7 +566,7 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
   const reverted = msg.revertedPaths || {};
   const hasChanges = !!(msg.changedPaths && msg.changedPaths.length);
 
-  const displayText = assistantBubbleText(msg);
+  const displayText = window.AGENT_LOGIC.bubbleText(msg);
   const diffEntries = msg.perPathUndo || (msg.changedPaths || []).map((p) => ({ path: p }));
   const quickReplies = Array.isArray(msg.quickReplies) ? msg.quickReplies : [];
   const toolLinks = collectToolLinks(msg.toolCalls);
@@ -756,8 +677,8 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
           <div className="agentchanges__hd">
             {msg.changedPaths.length} change{msg.changedPaths.length === 1 ? '' : 's'} · applied to draft
             <span className="spacer" style={{ flex: 1 }} />
-            {canUndoTurn && (
-              <Btn sm kind="ghost" icon="reset" onClick={undoTurn}>Undo turn</Btn>
+            {!!msg.turnId && (
+              <Btn sm kind="ghost" icon="reset" title="Takes back only what this message changed. Later changes stay." onClick={undoTurn}>Undo turn</Btn>
             )}
           </div>
           <ul className="agentchanges__list">
@@ -888,7 +809,6 @@ function AgentChat({ route, go, openPreview, setAgentBusy, compact, publish, can
   }, [chat.messages.length, chat.sending]);
 
   const overContext = agentContextChars(chat.messages) > AGENT_CONTEXT_WARN;
-  const undoIdx = latestUndoableIndex(chat.messages);
 
   const addFiles = async (files) => {
     if (!visionOk || !files || !files.length) return;
@@ -978,7 +898,6 @@ function AgentChat({ route, go, openPreview, setAgentBusy, compact, publish, can
             key={m.turnId ? ('turn_' + m.turnId) : ('ui_' + i + '_' + m.role)}
             msg={m}
             msgIndex={i}
-            canUndoTurn={i === undoIdx}
             go={go}
             openPreview={openPreview}
             compact={compact}

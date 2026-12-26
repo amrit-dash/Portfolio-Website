@@ -339,7 +339,7 @@ const STRUCTURED_TOOLS = [
   },
   { name: 'publish', description: 'Publish the current draft to the live site. Strips API keys from the public copy. Use only when the owner explicitly asks to ship.',
     parameters: { type: 'object', properties: {} }, mutates: false, sideEffect: true },
-  { name: 'undoLastChange', description: 'Take back the latest earlier turn that changed the draft. What was changed after it stays; tell the owner what the message says was left as it is.',
+  { name: 'undoLastChange', description: 'Take back the latest earlier turn that changed the draft. What was changed after it stays; tell the owner what the message says, above all what was left as it is.',
     parameters: { type: 'object', properties: {} }, mutates: false, sideEffect: true },
   { name: 'syncDraftFromPublished', description: 'Discard draft edits and reload content from the live published snapshot (preserves bot API keys from current draft).',
     parameters: { type: 'object', properties: {} }, mutates: true, sideEffect: true },

@@ -98,7 +98,7 @@ const EDITS_ONLY = ['syncDraftFromPublished'];
 function doneBesides(toolLog) {
   const tools = new Set(ALL_TOOLS.filter((tool) => tool.sideEffect && !EDITS_ONLY.includes(tool.name)).map(({ name }) => name));
   return toolLog.filter(({ name }) => tools.has(name)).flatMap(({ name, result }) => {
-    const text = DONE_BY[name] || `used ${name}`;
+    const text = result && result.wasGone ? 'found that an earlier change was gone already' : DONE_BY[name] || `used ${name}`;
     if (result && result.error === 'tool-failed') return [{ name, text: `${text} (it broke off, so check whether that is complete)` }];
     return result && result.ok ? [{ name, text }] : [];
   });

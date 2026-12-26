@@ -165,30 +165,35 @@ test('undoing: a later order stays and is reported', () => {
   assert.deepEqual(told, [{ kind: 'both', path: [] }]);
 });
 
-test('undoing: a text the owner corrected since is not joined by the original', () => {
+test('undoing: a list whose entries cannot be recognised goes back only as a whole', () => {
   const p = (text) => ({ text });
-  for (const [after, before, now] of [
-    [['agent para', 'two'], ['one', 'two'], ['agent para, fixed', 'two']],
-    [[p('agent'), p('two')], [p('one'), p('two')], [p('agent, fixed'), p('two')]],
+  const cases = [
+    [['agent', 'two'], ['one', 'two'], ['agent, fixed', 'two']],
+    [['agent', 'two'], ['one', 'two'], ['agent', 'two, mine']], // gave "two, mine" before "one"
+    [['agent', 'two'], ['one', 'two'], ['two']],
+    [['one', 'agent'], ['one'], ['one', 'agent', 'mine']],
+    [[], ['one', 'two'], ['one, mine']],
+    [[p('agent'), p('two')], [p('one'), p('two')], [p('agent'), p('two, mine')]],
     [[{ id: 'i', ...p('agent') }], [p('one')], [{ id: 'i', ...p('agent, fixed') }]],
-    [['agent para', 'two'], ['one', 'two'], ['two']], // deleted since
-    [[social('New', 'agent')], [social('Old')], [social('New', 'agent'), social('Old', 'mine')]], // the same label again
-  ]) {
+    [[social('A', 'agent'), social('A', 'two')], [social('A', 'one'), social('A', 'two')], [social('A', 'agent'), social('A', 'mine')]], // one label twice
+    [[social('New')], [social('Old')], [social('New', 'mine')]], // a label the agent changed
+    [[social('New')], [social('Old')], [social('New'), social('Old', 'mine')]],
+    [[social('A', 'agent')], [social('A')], [social('Mine', 'agent')]], // a label the owner changed
+    [[], [social('A')], [social('A', 'mine'), social('B')]], // removed, and added again by the owner
+  ];
+  for (const [after, before, now] of cases) {
     const told = [];
     assert.deepEqual(undo({ list: after }, { list: before }, { list: now }, told).list, now);
     assert.deepEqual(told, [{ kind: 'both', path: ['list'] }]);
+    assert.deepEqual(undo({ list: after }, { list: before }, { list: after }).list, before);
   }
 });
 
-test('undoing: an added text the owner rewrote stays and is reported, the rest is undone', () => {
+test('undoing: entries known by a label or a question are still joined one by one', () => {
   const told = [];
-  assert.deepEqual(undo({ list: ['one', 'agent'] }, { list: ['one'] }, { list: ['one', 'agent, fixed'] }, told), { list: ['one', 'agent, fixed'] });
-  assert.deepEqual(told, [{ kind: 'both', path: ['list'] }]);
-});
-
-test('undoing: a text rewritten by the agent only, beside an edit of the owner, goes back', () => {
-  const told = [];
-  assert.deepEqual(undo(['agent', 'two'], ['one', 'two'], ['agent', 'two, mine', 'three'], told).sort(), ['one', 'three', 'two, mine']);
+  const [a, b, c] = ['A', 'B', 'C'].map((label) => social(label));
+  assert.deepEqual(undo([social('A', 'agent'), b], [a, b], [social('A', 'agent'), social('B', 'mine'), c], told), [a, social('B', 'mine'), c]);
+  assert.deepEqual(undo([a, b], [a], [a, b, c], told), [a, c]);
   assert.deepEqual(told, []);
 });
 

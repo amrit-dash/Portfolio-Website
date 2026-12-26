@@ -16,13 +16,12 @@ const refuse = (error, message) => ({ ok: false, error, message: `${message} Not
 const turnsOf = (db, chatId) => db.collection(`agent_snapshots/${chatId || 'default'}/turns`);
 const isTurnId = (turnId) => typeof turnId === 'string' && /^[\w-]{1,80}$/.test(turnId);
 
-async function findSnapshot(tx, turns, { turnId, exceptTurnId }) {
-  if (turnId !== undefined) {
-    const snap = isTurnId(turnId) ? await tx.get(turns.doc(turnId)) : null;
-    return snap && snap.exists ? snap : null;
-  }
-  const { docs } = await tx.get(turns.orderBy('createdAt', 'desc').limit(2));
-  return docs.find(({ id }) => id !== exceptTurnId) || null;
+// -> the reference of the snapshot, or null
+async function findSnapshot(turns, { turnId, exceptTurnId }) {
+  if (turnId !== undefined) return isTurnId(turnId) ? turns.doc(turnId) : null;
+  const { docs } = await turns.orderBy('createdAt', 'desc').limit(2).get();
+  const latest = docs.find(({ id }) => id !== exceptTurnId);
+  return latest ? latest.ref : null;
 }
 
 /* ---------- joining ---------- */
@@ -59,24 +58,28 @@ function takeBack({ before, after, now }) {
   return { content, left: [...new Set(left)] };
 }
 
-function messageOf({ left, done }) {
+function namesOf(left) {
   const more = left.length > MAX_NAMED ? ` and ${left.length - MAX_NAMED} more` : '';
-  const kept = left.length ? ` Changed again since, so left as it is: ${left.slice(0, MAX_NAMED).join(', ')}${more}.` : '';
-  if (done) return done + kept;
-  return `Nothing was changed.${kept || ' The draft no longer has this change.'}`;
+  return left.length ? ` Changed again since, so left as it is: ${left.slice(0, MAX_NAMED).join(', ')}${more}.` : '';
 }
 
-/* `plan(states)` returns { before, after } to go back between, or a refusal. Everything is read
-   and written in one transaction, so two undos cannot both use one snapshot. */
-function undoWith({ db, FieldValue, chatId, turnId, exceptTurnId, endsAt, isUsedUp, done }, plan) {
+const OLDER = ' To take back an older change, the owner can use the Undo button on its message in the chat.';
+
+/* `plan(states)` returns { before, after } to go back between, or a refusal. */
+async function undoWith({ db, FieldValue, chatId, turnId, exceptTurnId, endsAt, isUsedUp, done }, plan) {
   const draftRef = db.doc('content/draft');
+  // Chosen once. The transaction below can run again after it was stored, and would then find
+  // the next older turn as the latest.
+  const ref = await findSnapshot(turnsOf(db, chatId), { turnId, exceptTurnId });
+  if (!ref) return refuse('no-snapshot', 'There is no earlier change to undo.');
+  let written = null; // { content, result } of the last run
+
   return db.runTransaction(async (tx) => {
-    const snap = await findSnapshot(tx, turnsOf(db, chatId), { turnId, exceptTurnId });
-    if (!snap) {
-      return refuse('no-snapshot', turnId === undefined
-        ? 'There is no earlier change to undo.'
-        : 'This change can no longer be undone. It was undone already, or ten newer changes came after it.');
-    }
+    const [snap, draft] = await tx.getAll(ref, draftRef);
+    const now = deepClone((draft.data() || {}).content || {});
+    // It was stored, and only the answer got lost.
+    if (written && (!snap.exists || isSame(now, written.content))) return written.result;
+    if (!snap.exists) return refuse('no-snapshot', 'This change can no longer be undone. It was undone already, or ten newer changes came after it.');
     const { states, tooLarge } = snap.data();
     if (tooLarge) return refuse('too-large', 'This change was too large to be kept for Undo.');
     // Older versions stored the whole draft only, and that would overwrite everything since.
@@ -84,22 +87,30 @@ function undoWith({ db, FieldValue, chatId, turnId, exceptTurnId, endsAt, isUsed
     const back = plan(unpack(states));
     if (back.error) return back;
 
-    const draft = await tx.get(draftRef);
-    const now = deepClone((draft.data() || {}).content || {});
     const { content, left } = takeBack({ ...back, now });
-    // Kept, because the owner may put things back so that this can be undone after all.
-    if (isSame(content, now)) return { ok: false, error: 'nothing-undone', left, message: messageOf({ left }) };
+    const isGone = isSame(content, now);
+    // The snapshot stays, because the owner may put things back so that this can be undone.
+    if (isGone && left.length) {
+      return { ok: false, error: 'nothing-undone', left, message: `Nothing was changed.${namesOf(left)}${turnId === undefined ? OLDER : ''}` };
+    }
     if (isTimeUp(endsAt)) return refuse('out-of-time', 'The time for this message ran out.');
-    tx.set(draftRef, { content: firestoreSafeValue(content), updatedAt: FieldValue.serverTimestamp() });
-    if (isUsedUp) tx.delete(snap.ref);
-    return { ok: true, restoredFrom: snap.id, left, message: messageOf({ left, done }) };
+    if (!isGone) tx.set(draftRef, { content: firestoreSafeValue(content), updatedAt: FieldValue.serverTimestamp() });
+    if (isUsedUp) tx.delete(ref);
+    const result = isGone
+      ? { ok: true, restoredFrom: ref.id, left, wasGone: true, message: 'This change was already gone from the draft, so nothing had to be taken back.' }
+      : { ok: true, restoredFrom: ref.id, left, message: done + namesOf(left) };
+    written = { content, result };
+    return result;
   });
 }
 
 /* `turnId` names the turn. Without it, it is the latest one that changed the draft, except
    `exceptTurnId`. `endsAt` is when the turn that asks for this is cut off. */
 function undoLastChange(options) {
-  return undoWith({ ...options, isUsedUp: true, done: 'The change was undone.' }, (states) => states);
+  const done = options.turnId === undefined
+    ? 'The latest earlier change was undone.'
+    : 'Only what this message changed was undone. Later changes stay.';
+  return undoWith({ ...options, isUsedUp: true, done }, (states) => states);
 }
 
 /* ---------- one path ---------- */

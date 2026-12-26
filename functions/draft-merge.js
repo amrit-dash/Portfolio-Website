@@ -56,22 +56,23 @@
     return joined;
   }
 
-  /* When taking a change back: whether an entry without an ID may be the later version of one that
-     is about to come back or go. Joining the lists would then keep both, or drop the wrong one. */
-  function isMixedUp(ours, theirs, slots) {
-    const mine = ours.filter((slot) => !slot.isKnown).map((slot) => slot.local);
-    const returning = theirs.filter((slot) => !slot.isKnown).map((slot) => slot.remote);
-    const isLoose = (slot, entry) => !hasId(slot.base) || !hasId(entry);
-    const isUnclear = slots.some((slot) => {
-      if ('remote' in slot || ('local' in slot && isSame(slot.local, slot.base))) return false;
-      const others = 'local' in slot ? returning : [...returning, ...mine];
-      return others.some((entry) => isLoose(slot, entry));
-    });
-    const isClash = (a, b) => !hasId(a) && !hasId(b) && keyOf(a) && keyOf(a) === keyOf(b) && !isSame(a, b);
-    return isUnclear || mine.some((a) => returning.some((b) => isClash(a, b)));
+  /* When taking a change back: whether each entry without an ID can be recognised by its label or
+     question. A list where one cannot goes back as a whole, or not at all. */
+  function canJoin(...lists) {
+    const sides = lists.map((list) => list.filter((entry) => !hasId(entry)).map(keyOf));
+    if (sides.some((keys) => keys.includes('') || new Set(keys).size < keys.length)) return false;
+    const [from, mine, theirs] = sides;
+    const onlyIn = (keys, others) => keys.filter((key) => !others.includes(key));
+    // One gone and one new may be the same entry under another label.
+    const isRenamed = (keys) => onlyIn(from, keys).length > 0 && onlyIn(keys, from).length > 0;
+    return !isRenamed(mine) && !isRenamed(theirs) && !onlyIn(mine, from).some((key) => theirs.includes(key));
   }
 
   function mergeLists(base, local, remote, report, path, isUndo) {
+    if (isUndo && !canJoin(base, local, remote)) {
+      report({ kind: 'both', path });
+      return local;
+    }
     // One slot per entry, whatever side it is on.
     const slots = base.map((entry) => ({ base: entry, isKnown: true }));
     const place = (list, side) => {
@@ -84,11 +85,6 @@
     };
     const theirs = place(remote, 'remote');
     let ours = place(local, 'local');
-
-    if (isUndo && isMixedUp(ours, theirs, slots)) {
-      report({ kind: 'both', path });
-      return local;
-    }
 
     // Entries both sides added. The same ID can be two different things: both are kept.
     const [mine, added] = [ours, theirs].map((side) => side.filter((slot) => !slot.isKnown));
@@ -138,7 +134,7 @@
   // { kind: 'both' | 'removed-there' | 'removed-here', path, name }.
   // `isUndo` is for taking a change back: `base` is the draft after it, `remote` the one before
   // it and `local` the one now. Whatever was changed since then stays as it is in `local`, and
-  // so does a whole list whose entries cannot be told apart.
+  // so does a whole list with entries that cannot be recognised.
   function mergeDraftEdits(base, local, remote, report = () => {}, path = [], isUndo = false) {
     if (isSame(local, base)) return remote;
     if (isSame(remote, base) || isSame(local, remote)) return local;

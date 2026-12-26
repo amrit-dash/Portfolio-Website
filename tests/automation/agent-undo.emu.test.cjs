@@ -163,9 +163,12 @@ test('Undo is for the named turn only, and only once', async () => {
 });
 
 test('two undos at the same moment take the change back once', async () => {
+  const older = await turn(set('hero.line', 'older'));
   const id = await turn(set('hero.title', 'One'));
+  // The second may answer "undone" as well, which is true by then.
   const results = await Promise.all([undo(id), undo(id)]);
-  assert.deepEqual(results.map(({ ok }) => ok).sort(), [false, true]);
+  assert.ok(results.some(({ ok }) => ok));
+  assert.deepEqual([(await draft()).hero, await snapshots()], [{ title: 'Hi', line: 'older' }, [older]]);
 });
 
 test('the tool undoes the latest earlier turn and keeps what this turn did', async () => {
@@ -490,6 +493,75 @@ test('a list without IDs that both changed is left as it is, and named', async (
     assert.deepEqual((await undo(id)).left, [place]);
     assert.deepEqual(await draft(), now);
   }
+});
+
+test('entries keep their places when a list without IDs is left alone', async () => {
+  await store({ about: { bio: ['x', 'y'] }, hero: { title: 'Hi' } });
+  const id = await turn(set('about.bio.0', 'agent'), set('hero.title', 'Agent'));
+  await change((c) => { c.about.bio[1] = 'y2'; });
+  const result = await undo(id);
+  assert.deepEqual([result.ok, result.left], [true, ['about › bio']]);
+  assert.deepEqual(await draft(), { about: { bio: ['agent', 'y2'] }, hero: { title: 'Hi' } });
+});
+
+test('a change that is gone already is done with, and the older one is next', async () => {
+  const older = await turn(set('hero.title', 'one'));
+  const id = await turn(set('hero.line', 'two'));
+  assert.equal((await revert(id, 'hero.line')).ok, true);
+  const again = await revert(id, 'hero.line');
+  assert.deepEqual([again.ok, again.left], [true, []]);
+  const { use } = await open();
+  const gone = await use('undoLastChange');
+  assert.deepEqual([gone.ok, gone.left], [true, []]);
+  assert.match(gone.message, /already gone/);
+  assert.doesNotMatch(gone.message, /undone/);
+  assert.deepEqual(await snapshots(), [older]);
+  assert.equal((await use('undoLastChange')).ok, true);
+  assert.deepEqual(await draft(), START);
+});
+
+test('an older turn is undone alone, and the message says so', async () => {
+  const older = await turn(set('hero.title', 'one'));
+  await turn(set('hero.line', 'two'));
+  assert.match((await undo(older)).message, /only what this message changed/i);
+  assert.deepEqual((await draft()).hero, { title: 'Hi', line: 'two' });
+  assert.match((await undo(older)).message, /can no longer be undone/);
+});
+
+test('the undo tool points to the buttons when later edits block the latest change', async () => {
+  const id = await turn(set('hero.title', 'Agent'));
+  await change((c) => { c.hero.title = 'Owner'; });
+  const { use } = await open();
+  const result = await use('undoLastChange');
+  assert.deepEqual([result.ok, result.left], [false, ['hero › title']]);
+  assert.match(result.message, /Undo button/);
+  assert.doesNotMatch((await undo(id)).message, /Undo button/);
+});
+
+// Firestore runs the transaction again when the answer to its commit got lost.
+const repeating = (between = async () => {}) => ({
+  doc: (path) => db.doc(path),
+  collection: (path) => db.collection(path),
+  runTransaction: async (job) => { await db.runTransaction(job); await between(); return db.runTransaction(job); },
+});
+
+test('an undo that is repeated after it was stored takes back one change only', async () => {
+  const older = await turn(set('hero.title', 'one'));
+  await turn(set('hero.line', 'two'));
+  const result = await undoLastChange({ db: repeating(), FieldValue, chatId: 't' });
+  assert.equal(result.ok, true);
+  assert.match(result.message, /undone/);
+  assert.deepEqual([(await draft()).hero, await snapshots()], [{ title: 'one', line: 'x' }, [older]]);
+  const named = await undoLastChange({ db: repeating(() => change((c) => { c.hero.line = 'mine'; })), FieldValue, chatId: 't', turnId: older });
+  assert.equal(named.ok, true);
+  assert.deepEqual((await draft()).hero, { title: 'Hi', line: 'mine' });
+});
+
+test('a repeated revert of one path answers what it did', async () => {
+  const id = await turn(set('hero.title', 'one'));
+  const result = await revertPath({ db: repeating(), FieldValue, chatId: 't', turnId: id, path: 'hero.title' });
+  assert.deepEqual([result.ok, result.path], [true, 'hero.title']);
+  assert.match(result.message, /reverted/);
 });
 
 /* ---------- time ---------- */
