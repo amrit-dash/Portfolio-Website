@@ -785,7 +785,7 @@ function AdminApp() {
   // first and runs `then` later.
   const leaveGuard = useARef(null);
   const routeRef = useARef(route);
-  const [reviewItemId, setReviewItemId] = useAState(null); // the item Review opens with
+  const [firstOpenId, setFirstOpenId] = useAState(null); // the item or project the page opens with
   const leave = (then) => {
     setNavOpen(false);
     if (leaveGuard.current && leaveGuard.current(then)) return false;
@@ -794,7 +794,7 @@ function AdminApp() {
   };
   const show = (r, itemId) => {
     routeRef.current = r;
-    setReviewItemId(itemId || null);
+    setFirstOpenId(itemId || null);
     setRoute(r);
     location.hash = r;
     document.querySelector('.canvas')?.scrollTo(0, 0);
@@ -907,12 +907,12 @@ function AdminApp() {
       case 'about': return <E.AboutEditor content={content} setAt={setAt} />;
       case 'expertise': return <E.ExpertiseEditor content={content} setAt={setAt} />;
       case 'work': return <WP.WorkEditor content={content} setAt={setAt} />;
-      case 'projects': return <WP.ProjectsEditor content={content} setAt={setAt} />;
+      case 'projects': return <WP.ProjectsEditor firstOpenId={firstOpenId} content={content} setAt={setAt} />;
       case 'cards': return <E.CardsEditor content={content} setAt={setAt} />;
       case 'contact': return <E.ContactEditor content={content} setAt={setAt} />;
       case 'media': return <E.MediaEditor content={content} setAt={setAt} analytics={analytics} />;
       case 'appearance': return <E.AppearanceEditor content={content} setAt={setAt} />;
-      case 'review': return <window.ADMIN_REVIEW.ReviewPage firstOpenId={reviewItemId} content={content} publishedSnapshot={publishedSnapshot} publishedAt={publishedAt} synced={synced} pending={pendingReview} flushDraftNow={flushDraftNow} setAgentBusy={setAgentBusy} adoptRemoteDraft={adoptRemoteDraft} />;
+      case 'review': return <window.ADMIN_REVIEW.ReviewPage firstOpenId={firstOpenId} content={content} publishedSnapshot={publishedSnapshot} publishedAt={publishedAt} synced={synced} pending={pendingReview} flushDraftNow={flushDraftNow} setAgentBusy={setAgentBusy} adoptRemoteDraft={adoptRemoteDraft} />;
       case 'bot': return <BOT.BotAdmin content={content} setAt={setAt} saveLLMConfig={saveLLMConfig} />;
       case 'workflows': return <window.ADMIN_WORKFLOWS.WorkflowsPage content={content} go={go} leaveGuard={leaveGuard} />;
       case 'agent': return <window.ADMIN_AGENT.AgentPage route={route} go={go} openPreview={openPreview} setAgentBusy={setAgentBusy} publish={publish} canPublish={canPublish} publishing={publishing} />;

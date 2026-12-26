@@ -192,10 +192,21 @@ function ProjectBody({ p, expertise, onChange, marks = [], badLinks = [] }) {
   );
 }
 
-function ProjectsEditor({ content, setAt }) {
+// `firstOpenId`: the project to open when the page opens.
+function ProjectsEditor({ firstOpenId, content, setAt }) {
   const { PageHead, Panel, AdminIcon, Reorderable, ListItem } = window.ADMIN_UI;
   const list = content.projects;
-  const [open, setOpen] = useStateWP(null);
+  const [open, setOpen] = useStateWP(() => {
+    const at = firstOpenId ? list.findIndex((p) => p.id === firstOpenId) : -1;
+    return at < 0 ? null : at;
+  });
+  React.useEffect(() => {
+    const body = open !== null && document.querySelector('.panel--projects .item__bd');
+    if (!body) return;
+    body.tabIndex = -1;
+    body.focus({ preventScroll: true });
+    body.parentElement.scrollIntoView({ block: 'start' });
+  }, []);
   const update = (i, next) => setAt('projects', list.map((p, j) => j === i ? next : p));
   const add = () => { const next = [...list, { id: slug('project ' + (list.length + 1)), title: 'New project', cat: '', type: '.app', image: '', gallery: '', desc: '', tags: [], skills: [], links: [] }]; setAt('projects', next); setOpen(next.length - 1); };
 

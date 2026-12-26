@@ -6261,6 +6261,16 @@ body::before {
    text-decoration: none;
 }
 
+.workflows__leave {
+   position: sticky;
+   top: 8px;
+   z-index: 5;
+}
+
+.workflows__leave .review__notice {
+   box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+}
+
 .workflows__gap {
    margin-bottom: 14px;
 }

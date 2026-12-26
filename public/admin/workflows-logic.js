@@ -62,7 +62,11 @@
       unreachable: () => 'The connection was lost. The project may still arrive in Review, so look there in a few minutes before you try again.',
     },
     run: { unreachable: () => 'The server did not answer. Look at the last runs before you start it again.' },
+    save: { unsure: () => 'The server did not answer, so it is not sure whether this was saved. If it was, this page notices it by itself. Otherwise save again.' },
+    create: { unsure: () => 'The server did not answer, so it is not sure whether this was created. Look for it in the list before you save again.' },
   };
+  SPECIAL.save.unreachable = SPECIAL.save.unsure;
+  SPECIAL.create.unreachable = SPECIAL.create.unsure;
   // One plain sentence for an error answer. A message that came with an unknown code can be
   // a raw answer of some server, so it is not shown.
   function explain(result, context) {
@@ -76,11 +80,14 @@
 
   /* ---------- sign-in with a code ---------- */
 
-  const CODE_SECONDS = 900; // what GitHub gives; the server does not pass it on
+  const CODE_SECONDS = 900; // what GitHub gives, for a server that does not say it
+  const LAST_MS = 1000; // how long before the end of the code the last question is put
+  const GIVE_UP_MS = 30e3; // how long after the end a question may stay unanswered
   const STOPS = ['github-not-configured', 'github-auth', 'not-signed-in', 'forbidden'];
 
   /* Fetches a code and asks the server whether it was entered on GitHub. The next question
-     is put one interval after the last answer, so two never overlap.
+     is put one interval after the last answer, so two never overlap. The last one is put
+     just before the code ends, or later when the interval does not allow that.
      state: 'idle'|'starting'|'waiting'|'done'|'denied'|'expired'|'failed' */
   function createSignIn({ call, onChange = () => {}, now = () => Date.now(), later = (run, ms) => setTimeout(run, ms), cancel = (id) => clearTimeout(id) }) {
     let shown = { state: 'idle' };
@@ -98,13 +105,16 @@
 
     function schedule() {
       nextAt = now() + interval;
+      const lastAt = expiresAt - LAST_MS;
+      const askAt = nextAt + interval > lastAt ? Math.max(nextAt, lastAt) : nextAt;
       clear();
-      timers = [later(ask, interval), later(() => end({ state: 'expired' }), Math.max(0, expiresAt - now()))];
+      timers = [later(ask, askAt - now()), later(() => end({ state: 'expired' }), Math.max(0, expiresAt + GIVE_UP_MS - now()))];
     }
 
     async function ask() {
       if (isAsking) { schedule(); return; } // about an earlier code
       const mine = round;
+      const isLast = now() >= expiresAt - LAST_MS;
       isAsking = true;
       const result = await call('githubConnectPoll', { id });
       isAsking = false;
@@ -112,6 +122,7 @@
       if (result.state === 'done') end({ state: 'done', account: result.account });
       else if (result.state === 'denied' || result.state === 'expired') end({ state: result.state });
       else if (STOPS.includes(result.error)) end({ state: 'failed', message: explain(result, 'connect') });
+      else if (isLast) end({ state: 'expired' });
       else {
         interval = Math.max(interval, (Number(result.interval) || 0) * 1000);
         schedule();
@@ -153,6 +164,16 @@
         shown = { state: 'idle' };
       },
     };
+  }
+
+  // The account that got a sign-in between two states of the list, or ''. For when the code
+  // was used but the answer that said so was lost.
+  function connectedSince(before, after) {
+    if (!before || !after) return '';
+    const signedIn = (accounts) => accounts.filter(({ kind, status }) => kind === 'signed-in' && status === 'ok');
+    const earlier = signedIn(before).map(({ id }) => id);
+    const found = signedIn(after).find(({ id }) => !earlier.includes(id));
+    return found ? found.login : '';
   }
 
   /* ---------- runs ---------- */
@@ -298,21 +319,39 @@
 
   const copyOf = ({ name, schedule, steps }) => ({ name: `Copy of ${name}`.slice(0, MAX.name).trim(), schedule, steps });
 
+  const SAVE_MS = 30e3; // how long a save may keep the form closed
+
   /* Holds what the owner types into one workflow. `base` is the stored version the typing
      started from, `seen` the one the listener reported last. */
-  function createWorkflowForm({ workflow, onChange = () => {} }) {
+  function createWorkflowForm({ workflow, onChange = () => {}, later = (run, ms) => setTimeout(run, ms), cancel = (id) => clearTimeout(id) }) {
     let base = formOf(workflow);
     let typed = base;
     let seen = base;
-    let reported = null; // while saving: the versions that came in
+    let isSaving = false;
+    let sent = null; // the last save while its fate is open: { typed, version, heard }
     const isEdited = () => !isSame(typed, base);
     const take = (version) => { base = version; typed = version; };
+
+    // An answer to `save`, maybe after the time limit.
+    function settle(save, result) {
+      const isTouched = isEdited() && !isSame(typed, save.typed);
+      isSaving = false;
+      if (result.error === 'unreachable') return; // the listener may still tell
+      sent = null;
+      if (result.error) return;
+      base = formOf(result.workflow);
+      // Our own version may still be on its way from the listener.
+      if (!save.heard.some((version) => isSame(version, base))) seen = base;
+      if (!isTouched) take(seen);
+    }
 
     return {
       get values() { return typed; },
       get isEdited() { return isEdited(); },
-      get isSaving() { return !!reported; },
-      get isChangedElsewhere() { return !reported && !isSame(seen, base); },
+      get isSaving() { return isSaving; },
+      // Whether it is open if the last save arrived.
+      get isUnsure() { return !!sent && !isSaving; },
+      get isChangedElsewhere() { return !isSaving && !isSame(seen, base); },
       get problems() { return workflowOf(typed).problems; },
       edit(changes) { typed = { ...typed, ...changes }; onChange(); },
       editStep(at, changes) {
@@ -321,28 +360,159 @@
       // The workflow as the listener reports it. Typed edits are never replaced.
       receive(next) {
         seen = formOf(next);
-        if (reported) reported.push(seen);
-        else if (!isEdited() || isSame(typed, seen)) take(seen);
+        if (sent) sent.heard.push(seen);
+        if (!isSaving) {
+          const isOurs = !!sent && isSame(seen, sent.version);
+          if (isOurs) sent = null;
+          if (!isEdited() || isSame(typed, seen)) take(seen);
+          else if (isOurs) base = seen;
+        }
         onChange();
       },
       dropEdits() { take(seen); onChange(); },
-      // `send(workflow)` saves it. -> { ok: true, ...answer } or { ok: false, ...answer }
-      async save(send) {
+      // `send(workflow)` saves it. -> { ok: true, ...answer } or { ok: false, ...answer }, with
+      // the error 'unsure' at the time limit. `onAnswer(answer, isLate)` hears every answer
+      // that still matters, also one after the limit.
+      save(send, onAnswer = () => {}) {
         const { workflow: ready, problems } = workflowOf(typed);
-        if (reported || Object.keys(problems).length) return { ok: false, problems };
-        reported = [];
+        if (isSaving || Object.keys(problems).length) return Promise.resolve({ ok: false, problems });
+        const save = { typed, version: formOf(ready), heard: [] };
+        sent = save;
+        isSaving = true;
         onChange();
-        const result = await send(ready);
-        const during = reported;
-        reported = null;
-        if (!result.error) {
-          take(formOf(result.workflow));
-          // Our own version may still be on its way from the listener.
-          if (during.some((version) => isSame(version, base))) take(seen); else seen = base;
-        }
-        onChange();
-        return { ...result, ok: !result.error };
+        return new Promise((resolve) => {
+          let isLate = false;
+          const tell = (result) => {
+            const answer = { ...result, ok: !result.error };
+            onAnswer(answer, isLate);
+            onChange();
+            resolve(answer);
+          };
+          const limit = later(() => { isSaving = false; tell({ error: 'unsure' }); isLate = true; }, SAVE_MS);
+          send(ready).then((result) => {
+            cancel(limit);
+            // Late, and saved again or recognised from the listener since.
+            if (sent !== save) return;
+            settle(save, result);
+            tell(result);
+          });
+        });
       },
+    };
+  }
+
+  /* ---------- the open workflow ---------- */
+
+  /* Which workflow is open, and what happens to its edits. As long as there are any, they
+     stay in reach and nothing else happens before the owner was asked, whatever becomes of
+     the list. `onCreated(id)`: a copy was stored. */
+  function createWorkflowDesk({ onChange = () => {}, onCreated = () => {}, ...timers }) {
+    let list; // undefined while loading, null when it cannot be read
+    let count = 0;
+    // The open one: { id, workflow, form, isNew, isAwaited, outcome }. `workflow` is as stored
+    // last, or the copy. `isAwaited`: created, but not in the list yet. `outcome`: of the last save.
+    let opened = null;
+    let asking = null; // { then, key }: waits for the owner's word on the edits
+    const isEdited = () => !!opened && opened.form.isEdited;
+    const listed = (id) => (list || []).find((one) => one.id === id);
+    const isGone = () => !!opened && !opened.isNew && !opened.isAwaited && !!list && !listed(opened.id);
+
+    function tidy() {
+      if (isGone() && !isEdited() && !opened.form.isSaving) opened = null;
+      if (!isEdited()) asking = null;
+      if (opened && opened.outcome) {
+        const { ok, error } = opened.outcome;
+        const wasOpen = error === 'unsure' || error === 'unreachable';
+        if (wasOpen && !opened.outcome.isCreating && !opened.form.isUnsure) opened.outcome = { ok: true };
+        if ((ok || opened.outcome.ok) && isEdited()) opened.outcome = null;
+      }
+      onChange();
+    }
+
+    function show(id, workflow, isNew) {
+      const mine = { id, workflow, isNew, isAwaited: false, outcome: null };
+      mine.form = createWorkflowForm({ workflow, onChange: () => { if (opened === mine) tidy(); }, ...timers });
+      opened = mine;
+    }
+
+    // Does `then` now, or asks first. -> whether the owner is asked
+    function leave(then) {
+      if (!isEdited()) { then(); return false; }
+      count += 1;
+      asking = { then, key: count };
+      onChange();
+      return true;
+    }
+
+    return {
+      get workflows() { return list; },
+      get isEdited() { return isEdited(); },
+      get asking() { return asking; },
+      get current() {
+        if (!opened) return null;
+        const { id, workflow, form, isNew, outcome } = opened;
+        return { id, workflow, form, isNew, outcome, isGone: isGone(), isListed: !isNew && !!listed(id) };
+      },
+      // The list as the listener reports it.
+      receive(workflows) {
+        list = workflows;
+        const stored = opened && !opened.isNew && listed(opened.id);
+        if (stored) {
+          Object.assign(opened, { workflow: stored, isAwaited: false });
+          opened.form.receive(stored);
+        } else tidy();
+      },
+      leave,
+      open(id) {
+        return leave(() => {
+          const workflow = listed(id);
+          if (workflow) show(id, workflow, false); else opened = null;
+          tidy();
+        });
+      },
+      startCopy(source) {
+        return leave(() => {
+          count += 1;
+          show('new-' + count, copyOf(source), true);
+          tidy();
+        });
+      },
+      // Without asking, for a workflow that is deleted.
+      close(id) {
+        if (opened && opened.id === id) opened = null;
+        tidy();
+      },
+      keepEditing() { asking = null; onChange(); },
+      dropAndLeave() {
+        if (!asking) return;
+        const { then } = asking;
+        asking = null;
+        opened.form.dropEdits();
+        then();
+      },
+      // `send(workflow, id)` saves it, under a new ID when `id` is null. When the owner wanted
+      // to leave, that happens after a save that worked.
+      async save(send) {
+        const mine = opened;
+        const isCreating = mine.isNew || isGone();
+        mine.outcome = null;
+        await mine.form.save((workflow) => send(workflow, isCreating ? null : mine.id), (answer, isLate) => {
+          if (opened !== mine) return;
+          // What was said at the time limit stays true.
+          if (!(isLate && answer.error === 'unreachable')) mine.outcome = { ...answer, isCreating };
+          if (!answer.ok) return;
+          if (isCreating) {
+            Object.assign(mine, { id: answer.id, workflow: { ...answer.workflow, id: answer.id }, isNew: false, isAwaited: !listed(answer.id) });
+            onCreated(answer.id);
+          }
+          if (!asking || mine.form.isEdited) return;
+          const { then } = asking;
+          asking = null;
+          if (!isLate) then();
+        });
+      },
+      // The page is not shown any more.
+      stop() { asking = null; opened = null; },
     };
   }
 
@@ -384,8 +554,8 @@
 
   const api = {
     WEEKDAYS, RELATIONSHIPS, STEPS, SETTING_LABELS, MAX, hourText, indiaTime, clock, explain, errorLines, githubUrl,
-    createSignIn, runState, workflowState, describeSchedule, describeNext, switchBlocker,
-    formOf, workflowOf, copyOf, createWorkflowForm, linkOutcome,
+    createSignIn, connectedSince, runState, workflowState, describeSchedule, describeNext, switchBlocker,
+    formOf, workflowOf, copyOf, createWorkflowForm, createWorkflowDesk, linkOutcome,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.WORKFLOWS_LOGIC = api;

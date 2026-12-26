@@ -182,6 +182,60 @@ test('the time left as minutes and seconds', () => {
   assert.deepEqual([15 * MINUTE, 61e3, 9.2e3, 0, -5].map(L.clock), ['15:00', '1:01', '0:10', '0:00', '0:00']);
 });
 
+test('a code used in the last seconds is still noticed, without asking sooner than the interval allows', async () => {
+  const account = { login: 'octo' };
+  const { flow, pass, polls } = signIn({ start: { expiresIn: 32 }, polls: [...Array(5).fill({ state: 'pending' }), { state: 'done', account }] });
+  await flow.start();
+  await pass(40);
+  assert.equal(flow.state, 'done');
+  const times = polls().map(({ at: asked }) => (asked - 1000e3) / 1000);
+  assert.deepEqual(times, [5, 10, 15, 20, 25, 31]);
+});
+
+test('the last question also comes when the one before it was slow', async () => {
+  let answer;
+  const { flow, pass, polls } = signIn({ start: { expiresIn: 12 }, polls: [{ state: 'pending' }, () => new Promise((resolve) => { answer = resolve; })] });
+  await flow.start();
+  await pass(12);
+  assert.equal(polls().length, 2);
+  answer({ state: 'slow-down', interval: 8 });
+  await settle();
+  assert.equal(flow.state, 'expired', 'asked in the last second, so that was the last one');
+
+  const early = signIn({ start: { expiresIn: 20, interval: 9 }, polls: [() => new Promise((resolve) => { answer = resolve; })] });
+  await early.flow.start();
+  await early.pass(21);
+  assert.equal(early.flow.state, 'waiting');
+  answer({ state: 'pending' });
+  await settle();
+  await early.pass(8);
+  assert.equal(early.polls().length, 1);
+  await early.pass(1);
+  assert.deepEqual([early.polls().length, early.flow.state], [2, 'expired']);
+});
+
+test('a question that is never answered does not keep the code open', async () => {
+  const { flow, pass, timers } = signIn({ start: { expiresIn: 30 }, polls: [() => new Promise(() => {})] });
+  await flow.start();
+  await pass(90);
+  assert.equal(flow.state, 'expired');
+  assert.equal(timers().length, 0);
+});
+
+test('an account connected although the answer was lost is found', () => {
+  const one = (login, over = {}) => ({ id: login, login, kind: 'signed-in', status: 'ok', ...over });
+  const found = (before, after) => L.connectedSince(before, after);
+  assert.equal(found([], [one('octo')]), 'octo');
+  assert.equal(found([one('bea'), one('octo', { status: 'reconnect' })], [one('bea'), one('octo')]), 'octo');
+  assert.equal(found([one('octo', { kind: 'watched' })], [one('octo')]), 'octo');
+  assert.equal(found([one('octo')], [one('octo'), one('bea', { kind: 'watched' })]), '');
+  assert.equal(found([one('octo')], [one('octo', { status: 'reconnect' })]), '');
+  for (const unknown of [undefined, null]) {
+    assert.equal(found(unknown, [one('octo')]), '');
+    assert.equal(found([], unknown), '');
+  }
+});
+
 /* ---------- runs ---------- */
 
 const run = (over = {}) => ({ id: 'r1', startedAt: NOW - MINUTE, finishedAt: null, ok: null, ...over });
@@ -373,6 +427,256 @@ test('a save whose answer was lost is recognised when the stored version arrives
   assert.deepEqual([form.isEdited, form.isChangedElsewhere], [false, false]);
 });
 
+/* ---------- the open workflow and leaving it ---------- */
+
+// A desk with the timers and the answers to saves in the hands of the test.
+function deskOf(list = [template(0), template(1)]) {
+  const sent = [];
+  const created = [];
+  const went = [];
+  let timers = [];
+  const desk = L.createWorkflowDesk({
+    onCreated: (id) => created.push(id),
+    later: (run, ms) => { const timer = { run, ms }; timers.push(timer); return timer; },
+    cancel: (timer) => { timers = timers.filter((one) => one !== timer); },
+  });
+  if (list) desk.receive(list);
+  return {
+    desk, sent, created, went,
+    to: (place) => () => went.push(place),
+    save: () => desk.save((workflow, id) => new Promise((resolve) => { sent.push({ workflow, id, answer: async (result) => { resolve(result); await settle(); } }); })),
+    runOut: async () => { const now = timers; timers = []; now.forEach(({ run: fire }) => fire()); await settle(); },
+    timers: () => timers,
+  };
+}
+const FIRST = TEMPLATES[0].id;
+const saved = (name, over = {}) => ({ id: FIRST, workflow: definition(template(0, { name })), ...over });
+const opened = (list) => { const all = deskOf(list); all.desk.open(FIRST); return all; };
+
+test('nothing is asked without edits', () => {
+  const { desk, went, to } = opened();
+  assert.equal(desk.leave(to('overview')), false);
+  assert.deepEqual([went, desk.asking], [['overview'], null]);
+  desk.open(TEMPLATES[1].id);
+  assert.equal(desk.current.id, TEMPLATES[1].id);
+});
+
+test('with edits the owner is asked, and each answer does what it says', () => {
+  const { desk, went, to } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  assert.equal(desk.leave(to('a')), true);
+  assert.ok(desk.asking);
+  desk.keepEditing();
+  assert.deepEqual([went, desk.asking, desk.current.form.values.name], [[], null, 'Mine']);
+  desk.open(TEMPLATES[1].id);
+  assert.equal(desk.current.id, FIRST);
+  desk.dropAndLeave();
+  assert.deepEqual([desk.current.id, desk.asking, desk.isEdited], [TEMPLATES[1].id, null, false]);
+});
+
+for (const failed of [null, undefined]) {
+  test(`edits stay in reach while the list is ${failed === null ? 'not readable' : 'being loaded again'}`, () => {
+    const { desk, went, to } = opened();
+    desk.current.form.edit({ name: 'Mine' });
+    desk.receive(failed);
+    const { form, isGone, isListed, workflow } = desk.current;
+    assert.deepEqual([form.values.name, isGone, isListed, workflow.name], ['Mine', false, false, template(0).name]);
+    assert.equal(desk.leave(to('overview')), true);
+    assert.ok(desk.asking);
+    desk.dropAndLeave();
+    assert.deepEqual(went, ['overview']);
+  });
+}
+
+test('the list failing, being asked for again and coming back changes nothing in the form', () => {
+  const { desk } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  for (const list of [null, undefined, [template(0), template(1)]]) desk.receive(list);
+  assert.deepEqual([desk.current.isListed, desk.current.form.values.name, desk.current.form.isChangedElsewhere], [true, 'Mine', false]);
+});
+
+test('an unedited workflow stays open while the list cannot be read', () => {
+  const { desk } = opened();
+  desk.receive(null);
+  assert.equal(desk.current.id, FIRST);
+  assert.equal(desk.leave(() => {}), false);
+});
+
+test('a workflow deleted elsewhere closes, or stays with its edits until they end', async () => {
+  const clean = opened();
+  clean.desk.receive([template(1)]);
+  assert.equal(clean.desk.current, null);
+
+  const { desk } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  desk.receive([template(1)]);
+  assert.deepEqual([desk.current.isGone, desk.current.form.values.name], [true, 'Mine']);
+  desk.leave(() => {});
+  desk.current.form.edit({ name: template(0).name });
+  assert.deepEqual([desk.current, desk.asking], [null, null]);
+
+  const again = opened();
+  again.desk.current.form.edit({ name: 'Mine' });
+  again.desk.receive([template(1)]);
+  again.save();
+  assert.equal(again.sent[0].id, null, 'saved as a new workflow');
+  await again.sent[0].answer(saved('Mine', { id: 'fresh' }));
+  assert.deepEqual([again.created, again.desk.current.id, again.desk.current.isGone], [['fresh'], 'fresh', false]);
+});
+
+test('a question about edits goes when the edits do, and does not come back', () => {
+  const ways = [
+    (desk) => desk.current.form.edit({ name: template(0).name }),
+    (desk) => desk.current.form.dropEdits(),
+    (desk) => desk.receive([template(0, { name: 'Mine' }), template(1)]), // the same was saved elsewhere
+    (desk) => desk.close(FIRST),
+  ];
+  for (const end of ways) {
+    const { desk, went, to } = opened();
+    desk.current.form.edit({ name: 'Mine' });
+    desk.leave(to('sign-out'));
+    end(desk);
+    assert.equal(desk.asking, null);
+    if (desk.current) desk.current.form.edit({ name: 'Other' });
+    assert.equal(desk.asking, null);
+    desk.dropAndLeave();
+    assert.deepEqual(went, []);
+  }
+});
+
+test('leaving during a save that succeeds goes on afterwards', async () => {
+  const { desk, went, to, save, sent } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  save();
+  assert.equal(sent[0].id, FIRST);
+  assert.equal(desk.leave(to('overview')), true);
+  assert.ok(desk.asking);
+  assert.deepEqual(went, []);
+  await sent[0].answer(saved('Mine'));
+  assert.deepEqual([went, desk.asking, desk.isEdited], [['overview'], null, false]);
+});
+
+test('keep editing during a save cancels the leaving, not the save', async () => {
+  const { desk, went, to, save, sent } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  save();
+  desk.leave(to('overview'));
+  desk.keepEditing();
+  await sent[0].answer(saved('Mine'));
+  assert.deepEqual([went, desk.current.form.values.name, desk.current.outcome.ok], [[], 'Mine', true]);
+});
+
+test('leaving during a save that fails keeps the question and the edits', async () => {
+  const { desk, went, to, save, sent } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  save();
+  desk.leave(to('overview'));
+  await sent[0].answer({ error: 'invalid-workflow' });
+  assert.deepEqual([went, !!desk.asking, desk.isEdited, desk.current.outcome.error], [[], true, true, 'invalid-workflow']);
+  save(); // from the question
+  await sent[1].answer(saved('Mine'));
+  assert.deepEqual(went, ['overview']);
+});
+
+test('edits typed during a save are kept, and nobody is taken away from them', async () => {
+  const { desk, went, to, save, sent } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  save();
+  desk.leave(to('overview'));
+  desk.current.form.edit({ name: 'Mine and more' });
+  await sent[0].answer(saved('Mine'));
+  assert.deepEqual([went, !!desk.asking, desk.isEdited, desk.current.form.values.name, desk.current.form.isChangedElsewhere], [[], true, true, 'Mine and more', false]);
+});
+
+test('a save without an answer frees the form and follows the stored workflow', async () => {
+  const { desk, went, to, save, sent, runOut, timers } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  save();
+  desk.leave(to('overview'));
+  assert.equal(timers().length, 1);
+  await runOut();
+  assert.deepEqual([desk.current.form.isSaving, desk.isEdited, desk.current.outcome.error, !!desk.asking], [false, true, 'unsure', true]);
+  desk.current.form.edit({ name: 'Mine and more' });
+  desk.receive([template(0, { name: 'Mine' }), template(1)]);
+  assert.equal(desk.current.form.isChangedElsewhere, false, 'it is what was sent from here');
+  desk.current.form.edit({ name: 'Mine' });
+  assert.deepEqual([desk.isEdited, desk.asking, desk.current.outcome, went], [false, null, null, []]);
+  await sent[0].answer(saved('Mine'));
+  assert.deepEqual([went, desk.isEdited], [[], false]);
+});
+
+test('an answer after the time limit still counts, unless something was saved since', async () => {
+  const late = opened();
+  late.desk.current.form.edit({ name: 'Mine' });
+  late.save();
+  await late.runOut();
+  await late.sent[0].answer({ error: 'invalid-workflow' });
+  assert.equal(late.desk.current.outcome.error, 'invalid-workflow');
+
+  const twice = opened();
+  twice.desk.current.form.edit({ name: 'One' });
+  twice.save();
+  await twice.runOut();
+  twice.desk.current.form.edit({ name: 'Two' });
+  twice.save();
+  await twice.sent[0].answer(saved('One'));
+  assert.deepEqual([twice.desk.current.form.isSaving, twice.desk.current.form.values.name], [true, 'Two']);
+  await twice.sent[1].answer(saved('Two'));
+  assert.deepEqual([twice.desk.isEdited, twice.desk.current.form.values.name], [false, 'Two']);
+});
+
+test('an answered save leaves no time limit behind', async () => {
+  const { desk, save, sent, timers } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  save();
+  await sent[0].answer(saved('Mine'));
+  assert.equal(timers().length, 0);
+});
+
+test('a copy becomes the stored workflow, whichever of answer and list comes first', async () => {
+  for (const isListFirst of [true, false]) {
+    const { desk, save, sent, created } = deskOf();
+    desk.startCopy(template(0));
+    assert.deepEqual([desk.current.isNew, desk.current.isGone], [true, false]);
+    save();
+    const list = [template(0), template(1), template(0, { id: 'fresh', name: 'Copy of New GitHub projects' })];
+    if (isListFirst) desk.receive(list);
+    await sent[0].answer({ id: 'fresh', workflow: definition(list[2]) });
+    assert.deepEqual([created, desk.current.id, desk.current.isNew, desk.current.isGone, desk.current.isListed], [['fresh'], 'fresh', false, false, isListFirst]);
+    desk.receive(list);
+    assert.deepEqual([desk.current.isListed, desk.isEdited], [true, false]);
+  }
+});
+
+test('an unsure creation says so until its answer comes', async () => {
+  const { desk, save, sent, created, runOut } = deskOf();
+  desk.startCopy(template(0));
+  save();
+  await runOut();
+  assert.deepEqual([desk.current.isNew, desk.current.outcome.error], [true, 'unsure']);
+  await sent[0].answer(saved('Copy of New GitHub projects', { id: 'fresh' }));
+  assert.deepEqual([created, desk.current.id], [['fresh'], 'fresh']);
+});
+
+test('an answer for a workflow that is not open any more opens nothing', async () => {
+  const { desk, save, sent } = deskOf();
+  desk.startCopy(template(0));
+  save();
+  desk.open(null);
+  await sent[0].answer(saved('x', { id: 'fresh' }));
+  assert.equal(desk.current, null);
+});
+
+test('a page that is gone takes nobody anywhere', async () => {
+  const { desk, save, sent, went, to } = opened();
+  desk.current.form.edit({ name: 'Mine' });
+  save();
+  desk.leave(to('overview'));
+  desk.stop();
+  await sent[0].answer(saved('Mine'));
+  assert.deepEqual(went, []);
+});
+
 test('a copy takes the steps and the schedule, and is not a saved workflow', () => {
   const copy = L.copyOf(template(0, { enabled: true, lastRun: { runId: 'x' } }));
   assert.deepEqual(Object.keys(copy).sort(), ['name', 'schedule', 'steps']);
@@ -413,8 +717,8 @@ test('messages are plain, and those with an unknown code are not shown', () => {
   assert.match(L.explain({ error: 'github-rate-limit', resetAt: '2026-12-26T12:00:00Z' }), /17:30 India time/);
   const codes = ['already-running', 'workflow-not-found', 'workflow-limit', 'workflow-is-template', 'invalid-workflow', 'invalid-request',
     'github-not-configured', 'github-auth', 'github-unavailable', 'github-rate-limit', 'github-not-found', 'not-signed-in', 'forbidden',
-    'unreachable', 'internal', 'draft-missing', 'review-busy', 'cap'];
-  for (const context of [undefined, 'watch', 'link', 'run']) {
+    'unreachable', 'unsure', 'internal', 'draft-missing', 'review-busy', 'cap'];
+  for (const context of [undefined, 'watch', 'link', 'run', 'save', 'create']) {
     for (const error of codes) {
       const text = L.explain({ error }, context);
       assert.match(text, /^[A-Z].*\.$/, error);

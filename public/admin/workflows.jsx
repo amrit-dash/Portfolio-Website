@@ -58,7 +58,7 @@ function WorkflowsCode({ flow }) {
         <Btn kind="ghost" onClick={flow.quit}>Cancel</Btn>
         <span className="helptext" role="status">{copied}</span>
       </div>
-      <p className="helptext">The code works for <b role="timer">{L.clock(flow.msLeft())}</b> more. Keep this page open until the account is connected.</p>
+      <p className="helptext">{flow.msLeft() ? <>The code works for <b role="timer">{L.clock(flow.msLeft())}</b> more. Keep this page open until the account is connected.</> : 'The code has ended. Checking one last time whether it was used…'}</p>
       <ReviewBusy>{flow.hasTrouble ? 'No answer just now. Trying again…' : 'Waiting for you to enter the code…'}</ReviewBusy>
     </div>
   );
@@ -120,6 +120,7 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
   const [isWatching, setIsWatching] = useWfState(false);
   const [notice, setNotice] = useWfState(null);
   const flowRef = useWfRef(null);
+  const before = useWfRef(null); // the accounts when the code was asked for
   if (!flowRef.current) {
     flowRef.current = L.createSignIn({ call: reviewCall, onChange: () => redraw((n) => n + 1) });
     flowRef.current.quit = () => { flowRef.current.stop(); redraw((n) => n + 1); };
@@ -139,7 +140,7 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
   const say = (text, tone) => setNotice({ key: Date.now(), text, tone });
   // One message at a time, but a sign-in under way goes on.
   const clear = () => { setNotice(null); if (!isSigningIn.current) flow.quit(); };
-  const signIn = (login) => { setWanted(login || ''); setNotice(null); flow.start(); };
+  const signIn = (login) => { setWanted(login || ''); setNotice(null); before.current = accounts; flow.start(); };
   const watch = async (e) => {
     e.preventDefault();
     const login = name.trim();
@@ -160,7 +161,8 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
 
   const again = <Btn sm onClick={() => signIn(wanted)}>{flow.state === 'failed' ? 'Try again' : 'Get a new code'}</Btn>;
   const quit = flow.quit;
-  const done = flow.account && flow.account.login;
+  // The answer that a code was used can be lost, and the next one only says that it ended.
+  const done = flow.state === 'expired' ? L.connectedSince(before.current, accounts) : flow.account && flow.account.login;
   const isOther = !!done && !!wanted && done.toLowerCase() !== wanted.toLowerCase();
   return (
     <Panel title="GitHub accounts">
@@ -176,12 +178,12 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
       {notice && <ReviewNotice key={notice.key} tone={notice.tone} takeFocus onClose={() => setNotice(null)}>{notice.text}</ReviewNotice>}
       {flow.state === 'starting' && <ReviewBusy>Getting a code from GitHub…</ReviewBusy>}
       {flow.state === 'waiting' && <WorkflowsCode key={flow.userCode} flow={flow} />}
-      {flow.state === 'done' && (
+      {(flow.state === 'done' || (flow.state === 'expired' && done)) && (
         <ReviewNotice tone={isOther ? 'warn' : undefined} takeFocus onClose={quit}>
           {done} is connected.{isOther && ` GitHub signed you in as ${done}, so ${wanted} still needs a sign-in. Switch accounts on GitHub first, then try again.`}
         </ReviewNotice>
       )}
-      {flow.state === 'expired' && <ReviewNotice tone="warn" takeFocus onClose={quit} actions={again}>The code ended before it was used. Nothing was connected.</ReviewNotice>}
+      {flow.state === 'expired' && !done && <ReviewNotice tone="warn" takeFocus onClose={quit} actions={again}>The code ended before it was used. Nothing was connected.</ReviewNotice>}
       {flow.state === 'denied' && <ReviewNotice tone="warn" takeFocus onClose={quit} actions={again}>The sign-in was refused on GitHub. Nothing was connected.</ReviewNotice>}
       {flow.state === 'failed' && <ReviewNotice tone="error" takeFocus onClose={quit} actions={again}>{flow.message}</ReviewNotice>}
 
@@ -233,6 +235,11 @@ function WorkflowsLink({ content, go, canLeave }) {
     if (next.open && canLeave()) go('review', next.open); else setAnswer(next);
   };
   const close = () => setAnswer(null);
+  // The project may have left the draft since the answer came.
+  const openProject = () => {
+    const next = L.linkOutcome({ outcome: 'already-project', projectId: answer.projectId }, { draftProjects: content.projects || [] });
+    if (next.projectId) go('projects', next.projectId); else setAnswer(next);
+  };
 
   return (
     <Panel title="Add one repository">
@@ -257,7 +264,7 @@ function WorkflowsLink({ content, go, canLeave }) {
         </>}>{answer.ask} Draft it again? This uses one AI call and can take a few minutes.</ReviewNotice>
       )}
       {answer && answer.text && (
-        <ReviewNotice tone="warn" takeFocus onClose={close} actions={answer.projectId ? <Btn sm onClick={() => go('projects')}>Open Projects</Btn> : null}>{answer.text}</ReviewNotice>
+        <ReviewNotice tone="warn" takeFocus onClose={close} actions={answer.projectId ? <Btn sm onClick={openProject}>Open the project</Btn> : null}>{answer.text}</ReviewNotice>
       )}
     </Panel>
   );
@@ -376,33 +383,19 @@ function WorkflowStepFields({ id, type, params, accounts, problemOf, onEdit }) {
   return null;
 }
 
-/* An opened workflow. `workflow` is the stored one, or a copy to make a new one of.
-   `isNew`: not stored yet. `isGone`: deleted elsewhere while it was edited. `asking` is set
-   when something else should happen, but there are unsaved edits. The page holds `form`, so
-   edits outlive a workflow that disappears from the list. */
-function WorkflowEditor({ id, workflow, form, isNew, isGone, accounts, asking, onAnswer, onSaved, onClose, onDelete }) {
+/* The form of the open workflow, or of a copy to make a new one of.
+   `isNew`: not stored yet. `isGone`: deleted elsewhere while it was edited. `isListed`: shown
+   in the row of its workflow, which also closes it. The desk of the page holds `form` and
+   the `outcome` of the last save, so they outlive a workflow that disappears from the list. */
+function WorkflowEditor({ id, form, isNew, isGone, isListed, outcome, accounts, onSave, onClose, onDelete }) {
   const { Btn, Input } = window.ADMIN_UI;
-  const { reviewCall, ReviewNotice } = window.ADMIN_REVIEW;
+  const { ReviewNotice } = window.ADMIN_REVIEW;
   const L = window.WORKFLOWS_LOGIC;
-  const [problem, setProblem] = useWfState(null);
-  const [isSaved, setIsSaved] = useWfState(false);
-  useWfEffect(() => { if (!isNew) form.receive(workflow); }, [workflow]);
 
   const { values, problems, isSaving } = form;
   const isUnstored = isNew || isGone;
   const hasProblems = Object.keys(problems).length > 0;
-  const edit = (changes) => { setIsSaved(false); form.edit(changes); };
-  const save = async () => {
-    setProblem(null);
-    const result = await form.save((ready) => reviewCall('saveWorkflow', { ...(isUnstored ? {} : { id }), workflow: ready }));
-    if (!result.ok) {
-      if (result.error) setProblem({ text: result.error === 'unreachable' ? 'The server did not answer, so it is not sure that this was saved. Check your connection, then save again.' : L.explain(result), lines: L.errorLines(result) });
-      return false;
-    }
-    setIsSaved(true);
-    onSaved(result.id);
-    return true;
-  };
+  const edit = (changes) => form.edit(changes);
   const saveLabel = isGone ? 'Save as a new workflow' : isNew ? 'Create workflow' : 'Save';
   const field = (name) => `workflow-${id}-${name}`;
 
@@ -414,7 +407,7 @@ function WorkflowEditor({ id, workflow, form, isNew, isGone, accounts, asking, o
           The stored settings were changed somewhere else while you were editing. Your edits are kept. Saving replaces the other version.
         </ReviewNotice>
       )}
-      <form onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <form onSubmit={(e) => { e.preventDefault(); onSave(); }}>
         <div inert={isSaving ? '' : undefined} className="workflows__form" data-locked={isSaving}>
           <WorkflowField id={field('name')} label="Name" problem={problems.name}>
             <Input {...workflowAria(field('name'), '', problems.name)} value={values.name} onChange={(name) => edit({ name })} />
@@ -448,32 +441,48 @@ function WorkflowEditor({ id, workflow, form, isNew, isGone, accounts, asking, o
                   <div className="workflows__steptitle">{title}</div>
                   <p className="helptext workflows__gap">{text}</p>
                   <WorkflowStepFields id={field('step' + i)} type={step.type} params={step.params} accounts={accounts}
-                    problemOf={(name) => problems[`${i}.${name}`]} onEdit={(changes) => { setIsSaved(false); form.editStep(i, changes); }} />
+                    problemOf={(name) => problems[`${i}.${name}`]} onEdit={(changes) => form.editStep(i, changes)} />
                 </li>
               );
             })}
           </ol>
         </div>
 
-        {problem && <ReviewNotice tone="error" lines={problem.lines} takeFocus>{problem.text}</ReviewNotice>}
-        {asking && form.isEdited ? (
-          <ReviewNotice key={asking.key} tone="warn" takeFocus actions={<>
-            <Btn sm kind="primary" disabled={isSaving || hasProblems} onClick={async () => { if (await save()) onAnswer(true); }}>Save</Btn>
-            <Btn sm kind="danger" disabled={isSaving} onClick={() => { form.dropEdits(); onAnswer(true); }}>Drop my edits</Btn>
-            <Btn sm kind="ghost" disabled={isSaving} onClick={() => onAnswer(false)}>Keep editing</Btn>
-          </>}>Your edits to this workflow are not saved.{hasProblems ? ' Correct the marked fields to save them.' : ''}</ReviewNotice>
-        ) : (
-          <div className="review__actions">
-            <Btn type="submit" kind="primary" icon="save" disabled={isSaving || hasProblems || (!isUnstored && !form.isEdited)}>{saveLabel}</Btn>
-            {form.isEdited && !isUnstored && <Btn kind="ghost" disabled={isSaving} onClick={() => form.dropEdits()}>Drop my edits</Btn>}
-            {isUnstored && <Btn kind="ghost" disabled={isSaving} onClick={onClose}>Cancel</Btn>}
-            {onDelete && <Btn kind="danger" icon="trash" disabled={isSaving} onClick={onDelete}>Delete</Btn>}
-            <span className="review__save" role="status">
-              {isSaving ? 'Saving…' : hasProblems ? 'Correct the marked fields first.' : form.isEdited ? 'Not saved yet' : isSaved ? 'Saved' : ''}
-            </span>
-          </div>
+        {outcome && outcome.error && (
+          <ReviewNotice tone="error" lines={L.errorLines(outcome)} takeFocus>{L.explain(outcome, outcome.isCreating ? 'create' : 'save')}</ReviewNotice>
         )}
+        <div className="review__actions">
+          <Btn type="submit" kind="primary" icon="save" disabled={isSaving || hasProblems || (!isUnstored && !form.isEdited)}>{saveLabel}</Btn>
+          {form.isEdited && !isUnstored && <Btn kind="ghost" disabled={isSaving} onClick={() => form.dropEdits()}>Drop my edits</Btn>}
+          {!isListed && <Btn kind="ghost" disabled={isSaving} onClick={onClose}>{isUnstored ? 'Cancel' : 'Close'}</Btn>}
+          {onDelete && <Btn kind="danger" icon="trash" disabled={isSaving} onClick={onDelete}>Delete</Btn>}
+          <span className="review__save" role="status">
+            {isSaving ? 'Saving…' : hasProblems ? 'Correct the marked fields first.' : form.isEdited ? 'Not saved yet' : outcome && outcome.ok ? 'Saved' : ''}
+          </span>
+        </div>
       </form>
+    </div>
+  );
+}
+
+/* Asked when something else should happen, but there are unsaved edits. It stays in sight
+   while the page scrolls, and does not depend on where the form is. */
+function WorkflowLeave({ desk, onSave }) {
+  const { Btn } = window.ADMIN_UI;
+  const { ReviewNotice } = window.ADMIN_REVIEW;
+  const { form, workflow } = desk.current;
+  const hasProblems = Object.keys(form.problems).length > 0;
+  return (
+    <div className="workflows__leave">
+      <ReviewNotice key={desk.asking.key} tone="warn" takeFocus actions={<>
+        <Btn sm kind="primary" disabled={form.isSaving || hasProblems} onClick={onSave}>Save</Btn>
+        <Btn sm kind="danger" disabled={form.isSaving} onClick={() => desk.dropAndLeave()}>Drop my edits</Btn>
+        <Btn sm kind="ghost" onClick={() => desk.keepEditing()}>Keep editing</Btn>
+      </>}>
+        {form.isSaving
+          ? `Your edits to "${workflow.name}" are being saved. This goes on when that is done.`
+          : `Your edits to "${workflow.name}" are not saved.${hasProblems ? ' Correct the marked fields to save them.' : ''}`}
+      </ReviewNotice>
     </div>
   );
 }
@@ -590,23 +599,28 @@ function WorkflowsPage({ content, go, leaveGuard }) {
   const { Store } = window.ADMIN_STORE;
   const L = window.WORKFLOWS_LOGIC;
   const now = useWorkflowClock(WORKFLOWS_TICK_MS);
-  const { items: workflows, retry } = useWorkflowDocs((cb) => Store.listenWorkflows(cb), 'all');
+  const { items: reported, retry } = useWorkflowDocs((cb) => Store.listenWorkflows(cb), 'all');
   const { items: accounts, retry: retryAccounts } = useWorkflowDocs((cb) => Store.listenGithubAccounts(cb), 'all');
   const [isUnprepared, setIsUnprepared] = useWfState(false);
-  const [openId, setOpenId] = useWfState(null); // a workflow ID, or 'new-<n>' for a copy
-  const [copy, setCopy] = useWfState(null);
   const [isChoosing, setIsChoosing] = useWfState(false);
-  const [asking, setAsking] = useWfState(null); // { then, key }: waits for the unsaved edits
   const [deleting, setDeleting] = useWfState(null); // the workflow the owner is asked about
   const [starting, setStarting] = useWfState({}); // workflow ID -> runMark when it was started
   const [switching, setSwitching] = useWfState({}); // workflow ID -> true
   const [problems, setProblems] = useWfState({}); // workflow ID -> { text, lines }
   const [notice, setNotice] = useWfState(null);
   const [, redraw] = useWfState(0);
-  const openForm = useWfRef(null); // { id, form } of the open workflow
   const isSigningIn = useWfRef(false);
-  const latest = useWfRef([]);
-  latest.current = workflows || [];
+  const deskRef = useWfRef(null); // the open workflow and its edits
+  if (!deskRef.current) {
+    deskRef.current = L.createWorkflowDesk({
+      onChange: () => redraw((n) => n + 1),
+      onCreated: () => setNotice({ key: Date.now(), text: 'The workflow is created. It is switched off until you switch it on.' }),
+    });
+  }
+  const desk = deskRef.current;
+  useWfEffect(() => { desk.receive(reported); }, [reported]);
+  const { workflows, current } = desk;
+  const list = workflows || [];
 
   const prepare = async () => {
     setIsUnprepared(false);
@@ -616,33 +630,19 @@ function WorkflowsPage({ content, go, leaveGuard }) {
   useWfEffect(() => { prepare(); }, []);
 
   /* ----- unsaved edits ----- */
-  const isEdited = () => !!openForm.current && openForm.current.form.isEdited;
-  // -> true when the owner is asked first
-  const leaveForm = (then) => {
-    if (!isEdited()) { then(); return false; }
-    setAsking({ then, key: Date.now() });
-    return true;
-  };
-  const answerLeave = (isLeaving) => {
-    const { then } = asking;
-    setAsking(null);
-    if (isLeaving) then();
-  };
   useWfEffect(() => {
-    leaveGuard.current = (then) => isEdited() && leaveForm(then);
-    const onUnload = (e) => { if (isEdited()) { e.preventDefault(); e.returnValue = ''; } };
+    leaveGuard.current = (then) => desk.isEdited && desk.leave(then);
+    const onUnload = (e) => { if (desk.isEdited) { e.preventDefault(); e.returnValue = ''; } };
     window.addEventListener('beforeunload', onUnload);
-    return () => { leaveGuard.current = null; window.removeEventListener('beforeunload', onUnload); };
+    return () => { leaveGuard.current = null; window.removeEventListener('beforeunload', onUnload); desk.stop(); };
   }, []);
+  const save = () => desk.save((workflow, id) => reviewCall('saveWorkflow', { ...(id ? { id } : {}), workflow }));
 
-  const open = (id) => leaveForm(() => { setOpenId(id); setDeleting(null); setCopy(null); setNotice(null); });
-  const startCopy = (source) => leaveForm(() => {
-    setIsChoosing(false);
-    setDeleting(null);
-    setNotice(null);
-    setCopy(L.copyOf(source));
-    setOpenId('new-' + Date.now());
-  });
+  // What belonged to the workflow that was open before goes with it.
+  const openId = current && current.id;
+  useWfEffect(() => { setDeleting(null); }, [openId]);
+  const open = (id) => { if (!desk.open(id)) setNotice(null); };
+  const startCopy = (source) => { setIsChoosing(false); if (!desk.startCopy(source)) setNotice(null); };
 
   /* ----- actions on one workflow ----- */
   const setProblem = (id, result, context) => setProblems((all) => ({ ...all, [id]: result && { text: L.explain(result, context), lines: L.errorLines(result) } }));
@@ -651,7 +651,7 @@ function WorkflowsPage({ content, go, leaveGuard }) {
     const { id } = workflow;
     const mark = runMark(workflow);
     const isStill = () => { // nothing was heard of the run
-      const stored = latest.current.find((one) => one.id === id);
+      const stored = (desk.workflows || []).find((one) => one.id === id);
       return !!stored && runMark(stored) === mark;
     };
     setProblem(id, null);
@@ -679,46 +679,22 @@ function WorkflowsPage({ content, go, leaveGuard }) {
     const result = await reviewCall('deleteWorkflow', { id });
     setDeleting(null);
     if (result.error && result.error !== 'workflow-not-found') return setProblem(id, result);
-    if (openForm.current && openForm.current.id === id) {
-      openForm.current.form.dropEdits();
-      setOpenId(null);
-    }
+    desk.close(id);
     setNotice({ key: Date.now(), text: `"${name}" is deleted. What it put into Review stays there.` });
   };
 
-  /* ----- what to show ----- */
-  // An open workflow that is deleted elsewhere stays while it has unsaved edits.
-  const lastOpen = useWfRef(null);
-  const stored = latest.current.find(({ id }) => id === openId);
-  if (stored) lastOpen.current = stored;
-  const isGone = !!workflows && !!openId && !stored && !!lastOpen.current && lastOpen.current.id === openId;
-  const source = copy || stored;
-  if (!openId) openForm.current = null;
-  else if (source && !(openForm.current && openForm.current.id === openId)) {
-    openForm.current = { id: openId, form: L.createWorkflowForm({ workflow: source, onChange: () => redraw((n) => n + 1) }) };
-  }
-  useWfEffect(() => { if (isGone && !isEdited()) setOpenId(null); }, [isGone]);
-
-  const editor = (workflow, more) => (
-    <WorkflowEditor key={openId} id={openId} workflow={workflow} form={openForm.current.form} accounts={accounts} asking={asking} onAnswer={answerLeave}
-      onSaved={() => setAsking(null)} onClose={() => open(null)} {...more} />
+  const editor = (more) => (
+    <WorkflowEditor key={openId} {...current} accounts={accounts} onSave={save} onClose={() => open(null)} {...more} />
   );
-  // A workflow that was not stored before is shown as the stored one from now on.
-  const becomeStored = (id) => {
-    setAsking(null);
-    setCopy(null);
-    lastOpen.current = null;
-    setOpenId(id);
-    setNotice({ key: Date.now(), text: 'The workflow is created. It is switched off until you switch it on.' });
-  };
-  const templates = latest.current.filter(({ createdBy }) => createdBy === 'system');
+  const templates = list.filter(({ createdBy }) => createdBy === 'system');
 
   return (
     <div className="canvas--narrow review workflows">
       <PageHead eyebrow="/WORKFLOWS" title="Workflows">Workflows look for new GitHub repositories and put drafted projects into Review. All times are India time.</PageHead>
+      {desk.asking && current && <WorkflowLeave desk={desk} onSave={save} />}
 
       <WorkflowsAccounts accounts={accounts} retry={retryAccounts} isSigningIn={isSigningIn} />
-      <WorkflowsLink content={content} go={go} canLeave={() => !isEdited() && !isSigningIn.current} />
+      <WorkflowsLink content={content} go={go} canLeave={() => !desk.isEdited && !isSigningIn.current} />
 
       <Panel title="Scheduled workflows" actions={templates.length > 0 && <Btn sm icon="plus" onClick={() => setIsChoosing(!isChoosing)}>New workflow</Btn>}>
         {notice && <ReviewNotice key={notice.key} takeFocus onClose={() => setNotice(null)}>{notice.text}</ReviewNotice>}
@@ -728,35 +704,29 @@ function WorkflowsPage({ content, go, leaveGuard }) {
             Start with a copy of:
           </ReviewNotice>
         )}
-        {copy && (
-          <div className="item">
-            <div className="item__hd"><span className="review__title">New workflow</span></div>
-            {editor(copy, { isNew: true, onSaved: becomeStored })}
-          </div>
-        )}
         {isUnprepared && templates.length < 2 && workflows !== undefined && (
           <ReviewNotice tone="error" actions={<Btn sm icon="reset" onClick={prepare}>Try again</Btn>}>The ready-made workflows could not be set up. Check your connection, then try again.</ReviewNotice>
         )}
         {workflows === null && <ReviewNotice tone="error" actions={<Btn sm icon="reset" onClick={retry}>Try again</Btn>}>The workflows could not be loaded.</ReviewNotice>}
         {(workflows === undefined || (workflows && !workflows.length && !isUnprepared)) && <ReviewBusy>Loading…</ReviewBusy>}
-        {isGone && isEdited() && (
+        {current && !current.isListed && (
           <div className="item">
-            <div className="item__hd"><span className="review__title">{lastOpen.current.name}</span></div>
-            {editor(lastOpen.current, { isGone: true, onSaved: becomeStored })}
+            <div className="item__hd"><span className="review__title">{current.isNew ? 'New workflow' : current.workflow.name}</span></div>
+            {editor()}
           </div>
         )}
-        {latest.current.map((workflow) => {
+        {list.map((workflow) => {
           const { id, name } = workflow;
           const isOpen = openId === id;
           return (
             <WorkflowRow key={id} workflow={workflow} now={now} isOpen={isOpen}
               blocker={L.switchBlocker(workflow, accounts)}
-              runBlocker={isOpen && isEdited() ? 'Save or drop your edits before you run it: a run uses the saved settings.' : ''}
+              runBlocker={isOpen && desk.isEdited ? 'Save or drop your edits before you run it: a run uses the saved settings.' : ''}
               isStarting={starting[id] === runMark(workflow)} isSwitching={!!switching[id]} problem={problems[id]} onCloseProblem={() => setProblem(id, null)}
               onOpen={() => open(isOpen ? null : id)} onSwitch={(enabled) => flip(workflow, enabled)} onRun={() => run(workflow)}>
               {isOpen && (
                 <>
-                  {editor(workflow, { onDelete: workflow.createdBy === 'system' ? null : () => setDeleting({ id }) })}
+                  {editor({ onDelete: workflow.createdBy === 'system' ? null : () => setDeleting({ id }) })}
                   {deleting && deleting.id === id && (
                     <div className="workflows__under">
                       {deleting.isWorking ? <ReviewBusy>Deleting…</ReviewBusy> : (
