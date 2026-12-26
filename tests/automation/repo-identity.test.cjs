@@ -55,6 +55,18 @@ test('a stored repository ID is an exact match', () => {
   assert.deepEqual(match(repo('renamed', { repoId: undefined }), [project('p', 'Other')]), ['none', null]);
 });
 
+test('a link from a project with another repository ID is only probable', () => {
+  const link = 'https://github.com/amrit-dash/reused';
+  const other = { ...project('other', 'Other', link), repoId: 7 };
+  const unknown = project('unknown', 'Unknown', link);
+  assert.deepEqual(match(repo('reused'), [other]), ['probable', 'other']);
+  assert.deepEqual(match(repo('reused'), [{ ...other, repoId: 42 }]), ['exact', 'other']);
+  assert.deepEqual(match(repo('reused'), [{ ...unknown, repoId: null }]), ['exact', 'unknown']);
+  for (const projects of [[other, unknown], [unknown, other]]) {
+    assert.deepEqual(match(repo('reused'), projects), ['exact', 'unknown']);
+  }
+});
+
 test('a link to any name the repository has had is an exact match', () => {
   const p = project('p', 'Other', 'https://github.com/Amrit-Dash/Old-Name');
   assert.deepEqual(match(repo('new-name'), [p], ['amrit-dash/new-name', 'AMRIT-dash/old-name']), ['exact', 'p']);
@@ -77,11 +89,12 @@ test('an exact match wins over a probable one in any order', () => {
   }
 });
 
-test('names match on the title or the ID, only when equal and long enough', () => {
+test('names match on the title or the ID, only when equal and not empty', () => {
   assert.deepEqual(match(repo('Amrit_OS')), ['probable', 'amrit-os-portfolio']);
   assert.deepEqual(match(repo('amrit-os-portfolio')), ['probable', 'amrit-os-portfolio']);
   assert.deepEqual(match(repo('coffee')), ['none', null]);
-  assert.deepEqual(match(repo('app'), [project('app', 'App')]), ['none', null]);
+  assert.deepEqual(match(repo('app'), [project('app', 'App')]), ['probable', 'app']);
+  assert.deepEqual(match(repo('gcw'), [...LIVE, project('gcw', 'Some Client Site')]), ['probable', 'gcw']);
   assert.deepEqual(match(repo('--'), [project('', '!!'), {}]), ['none', null]);
 });
 
@@ -101,6 +114,22 @@ test('two Play Store apps are told apart by their app ID', () => {
   const play = 'https://play.google.com/store/apps/details';
   assert.deepEqual(match(repo('android', { homepage: `${play}?id=com.other.app` })), ['none', null]);
   assert.deepEqual(match(repo('android', { homepage: `${play}?hl=en&id=com.coffee.mapper` })), ['probable', 'coffee-mapper']);
+});
+
+test('two YouTube videos are told apart by their ID', () => {
+  const at = (homepage) => match(repo('some-repo', { homepage }), [project('p', 'Other', 'https://www.youtube.com/watch?v=one&t=5')])[0];
+  assert.equal(at('https://youtube.com/watch?v=two'), 'none');
+  assert.equal(at('https://youtube.com/watch?v=one'), 'probable');
+});
+
+test('mail, phone and signed-in addresses are not web pages', () => {
+  const at = (homepage, href) => match(repo('some-repo', { homepage }), [project('p', 'Other', href)])[0];
+  assert.equal(at('https://amritdash.com', 'mailto:me@amritdash.com'), 'none');
+  assert.equal(at('https://amritdash.com', 'https://me@amritdash.com'), 'none');
+  for (const same of ['mailto:me@amritdash.com', 'MAILTO:me@amritdash.com', 'tel:+15551234', 'tel:555.1234']) {
+    assert.equal(at(same, same), 'none', same);
+  }
+  assert.equal(parseRepoUrl('https://me@github.com/a/b'), null);
 });
 
 test('unrelated repositories and malformed projects do not match or throw', () => {

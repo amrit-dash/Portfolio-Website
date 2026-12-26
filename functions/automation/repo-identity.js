@@ -1,16 +1,17 @@
 // Decides whether a GitHub repository is already a portfolio project.
 // Pure: no Firebase, no network.
 
-// Shorter names ("app", "web") are too common to say anything.
-const MIN_NAME_LENGTH = 4;
+// Sites where every page of a kind has the same path and this parameter tells them apart.
+const PAGE_PARAM = { 'play.google.com': 'id', 'youtube.com': 'v' };
 
 // Links may lack a scheme. Returns a URL, or null for anything that is not a web address.
+// An address with a user name is refused; that also covers mailto: links.
 function toUrl(text) {
   const value = typeof text === 'string' ? text.trim() : '';
   if (!value || /^\/(?!\/)/.test(value)) return null;
   try {
     const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `https://${value.replace(/^\/\//, '')}`);
-    return /^https?:$/.test(url.protocol) && url.hostname.includes('.') ? url : null;
+    return /^https?:$/.test(url.protocol) && url.hostname.includes('.') && !url.username ? url : null;
   } catch {
     return null;
   }
@@ -45,9 +46,9 @@ function normaliseName(text) {
 function siteKey(text) {
   const url = toUrl(text);
   if (!url || hostOf(url) === 'github.com') return null;
-  // Every Play Store app has the same path; only the ID tells them apart.
-  const app = hostOf(url) === 'play.google.com' ? `?${url.searchParams.get('id')}` : '';
-  return hostOf(url) + url.pathname.replace(/\/+$/, '') + app;
+  const param = PAGE_PARAM[hostOf(url)];
+  const page = param ? `?${url.searchParams.get(param)}` : '';
+  return hostOf(url) + url.pathname.replace(/\/+$/, '') + page;
 }
 
 // `names`: every full name this repository has had. An exact match on any
@@ -56,14 +57,19 @@ function matchRepo({ repo, projects, names }) {
   const known = new Set([repo.fullName, ...(names || [])].filter(Boolean).map((name) => name.toLowerCase()));
   const repoName = normaliseName(repo.name);
   const homepage = siteKey(repo.homepage);
+  const linksHere = (p) => githubNamesIn(p).some((name) => known.has(name));
+  // GitHub lets a freed name be used again, so the stored ID outweighs a link.
+  const hasOtherId = (p) => p.repoId != null && p.repoId !== repo.repoId;
 
   const rules = [
     ['exact', 'The project is already linked to this repository.',
       (p) => repo.repoId != null && p.repoId === repo.repoId],
     ['exact', 'The project links to this repository.',
-      (p) => githubNamesIn(p).some((name) => known.has(name))],
+      (p) => linksHere(p) && !hasOtherId(p)],
+    ['probable', 'The project links to this address but was added from a different repository.',
+      linksHere],
     ['probable', 'The project has the same name as this repository.',
-      (p) => repoName.length >= MIN_NAME_LENGTH && [p.title, p.id].some((text) => normaliseName(text) === repoName)],
+      (p) => repoName !== '' && [p.title, p.id].some((text) => normaliseName(text) === repoName)],
     ['probable', "The project links to this repository's homepage.",
       (p) => homepage !== null && linksIn(p).some((link) => siteKey(link) === homepage)],
   ];

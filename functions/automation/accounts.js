@@ -11,8 +11,9 @@ const {
 } = require('./github-client');
 
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
-// Longer than one refresh request can take, so a lease only outlives a crash.
-const LEASE_MS = 60 * 1000;
+// Covers one refresh request (15 s at most) and every try at saving its result,
+// so others take over only after a crash or a long database outage.
+const LEASE_MS = 2 * 60 * 1000;
 const LEASE_POLL_MS = 250;
 // Pauses before each further try.
 const SAVE_RETRY_MS = [200, 1000, 3000];

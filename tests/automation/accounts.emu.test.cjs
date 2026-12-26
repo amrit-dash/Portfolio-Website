@@ -223,6 +223,23 @@ test('a refreshed pair is saved even when the first writes fail', async () => {
   assert.equal((await read('server_secrets/github_octo')).refreshToken, 'REFRESH-2');
 });
 
+test('the lease outlasts a slow refresh and every save retry', async () => {
+  await seed({ expiresAt: new Date(T0) });
+  const gh = fakeGithub({ [TOKEN]: () => { clock += 15e3; return expiring(2); } });
+  let other;
+  let pauses = 0;
+  const sleep = async (ms) => {
+    clock += ms + 20e3; // each failed save also took 20 s
+    pauses += 1;
+    if (pauses < 3) return;
+    other = createAccounts(deps(gh.fetchImpl)).clientFor('octo');
+    await new Promise((r) => setTimeout(r, 300));
+  };
+  await createAccounts({ ...deps(gh.fetchImpl), db: flakyDb([2, 3, 4]), sleep }).clientFor('octo');
+  await other;
+  assert.equal(gh.calls.length, 1);
+});
+
 test('a pair that cannot be saved is reported without quoting it', async () => {
   await seed({ expiresAt: new Date(T0) });
   const gh = fakeGithub({ [TOKEN]: [expiring(2)] });
