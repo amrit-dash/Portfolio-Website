@@ -6,7 +6,7 @@
 // `leaseId` is the ID of the run that holds the lease.
 // workflow_runs/{runId}: see runner.js. `finishedAt` and `ok` are null until the run ends.
 
-const { TEMPLATES, validateWorkflow, nextRunAt } = require('./workflow-schema');
+const { STEP_TYPES, TEMPLATES, validateWorkflow, nextRunAt } = require('./workflow-schema');
 
 const DAY = 24 * 3600e3;
 const LEASE_MS = 15 * 60e3; // longer than a function call can last
@@ -75,6 +75,52 @@ async function saveWorkflow(deps, { id = null, workflow: input, createdBy = 'own
     if (stored) tx.update(ref, { ...changes, nextRunAt: next });
     else tx.create(ref, { ...changes, createdBy, ...NEVER_RUN, nextRunAt: next });
     return { id: ref.id, workflow: changes, nextRunAt: next };
+  });
+}
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isFind = (type) => String(type).startsWith('github.find');
+
+// Puts `changes`, a list of { type, params }, into `steps`. Settings that are not mentioned
+// stay, a find step takes the place of the other one, and a missing step goes where it
+// belongs. Anything else is passed on as it is, for validateWorkflow to refuse.
+function mergeSteps(steps, changes) {
+  if (changes === undefined) return steps;
+  if (!Array.isArray(changes)) return changes;
+  const order = Object.keys(STEP_TYPES);
+  const merged = [...(Array.isArray(steps) ? steps : TEMPLATES[0].steps)];
+  for (const change of changes) {
+    const { type, params } = change || {};
+    const at = merged.findIndex((step) => step && (step.type === type || (isFind(type) && isFind(step.type))));
+    if (at < 0) {
+      const next = merged.findIndex((step) => step && order.indexOf(step.type) > order.indexOf(type));
+      merged.splice(next < 0 ? merged.length : next, 0, change);
+    } else {
+      const isSameStep = merged[at].type === type && (params === undefined || isObject(params));
+      merged[at] = isSameStep ? { ...change, params: { ...merged[at].params, ...params } } : change;
+    }
+  }
+  return merged;
+}
+
+// For the agent: changes only what is given of { name, schedule, steps }, and always switches
+// the workflow off. Merged inside the transaction, so an edit made meanwhile is kept.
+// The lease is left alone, so a run in progress finishes.
+// -> { id, workflow, wasEnabled, isRunning }
+async function editWorkflow(deps, { id, name, schedule, steps }) {
+  const ref = findRef(deps, id);
+  await ensureTemplates(deps);
+  return deps.db.runTransaction(async (tx) => {
+    const stored = (await tx.get(ref)).data();
+    if (!stored) throw notFound();
+    const workflow = requireValid({
+      name: name === undefined ? stored.name : name,
+      schedule: isObject(schedule) ? { ...stored.schedule, ...schedule } : schedule === undefined ? stored.schedule : schedule,
+      steps: mergeSteps(stored.steps, steps),
+      enabled: false,
+    });
+    tx.update(ref, { ...workflow, nextRunAt: null });
+    return { id, workflow, wasEnabled: stored.enabled === true, isRunning: isRunning(deps, stored) };
   });
 }
 
@@ -183,5 +229,5 @@ async function deleteOldRuns(deps) {
 }
 
 module.exports = {
-  ensureTemplates, saveWorkflow, setWorkflowEnabled, deleteWorkflow, startRun, finishRun, dueWorkflows, deleteOldRuns,
+  ensureTemplates, saveWorkflow, mergeSteps, editWorkflow, setWorkflowEnabled, deleteWorkflow, startRun, finishRun, dueWorkflows, deleteOldRuns,
 };

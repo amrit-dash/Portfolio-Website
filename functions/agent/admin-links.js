@@ -14,6 +14,8 @@ const LINKS = {
   logs: { adminLink: '/admin.html#logs', label: 'Open logs' },
   appearance: { adminLink: '/admin.html#appearance', label: 'Open appearance' },
   media: { adminLink: '/admin.html#media', label: 'Open media' },
+  review: { adminLink: '/admin.html#review', label: 'Open Review' },
+  workflows: { adminLink: '/admin.html#workflows', label: 'Open Workflows' },
 };
 
 function buildAdminLink(key) {

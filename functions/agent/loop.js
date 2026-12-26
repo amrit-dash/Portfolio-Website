@@ -54,6 +54,13 @@ const BASE_SYSTEM = [
   'Inbox workflow: runInboxTriage → generateInboxVariations (optional) → applyInboxSuggestion. Use refineField for copy tweaks before applying.',
 ].join(' ');
 
+/* Left out in inbox mode, where these tools do not exist. */
+const AUTOMATION_SYSTEM = [
+  'You can list, create and edit GitHub workflows, list what waits in Review, and draft a project from a GitHub repository link; only the owner can switch a workflow on, run it, approve, reject or connect an account.',
+  'New and edited workflows are off until the owner switches them on.',
+  'A project from a GitHub repository is never added to the draft directly: its draft has to wait in Review until the owner approves it.',
+].join(' ');
+
 async function loadChatMeta(db, chatId) {
   const snap = await db.doc(`agent_chats/${chatId}`).get();
   return snap.exists ? (snap.data() || {}) : {};
@@ -118,6 +125,8 @@ async function runAgentTurn({
   currentRoute,
   inboxMode,
   settings,
+  automation, // what functions/automation needs; see index.js
+  endsAt, // when the function call is cut off, in ms
 }) {
   const cap = await checkDailyCap(db, FieldValue, settings);
   if (!cap.ok) {
@@ -159,11 +168,14 @@ async function runAgentTurn({
     refinerProviderId: refinerProviderId || providerId,
     refinerProviderKey: refinerProviderKey || key,
     model,
+    automation,
+    endsAt,
+    inboxMode: !!inboxMode,
   };
   const userText = inboxMode ? wrapVisitorText(message) : String(message || '');
 
   let systemPrompt = BASE_SYSTEM;
-  if (inboxMode) systemPrompt += ' ' + INBOX_SYSTEM_GUARD;
+  systemPrompt += ' ' + (inboxMode ? INBOX_SYSTEM_GUARD : AUTOMATION_SYSTEM);
   systemPrompt += `\nCurrent admin route: ${currentRoute || '/'}.\nContent outline: ${JSON.stringify(outline)}`;
 
   const messages = history.concat([makeUserMessage(userText, attachments)]);

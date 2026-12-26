@@ -513,7 +513,9 @@ const { undoLastChange, revertPath } = require('./agent/content-ops');
 // like chat/models/track. A browser can't auth at the Cloud Run IAM layer with a
 // Firebase token, so this is the only way to call it from the admin — declaring
 // it here stops a future deploy from silently dropping the allUsers binding.
-exports.agent = onRequest({ invoker: 'public', timeoutSeconds: 300, memory: '512MiB' }, async (req, res) => {
+const AGENT_SECONDS = 300;
+exports.agent = onRequest({ invoker: 'public', timeoutSeconds: AGENT_SECONDS, memory: '512MiB' }, async (req, res) => {
+  const endsAt = Date.now() + AGENT_SECONDS * 1000;
   cors(req, res);
   if (req.method === 'OPTIONS') return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
@@ -607,6 +609,8 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: 300, memory: '512
       currentRoute: currentRoute || '/',
       inboxMode: !!inboxMode,
       settings,
+      automation: automationDeps,
+      endsAt,
     });
     const okTurn = result.status >= 200 && result.status < 300 && !(result.body && result.body.error);
     alog(okTurn ? 'INFO' : 'WARNING', 'agent:llm', {

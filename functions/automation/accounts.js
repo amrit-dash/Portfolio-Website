@@ -67,7 +67,9 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
     const flow = await startDeviceFlow({ fetchImpl, clientId: clientId() });
     const id = crypto.randomUUID();
     await deviceRef(id).set({ kind: 'device', deviceCode: flow.deviceCode, expiresAt: after(flow.expiresIn * 1000) });
-    return { id, userCode: flow.userCode, verificationUri: flow.verificationUri, interval: flow.interval };
+    return {
+      id, userCode: flow.userCode, verificationUri: flow.verificationUri, interval: flow.interval, expiresIn: flow.expiresIn,
+    };
   }
 
   // -> { state: 'pending'|'expired'|'denied' } | { state: 'slow-down', interval } | { state: 'done', account }

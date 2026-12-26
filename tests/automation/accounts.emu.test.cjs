@@ -75,7 +75,8 @@ test('connecting stores the token server-side only', async () => {
   const handle = createAutomationHandler(deps(gh.fetchImpl));
   const start = await handle({ action: 'githubConnectStart' });
   assert.equal(start.status, 200);
-  assert.deepEqual(Object.keys(start.body).sort(), ['id', 'interval', 'userCode', 'verificationUri']);
+  assert.deepEqual(Object.keys(start.body).sort(), ['expiresIn', 'id', 'interval', 'userCode', 'verificationUri']);
+  assert.equal(start.body.expiresIn, 900);
   assert.equal((await read(`server_secrets/github_device_${start.body.id}`)).deviceCode, 'DEVICE-SECRET');
 
   const poll = () => handle({ action: 'githubConnectPoll', id: start.body.id });
