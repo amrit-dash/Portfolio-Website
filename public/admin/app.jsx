@@ -761,7 +761,7 @@ function AdminApp() {
     content, setAt, replace, publish, discardDraft, syncDraftFromPublished, previewDraft,
     hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, publishedSnapshot,
     publishedAt, draftUpdatedAt, saveLLMConfig, agentBusy, setAgentBusy, publishing, draftSyncStatus,
-    canPublish, remoteDraftNotice, synced, flushDraftNow, adoptRemoteDraft, revertToPublishedVersion, revertDraftFromArchive,
+    canPublish, remoteDraftNotice, synced, draftLoadFailed, retryDraftLoad, flushDraftNow, adoptRemoteDraft, revertToPublishedVersion, revertDraftFromArchive,
   } = window.ADMIN_STORE.useContent();
   const pendingReview = window.ADMIN_REVIEW.useReviewItems('pending', !!user);
   const { draftArchive, publishedVersions } = window.ADMIN_STORE.useVersionHistory(synced);
@@ -791,7 +791,13 @@ function AdminApp() {
   };
   const changePreviewMode = (mode) => { setPreviewMode(mode); if (mode === 'draft') previewDraft(); else window.ADMIN_STORE.Store.clearPreview(); };
 
-  const [publishProblem, setPublishProblem] = useAState(null);
+  const [publishProblem, setPublishProblem] = useAState(null); // of publish, discard, sync, revert and restore
+  const [isLoadingDraft, setIsLoadingDraft] = useAState(false);
+  const shownSyncStatus = draftLoadFailed && draftSyncStatus === 'pending' ? 'error' : draftSyncStatus; // nothing is being saved
+  const loadDraftAgain = async () => {
+    setIsLoadingDraft(true);
+    try { await retryDraftLoad(); } finally { setIsLoadingDraft(false); }
+  };
   // A review decision or an agent turn is changing the draft on the server.
   const isDraftHeld = () => {
     if (!agentBusy) return false;
@@ -802,23 +808,25 @@ function AdminApp() {
   const doPublish = async () => {
     if (!canPublish) return;
     const { ok, message } = await publish();
-    if (!ok) { setPublishProblem(message); return; }
-    setPublishProblem(null);
+    setPublishProblem(message || null);
+    if (!ok) return;
     setFlash('Published to site ✓');
     setTimeout(() => setFlash(null), 2600);
   };
   const doSyncFromPublished = async () => {
     if (!showSyncFromLive || isDraftHeld()) return;
     if (!confirm('Replace your entire draft with the live published snapshot? All unpublished edits will be lost. This cannot be undone.')) return;
-    const ok = await syncDraftFromPublished();
-    if (!ok) { setFlash('Nothing to sync — no published content found'); setTimeout(() => setFlash(null), 2800); return; }
+    const { ok, message } = await syncDraftFromPublished();
+    setPublishProblem(message || null);
+    if (!ok) return;
     window.ADMIN_STORE.Store.clearPreview();
     setFlash('Draft synced from live site ✓'); setTimeout(() => setFlash(null), 2800);
   };
   const doDiscard = async () => {
     if (!hasUnpublishedEdits || !publishedSnapshot || isDraftHeld()) return;
     if (!confirm('Discard all unpublished changes and revert the draft to the last published snapshot?')) return;
-    const ok = await discardDraft();
+    const { ok, message } = await discardDraft();
+    setPublishProblem(message || null);
     if (ok) {
       window.ADMIN_STORE.Store.clearPreview();
       if (preview) setPreviewMode('published');
@@ -830,12 +838,9 @@ function AdminApp() {
     if (!versionId || revertingVersionId || isDraftHeld()) return;
     setRevertingVersionId(versionId);
     try {
-      const ok = await revertToPublishedVersion(versionId);
-      if (!ok) {
-        setFlash('Revert failed — try again');
-        setTimeout(() => setFlash(null), 2800);
-        return;
-      }
+      const { ok, message } = await revertToPublishedVersion(versionId);
+      setPublishProblem(message || null);
+      if (!ok) return;
       setFlash('Live site reverted ✓');
       setTimeout(() => setFlash(null), 2600);
     } finally {
@@ -846,12 +851,9 @@ function AdminApp() {
     if (revertingDraft || isDraftHeld()) return;
     setRevertingDraft(true);
     try {
-      const ok = await revertDraftFromArchive();
-      if (!ok) {
-        setFlash('No draft archive to restore');
-        setTimeout(() => setFlash(null), 2800);
-        return;
-      }
+      const { ok, message } = await revertDraftFromArchive();
+      setPublishProblem(message || null);
+      if (!ok) return;
       window.ADMIN_STORE.Store.clearPreview();
       setFlash('Draft restored from archive ✓');
       setTimeout(() => setFlash(null), 2600);
@@ -904,7 +906,7 @@ function AdminApp() {
   return (
     <div className="shell">
       <div className="nav-scrim" data-open={navOpen} onClick={() => setNavOpen(false)} />
-      <Sidebar route={route} go={go} content={content} reviewCount={(pendingReview.items || []).length} draftSyncStatus={draftSyncStatus} onLogout={signOut} open={navOpen} onClose={() => setNavOpen(false)}
+      <Sidebar route={route} go={go} content={content} reviewCount={(pendingReview.items || []).length} draftSyncStatus={shownSyncStatus} onLogout={signOut} open={navOpen} onClose={() => setNavOpen(false)}
         adminTheme={adminTheme} setAdminTheme={setAdminTheme} adminAccent={adminAccent} setAdminAccent={setAdminAccent} />
       <div className="main">
         <div className="topbar">
@@ -912,7 +914,7 @@ function AdminApp() {
           <span className="topbar__crumb">amrit.os / <b>{Reflect.get(TITLES, route) || route}</b></span>
           <span className="topbar__spacer" />
           {window.ADMIN_INBOX && <window.ADMIN_INBOX.InboxRunnerIndicator go={go} placement="topbar" />}
-          <DraftSavingIndicator status={draftSyncStatus} placement="topbar" />
+          <DraftSavingIndicator status={shownSyncStatus} placement="topbar" />
           {flash
             ? <span className="dirty saved"><span className="dot" />{flash}</span>
             : <span className={'dirty topbar__hide-sm' + ((hasUnpublishedEdits || draftDiffersFromPublished) ? '' : ' saved')}><span className="dot" />{hasUnpublishedEdits ? 'Draft · unpublished changes' : (draftDiffersFromPublished ? 'Draft · out of sync with live' : 'All changes published')}</span>}
@@ -923,6 +925,13 @@ function AdminApp() {
           <Btn kind="primary" icon="publish" onClick={doPublish} disabled={!canPublish || agentBusy} title={agentBusy ? 'The draft is being changed right now' : undefined}>{publishing ? 'Publishing…' : 'Publish'}</Btn>
         </div>
         <div className="canvas">
+          {draftLoadFailed && (
+            <div className="callout callout--actions" role="alert">
+              <AdminIcon name="info" size={16} />
+              <div className="callout__body"><b>Your draft could not be loaded.</b> You may be looking at an old copy. Changes you make are not saved until it loads, so do not close this page. Check your connection, then try again.</div>
+              <div className="callout__actions"><Btn kind="primary" onClick={loadDraftAgain} disabled={isLoadingDraft}>{isLoadingDraft ? 'Loading…' : 'Try again'}</Btn></div>
+            </div>
+          )}
           {(draftClashes || publishProblem) && (
             <div className="callout callout--actions" role="alert">
               <AdminIcon name="info" size={16} />

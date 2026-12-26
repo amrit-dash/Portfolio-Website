@@ -49,6 +49,7 @@
     let error = '';
     let isStopped = false;
     let isWarned = false;
+    let leaving = null; // the answer that is being worked out
     let earlier = []; // what our saves stored; the listener can report them late
 
     const isEqual = (field, a, b) => isSame(clean(field, a), clean(field, b));
@@ -110,6 +111,13 @@
       return bad().length && !isStopped ? { ok: false, message: `Not saved yet: ${list(bad())}. Correct it first.` } : { ok: true };
     }
 
+    async function warnOnce() {
+      const saved = await flush();
+      if (saved.ok || isWarned) return '';
+      isWarned = true;
+      return `${error ? 'Your edits are not saved. ' : ''}${saved.message} Close this item again to drop what is not saved.`;
+    }
+
     return {
       get values() { return typed; },
       get badFields() { return bad(); },
@@ -126,11 +134,11 @@
       flush,
       // Asked before the item is closed. -> '' when it may close, or what would be lost.
       // Asked again without another edit, it may close.
-      async leave() {
-        const saved = await flush();
-        if (saved.ok || isWarned) return '';
-        isWarned = true;
-        return `${error ? 'Your edits are not saved. ' : ''}${saved.message} Close this item again to drop what is not saved.`;
+      // Asked while it is still being answered, it gives the same answer: nobody has read
+      // the warning yet.
+      leave() {
+        leaving ||= warnOnce().finally(() => { leaving = null; });
+        return leaving;
       },
       // The item as the listener reports it.
       receive(next) {

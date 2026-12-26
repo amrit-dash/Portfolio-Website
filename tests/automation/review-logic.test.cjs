@@ -174,6 +174,19 @@ test('only http and https links are clickable', () => {
   assert.deepEqual(['https://a.b', ' HTTP://a.b', 'javascript:alert(1)', 'data:x', '//a.b', '', null].map(isHttpLink), [true, true, false, false, false, false, false]);
 });
 
+test('closing twice at once gives both the same warning', async () => {
+  const { form } = open({ answers: [{ error: 'unreachable' }] });
+  form.edit({ title: 'Lost' });
+  const [first, second] = await Promise.all([form.leave(), form.leave()]);
+  assert.match(first, /not saved.*Close this item again/);
+  assert.equal(second, first);
+  assert.equal(await form.leave(), '');
+  form.edit({ links: [{ label: 'Half', href: '' }] });
+  const both = await Promise.all([form.leave(), form.leave()]);
+  assert.match(both[0], /links/);
+  assert.equal(both[1], both[0]);
+});
+
 test('closing an item with something unsaved is held up once', async () => {
   const { form } = open({ answers: [undefined, { error: 'unreachable' }, { error: 'unreachable' }] });
   form.edit({ title: 'Fine' });

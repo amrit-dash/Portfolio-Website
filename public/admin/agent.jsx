@@ -674,7 +674,7 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
       if (ok) {
         agentChat.push({
           role: 'assistant',
-          text: 'Published to site ✓',
+          text: message || 'Published to site ✓',
           publishNotice: true,
           ts: Date.now(),
         });

@@ -396,7 +396,7 @@ function ReviewPage({ content, publishedSnapshot, publishedAt, synced, pending, 
     setAgentBusy(true);
     try {
       const result = await reviewCall(action, payload);
-      const fresh = await Store.fsLoadDraftDoc();
+      const fresh = await Store.fsReloadDraftDoc();
       if (fresh && fresh.content) adoptRemoteDraft(fresh.content, { updatedAtMs: fresh.updatedAtMs });
       return result;
     } finally {

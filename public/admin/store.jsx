@@ -496,21 +496,26 @@ const Store = {
     if (typeof ts.seconds === 'number') return ts.seconds * 1000;
     return 0;
   },
+  // Resolves to null only when there is no draft. Throws when it could not be read, so that
+  // nobody takes an unread draft for a missing one.
   async fsLoadDraftDoc() {
-    if (!this.fsReady()) return null;
-    try {
-      const snap = await window.fb.db.doc('content/draft').get();
-      if (!snap.exists) return null;
-      const d = snap.data() || {};
-      return { content: d.content || null, updatedAtMs: this._draftUpdatedAtMs(d.updatedAt) };
-    } catch (e) { console.warn('[store] fsLoadDraftDoc failed', e && e.message); return null; }
+    if (!this.fsReady()) throw new Error('not-ready');
+    const snap = await window.fb.db.doc('content/draft').get();
+    if (!snap.exists) {
+      if (snap.metadata && snap.metadata.fromCache) throw new Error('offline');
+      return null;
+    }
+    const d = snap.data() || {};
+    return { content: d.content || null, updatedAtMs: this._draftUpdatedAtMs(d.updatedAt) };
   },
-  async fsLoadDraft() {
-    const doc = await this.fsLoadDraftDoc();
-    return doc ? doc.content : null;
+  // For reading back what was just written: null when that is not possible.
+  async fsReloadDraftDoc() {
+    try { return await this.fsLoadDraftDoc(); }
+    catch (e) { console.warn('[store] fsReloadDraftDoc failed', e && e.message); return null; }
   },
   /* Autosave with updatedAt precondition — stale whole-doc writes cannot clobber
-     a newer remote draft (same pattern as agent DraftSession.commit). */
+     a newer remote draft (same pattern as agent DraftSession.commit). Without a known
+     time it only writes when there is no draft yet, or one without a time. */
   async fsSaveDraft(content, priorUpdatedAtMs) {
     if (!this.fsReady()) return { ok: false, reason: 'not-ready' };
     const canonical = mergeContentSnapshot(content);
@@ -519,18 +524,13 @@ const Store = {
     const next = { content: clone(canonical), updatedAt: window.fb.serverTimestamp() };
     try {
       const prior = typeof priorUpdatedAtMs === 'number' ? priorUpdatedAtMs : 0;
-      if (prior > 0) {
-        const result = await window.fb.db.runTransaction(async (tx) => {
-          const snap = await tx.get(draftRef);
-          const curMs = snap.exists ? this._draftUpdatedAtMs((snap.data() || {}).updatedAt) : 0;
-          if (curMs && curMs !== prior) return { ok: false, reason: 'stale-precondition' };
-          tx.set(draftRef, next);
-          return { ok: true };
-        });
-        return result;
-      }
-      await draftRef.set(next);
-      return { ok: true };
+      return await window.fb.db.runTransaction(async (tx) => {
+        const snap = await tx.get(draftRef);
+        const curMs = snap.exists ? this._draftUpdatedAtMs((snap.data() || {}).updatedAt) : 0;
+        if (curMs && curMs !== prior) return { ok: false, reason: 'stale-precondition' };
+        tx.set(draftRef, next);
+        return { ok: true };
+      });
     } catch (e) {
       console.warn('[store] fsSaveDraft failed', e && e.message);
       return { ok: false, reason: 'error', message: e && e.message };
@@ -639,6 +639,8 @@ const Store = {
       return newRef.id;
     } catch (e) { console.warn('[store] fsArchivePublishedVersion failed', e && e.message); return null; }
   },
+  // The live site changes first. -> { ok, reason, content, ... }; with reason 'draft' the
+  // site was changed and the draft was not.
   async fsRevertToPublishedVersion(versionId) {
     if (!this.fsReady() || !versionId) return { ok: false, error: 'no-version-id' };
     try {
@@ -660,20 +662,30 @@ const Store = {
         updatedAt: window.fb.serverTimestamp(),
       });
       await batch.commit();
-      await this.fsMergeLLMConfigPreserveKeys(content);
+      const isBotSaved = await this.fsMergeLLMConfigPreserveKeys(content);
       const mergedDraft = mergeDraftApiKeys(content, draftDoc && draftDoc.content);
-      await window.fb.db.doc('content/draft').set({
-        content: clone(mergedDraft),
-        updatedAt: window.fb.serverTimestamp(),
-      });
+      let isDraftSaved = true;
+      try {
+        await window.fb.db.doc('content/draft').set({
+          content: clone(mergedDraft),
+          updatedAt: window.fb.serverTimestamp(),
+        });
+      } catch (e) {
+        console.warn('[store] revert of the draft failed', e && e.message);
+        isDraftSaved = false;
+      }
       const pubDoc = await this.fsLoadPublishedDoc();
-      const freshDraft = await this.fsLoadDraftDoc();
+      const live = {
+        isBotSaved,
+        content: pubDoc && pubDoc.content ? pubDoc.content : content,
+        publishedAt: (pubDoc && pubDoc.publishedAt) || fsTsToIso(data.publishedAt),
+      };
+      if (!isDraftSaved) return { ok: false, reason: 'draft', ...live };
+      const freshDraft = await this.fsReloadDraftDoc();
       return {
         ok: true,
-        versionId,
-        content: pubDoc && pubDoc.content ? pubDoc.content : content,
+        ...live,
         draftContent: freshDraft && freshDraft.content ? freshDraft.content : mergedDraft,
-        publishedAt: (pubDoc && pubDoc.publishedAt) || fsTsToIso(data.publishedAt),
         draftUpdatedAtMs: freshDraft ? freshDraft.updatedAtMs : 0,
       };
     } catch (e) {
@@ -708,7 +720,7 @@ const Store = {
         content: clone(merged),
         updatedAt: window.fb.serverTimestamp(),
       });
-      const fresh = await this.fsLoadDraftDoc();
+      const fresh = await this.fsReloadDraftDoc();
       return {
         ok: true,
         content: fresh && fresh.content ? fresh.content : merged,
@@ -720,10 +732,12 @@ const Store = {
     }
   },
   // The draft goes first and only when nobody else changed it since `prior`, so publishing
-  // never writes over a change made elsewhere. -> { ok, reason }
-  async fsPublish(content, prior) {
+  // never writes over a change made elsewhere. `onDraftSaved` runs as soon as the draft is
+  // written: the rest can still fail. -> { ok, reason, isBotSaved }
+  async fsPublish(content, prior, onDraftSaved) {
     const saved = await this.fsSaveDraft(content, prior);
     if (!saved.ok) return saved;
+    onDraftSaved();
     try {
       await window.fb.db.doc('content/published').set({ content: this.stripKeys(content), updatedAt: window.fb.serverTimestamp() });
     } catch (e) {
@@ -732,8 +746,7 @@ const Store = {
     }
     await this.fsArchiveDraft(content, 'publish');
     await this.fsArchivePublishedVersion(content, 'admin');
-    await this.fsSaveLLMConfig(content);
-    return { ok: true };
+    return { ok: true, isBotSaved: await this.fsSaveLLMConfig(content) };
   },
 
   /* ---------- Admin AGENT config (config/agent — the agent's OWN keys) ----------
@@ -1355,7 +1368,7 @@ const Store = {
         if (!s.exists || (s.metadata && s.metadata.hasPendingWrites)) return;
         const d = s.data() || {};
         const ts = d.updatedAt && d.updatedAt.toMillis ? d.updatedAt.toMillis() : 0;
-        cb({ content: d.content || null, updatedAtMs: ts });
+        cb({ content: d.content || null, updatedAtMs: ts, isFromCache: !!(s.metadata && s.metadata.fromCache) });
       },
       (e) => console.warn('[store] draft listen', e && e.message)
     );
@@ -1392,6 +1405,9 @@ function describeClashes(clashes) {
   ];
 }
 
+const BOT_NOT_SAVED = 'the bot settings were not saved. The bot still uses the old ones. Check your connection, then publish again.';
+const stopped = (message) => ({ ok: false, message });
+
 /* ---------- React hook ----------
    Single source of truth for the editing session. `update(path, value)` does
    an immutable set on a dot/array path, marks the draft dirty, and autosaves. */
@@ -1407,6 +1423,8 @@ function useContent() {
   }, []);
   const [publishedSnapshot, setPublishedSnapshot] = React.useState(() => mergeContentSnapshot(Store.loadPublished()));
   const [synced, setSynced] = React.useState(false); // true once Firestore draft adopted/seeded
+  const [draftLoadFailed, setDraftLoadFailed] = React.useState(false); // nothing is saved until a read succeeds
+  const [isBotUnsaved, setIsBotUnsaved] = React.useState(false); // published, but config/llm was not written
   const [remoteDraftNotice, setRemoteDraftNotice] = React.useState(null); // { key, lines }
   const [agentBusy, setAgentBusyState] = React.useState(false);
   const draftTimer = React.useRef(null);
@@ -1426,6 +1444,7 @@ function useContent() {
   const agentBusyRef = React.useRef(0);
   const replacingRef = React.useRef(false);
   const syncedRef = React.useRef(false);
+  const draftLoadRef = React.useRef({ run: 0, base: null }); // see loadDraft
   const lastJsonRef = React.useRef('');
   const pendingRemoteRef = React.useRef(null);
   const serverDraftUpdatedAtMsRef = React.useRef(0);
@@ -1522,7 +1541,7 @@ function useContent() {
   // The draft was changed somewhere else first. adoptRemoteDraft joins those changes with
   // ours and schedules a save of the result. Resolves to false when that was not possible.
   const handleSaveConflict = React.useCallback(async () => {
-    const remoteDoc = await Store.fsLoadDraftDoc();
+    const remoteDoc = await Store.fsReloadDraftDoc();
     if (!remoteDoc || !remoteDoc.content) return false;
     adoptRemoteDraftRef.current(remoteDoc.content, { updatedAtMs: remoteDoc.updatedAtMs, notify: true });
     return true;
@@ -1555,7 +1574,7 @@ function useContent() {
         bumpDraftSyncStatus('error');
         return { ok: false, reason: 'failed' };
       }
-      const fresh = await Store.fsLoadDraftDoc();
+      const fresh = await Store.fsReloadDraftDoc();
       // From here on savedRef knows it. Kept longer, an undo that brings this content back
       // would look like an echo.
       sendingJsonRef.current = '';
@@ -1577,9 +1596,10 @@ function useContent() {
     draftSaveGenRef.current += 1;
     syncDraftSavingFlag();
   }, [syncDraftSavingFlag]);
+  // Resolves to the result of the running save, or to null.
   const awaitInFlightDraftSave = React.useCallback(async () => {
     const p = draftSaveInFlightRef.current;
-    if (p) await p.catch(() => {});
+    return p ? p.catch(() => null) : null;
   }, []);
   const isEditingField = () => {
     const el = typeof document !== 'undefined' ? document.activeElement : null;
@@ -1590,42 +1610,74 @@ function useContent() {
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
   };
 
-  // When the owner signs in, adopt the Firestore draft (or seed it from the
-  // current local content if none exists). After this, Firestore is the source
-  // of truth and localStorage trails as a cache. Also refresh the published
-  // snapshot so draft-vs-live diff detection matches Firestore.
+  // The first draft that Firestore delivers after sign-in replaces the local copy. From
+  // then on Firestore is the source of truth and localStorage trails as a cache. What was
+  // typed since loading began goes on top. Without this step nothing is saved.
+  const openDraft = React.useCallback((stored, updatedAtMs) => {
+    const { base } = draftLoadRef.current;
+    draftLoadRef.current = { run: draftLoadRef.current.run + 1, base: null }; // a read under way is outdated
+    const typed = mergeContentSnapshot(contentRef.current);
+    const held = holdDraft(stored, updatedAtMs);
+    syncedRef.current = true;
+    setSynced(true);
+    setDraftLoadFailed(false);
+    if (!base || contentStateJson(typed) === contentStateJson(base)) {
+      if (draftSyncStatusRef.current === 'pending') bumpDraftSyncStatus('idle');
+      return;
+    }
+    const clashes = [];
+    const next = mergeContentSnapshot(window.DRAFT_MERGE.mergeDraftEdits(base, typed, held, (one) => clashes.push(one)));
+    applyContent(next);
+    Store.saveDraft(next);
+    if (clashes.length) setRemoteDraftNotice((last) => ({ key: (last ? last.key : 0) + 1, lines: describeClashes(clashes) }));
+    scheduleDraftSyncRef.current(next);
+  }, [holdDraft, applyContent, bumpDraftSyncStatus]);
+
+  // Reads the draft after sign-in, or saves the local content as the first one if there is
+  // none. Also refreshes the published snapshot, so that draft-vs-live matches Firestore.
+  const loadDraft = React.useCallback(async () => {
+    const run = draftLoadRef.current.run + 1;
+    draftLoadRef.current = { run, base: draftLoadRef.current.base || mergeContentSnapshot(contentRef.current) };
+    const isOutdated = () => run !== draftLoadRef.current.run;
+    const pub = await Store.loadPublishedSnapshot();
+    if (pub) setPublishedSnapshot(pub);
+    if (isOutdated()) return;
+    let remoteDoc;
+    try {
+      remoteDoc = await Store.fsLoadDraftDoc();
+    } catch (e) {
+      console.warn('[admin] draft not loaded', e && e.message);
+      if (!isOutdated()) setDraftLoadFailed(true);
+      return;
+    }
+    if (isOutdated()) return;
+    if (remoteDoc && remoteDoc.content) {
+      openDraft(remoteDoc.content, remoteDoc.updatedAtMs);
+      return;
+    }
+    draftLoadRef.current = { run, base: null };
+    serverDraftUpdatedAtMsRef.current = remoteDoc ? remoteDoc.updatedAtMs : 0;
+    const canonical = mergeContentSnapshot(contentRef.current);
+    lastJsonRef.current = contentStateJson(canonical);
+    applyContent(canonical);
+    queuedSyncRef.current = null;
+    syncedRef.current = true;
+    setSynced(true);
+    setDraftLoadFailed(false);
+    if (canonical) runDraftSave(canonical, draftSaveGenRef.current);
+  }, [openDraft, runDraftSave, applyContent]);
+
   React.useEffect(() => {
     if (!window.fb || !window.fb.auth) return;
-    const unsub = window.fb.auth.onAuthStateChanged(async (u) => {
-      if (!u) { syncedRef.current = false; setSynced(false); return; }
-      const pub = await Store.loadPublishedSnapshot();
-      if (pub) setPublishedSnapshot(pub);
-      const remoteDoc = await Store.fsLoadDraftDoc();
-      if (remoteDoc && remoteDoc.content) {
-        const merged = holdDraft(remoteDoc.content, remoteDoc.updatedAtMs);
-        if (pub && draftMatchesPublished(merged, pub)) {
-          setPublishedSnapshot(pub);
-          setDirty(false);
-          const pubAt = Store.read('amritos.publishedAt');
-          if (pubAt) touchDraftUpdatedAt(pubAt);
-        }
-      } else {
-        // No remote draft yet — seed it from whatever we have locally.
-        serverDraftUpdatedAtMsRef.current = 0;
-        const canonical = mergeContentSnapshot(contentRef.current);
-        lastJsonRef.current = contentStateJson(canonical);
-        applyContent(canonical);
-      }
-      syncedRef.current = true;
-      setSynced(true);
-      if (!remoteDoc || !remoteDoc.content) {
-        const canonical = mergeContentSnapshot(contentRef.current);
-        if (canonical) runDraftSave(canonical, draftSaveGenRef.current);
-      }
-      tryFlushQueuedSync();
+    const unsub = window.fb.auth.onAuthStateChanged((u) => {
+      if (u) { loadDraft(); return; }
+      draftLoadRef.current = { run: draftLoadRef.current.run + 1, base: null };
+      syncedRef.current = false;
+      setSynced(false);
+      setDraftLoadFailed(false);
     });
     return () => unsub();
-  }, [runDraftSave, touchDraftUpdatedAt, tryFlushQueuedSync, applyContent, holdDraft]);
+  }, [loadDraft]);
 
   const draftDiffersFromPublished = React.useMemo(() => {
     if (!publishedSnapshot) return false;
@@ -1694,6 +1746,7 @@ function useContent() {
   const adoptRemoteDraft = React.useCallback((remote, opts = {}) => {
     if (!remote) return;
     const updatedAtMs = opts.updatedAtMs > 0 ? opts.updatedAtMs : 0;
+    if (!syncedRef.current) { openDraft(remote, updatedAtMs); return; }
     if (updatedAtMs && updatedAtMs < serverDraftUpdatedAtMsRef.current) return; // older than what we hold
     const waiting = pendingRemoteRef.current;
     if (waiting && updatedAtMs >= waiting.updatedAtMs) pendingRemoteRef.current = null;
@@ -1732,7 +1785,7 @@ function useContent() {
     if (draftTimer.current) { clearTimeout(draftTimer.current); draftTimer.current = null; }
     if (json !== savedRef.current.json) scheduleDraftSyncRef.current(next);
     else if (draftSyncStatusRef.current === 'pending') bumpDraftSyncStatus('idle');
-  }, [applyContent, noteSaved, bumpDraftSyncStatus]);
+  }, [applyContent, noteSaved, bumpDraftSyncStatus, openDraft]);
   adoptRemoteDraftRef.current = adoptRemoteDraft;
 
   /* Saves every pending edit now. Call it right before the server changes the draft, and
@@ -1790,7 +1843,11 @@ function useContent() {
     const unsubAuth = window.fb.auth.onAuthStateChanged((u) => {
       if (unsub) { unsub(); unsub = null; }
       if (!u) return;
-      unsub = Store.fsDraftListen(({ content: remote, updatedAtMs }) => {
+      unsub = Store.fsDraftListen(({ content: remote, updatedAtMs, isFromCache }) => {
+        if (!syncedRef.current) { // the cache may be old: only the server's answer opens the draft
+          if (remote && !isFromCache) adoptRemoteDraft(remote, { updatedAtMs });
+          return;
+        }
         if (!remote || (updatedAtMs && updatedAtMs < serverDraftUpdatedAtMsRef.current)) return;
         const json = contentStateJson(remote);
         // Our own save. By now lastJsonRef may hold what was typed after it.
@@ -1857,15 +1914,17 @@ function useContent() {
 
   // For what replaces the whole draft here: publish, revert, restore and discard. Lets a
   // running save finish and stops scheduled ones. Edits and remote changes that come in
-  // meanwhile are taken up afterwards. Resolves to what `work` does, or to null when the
-  // draft is in use.
+  // meanwhile are taken up afterwards. `work` is told whether that save found a change made
+  // elsewhere: it was joined in just now, and the owner has not seen it.
+  // -> { ok, message }, from `work` or because the draft is in use
   const replaceDraft = React.useCallback(async (work) => {
-    if (replacingRef.current || agentBusyRef.current) return null;
+    if (!syncedRef.current) return stopped('Your draft has not loaded yet. Try again in a moment.');
+    if (replacingRef.current || agentBusyRef.current) return stopped('The draft is being changed right now. Try again in a moment.');
     replacingRef.current = true;
     try {
-      await awaitInFlightDraftSave();
+      const before = await awaitInFlightDraftSave();
       cancelPendingDraftSync();
-      return await work();
+      return await work({ isJoined: !!before && before.reason === 'conflict' });
     } finally {
       replacingRef.current = false;
       if (pendingRemoteRef.current && pendingRemoteRef.current.updatedAtMs < serverDraftUpdatedAtMsRef.current) pendingRemoteRef.current = null;
@@ -1893,43 +1952,42 @@ function useContent() {
 
   // -> { ok, message }
   const publish = React.useCallback(async () => {
-    const stop = (message) => ({ ok: false, message });
-    if (publishInFlightRef.current) return stop('Your site is being published already.');
-    if (!syncedRef.current) return stop('Your draft has not loaded yet. Try again in a moment.');
+    const joined = 'Not published. Your draft was changed somewhere else, so both versions were joined. Check it, then publish again.';
+    if (publishInFlightRef.current) return stopped('Your site is being published already.');
     publishInFlightRef.current = true;
     setPublishing(true);
     try {
-      const done = await replaceDraft(async () => {
+      return await replaceDraft(async ({ isJoined }) => {
+        if (isJoined) return stopped(joined);
         const snap = mergeContentSnapshot(contentRef.current);
         const own = snap && canonicalPublishedFromDraft(snap);
-        if (!own) return stop('Publish failed. Reload this page, then try again.');
+        if (!own) return stopped('Publish failed. Reload this page, then try again.');
         sendingJsonRef.current = contentStateJson(snap);
         lastJsonRef.current = sendingJsonRef.current;
-        const result = await Store.fsPublish(snap, serverDraftUpdatedAtMsRef.current || 0);
+        // What is typed from now on is an edit on top of what was sent.
+        const result = await Store.fsPublish(snap, serverDraftUpdatedAtMsRef.current || 0, () => noteSaved(snap, 0));
         if (!result.ok) {
           sendingJsonRef.current = '';
           if (result.reason === 'stale-precondition' && await handleSaveConflict()) {
-            return stop('Not published. Your draft was changed somewhere else, so both versions were joined. Check it, then publish again.');
+            return stopped(joined);
           }
-          return stop('Publish failed. Check your connection, then try again.');
+          return stopped('Publish failed. Check your connection, then try again.');
         }
         const pubDoc = await Store.fsLoadPublishedDoc();
-        const freshDraft = await Store.fsLoadDraftDoc();
+        const freshDraft = await Store.fsReloadDraftDoc();
         sendingJsonRef.current = '';
         const pubAt = (pubDoc && pubDoc.publishedAt) || new Date().toISOString();
         showPublished(canonicalPublishedFromDraft(pubDoc && pubDoc.content) || own, pubAt);
-        // What was typed while publishing is an edit on top of what was sent.
-        noteSaved(snap, 0);
         if (freshDraft && freshDraft.content) adoptRemoteDraft(freshDraft.content, { updatedAtMs: freshDraft.updatedAtMs, notify: true });
         const isAll = draftMatchesPublished(contentRef.current, own);
         touchDraftUpdatedAt(isAll ? pubAt : undefined);
         setDirty(!isAll);
-        return { ok: true, message: '' };
+        setIsBotUnsaved(!result.isBotSaved);
+        return { ok: true, message: result.isBotSaved ? '' : `Your site is published, but ${BOT_NOT_SAVED}` };
       });
-      return done || stop('The draft is being changed right now. Try again in a moment.');
     } catch (e) {
       console.warn('[admin] publish failed', e && e.message);
-      return stop('Publish failed. Check your connection, then try again.');
+      return stopped('Publish failed. Check your connection, then try again.');
     } finally {
       publishInFlightRef.current = false;
       setPublishing(false);
@@ -1947,9 +2005,10 @@ function useContent() {
   // A change made elsewhere that has not arrived here yet is kept: the save then finds the
   // conflict and joins it.
   const discardDraft = React.useCallback(async () => {
-    return replaceDraft(async () => {
+    return replaceDraft(async ({ isJoined }) => {
+      if (isJoined) return stopped('Nothing was discarded. Your draft was changed somewhere else, so both versions were joined. Check it, then try again.');
       const base = await Store.loadPublishedSnapshot();
-      if (!base) return false;
+      if (!base) return stopped('Nothing was changed. The published site could not be found.');
       cancelPendingDraftSync();
       queuedSyncRef.current = null;
       pendingRemoteRef.current = null;
@@ -1964,7 +2023,7 @@ function useContent() {
       setDirty(false);
       if (publishedAtRef.current) touchDraftUpdatedAt(publishedAtRef.current);
       await runDraftSave(merged, draftSaveGenRef.current); // tried again below when it fails
-      return true;
+      return { ok: true, message: '' };
     });
   }, [replaceDraft, cancelPendingDraftSync, applyContent, touchDraftUpdatedAt, runDraftSave]);
 
@@ -1973,38 +2032,54 @@ function useContent() {
   // Activate the bot/key config for the live proxy without a full publish —
   // writes the private config/llm doc. Accepts an explicit content snapshot
   // (used by the Providers tab to avoid a stale-state race). Returns success.
-  const saveLLMConfig = React.useCallback((explicit) => Store.fsSaveLLMConfig(explicit || contentRef.current), []);
+  // Before the draft has loaded, the content here may be an old copy.
+  const saveLLMConfig = React.useCallback(async (explicit) => {
+    const ok = syncedRef.current && await Store.fsSaveLLMConfig(explicit || contentRef.current);
+    if (ok) setIsBotUnsaved(false);
+    return ok;
+  }, []);
 
   /* publish() cancels/awaits draft autosave internally — don't block the button on draft sync UI. */
-  const canPublish = hasUnpublishedEdits && !publishing;
+  const canPublish = (hasUnpublishedEdits || isBotUnsaved) && !publishing;
   const draftSaving = draftSyncStatus === 'pending' || draftSyncStatus === 'saving';
 
   // Both replace the draft in Firestore first. Edits that were not saved by then, and those
-  // typed while it runs, are dropped: the owner asked for the other version.
+  // typed while it runs, are dropped: the owner asked for the other version. For the same
+  // reason a change that was joined in just before does not stop them, and none of it can
+  // go live: the site gets the chosen version, or stays as it is.
   const revertToPublishedVersion = React.useCallback((versionId) => replaceDraft(async () => {
     const result = await Store.fsRevertToPublishedVersion(versionId);
-    if (!result || !result.ok) return false;
+    if (!result.ok && result.reason !== 'draft') return stopped('Nothing was changed. Check your connection, then try again.');
     const ts = result.publishedAt || new Date().toISOString();
     showPublished(canonicalPublishedFromDraft(result.content) || result.content, ts);
+    setIsBotUnsaved(!result.isBotSaved);
+    if (!result.ok) {
+      return stopped('Your live site was changed to that version, but your draft was not.'
+        + `${result.isBotSaved ? '' : ' The bot settings were not saved either.'} Check your connection, then press Sync from live or Discard to change the draft too.`);
+    }
     holdDraft(result.draftContent || result.content, result.draftUpdatedAtMs);
     setDirty(false);
     touchDraftUpdatedAt(ts);
-    return true;
+    return { ok: true, message: result.isBotSaved ? '' : `Your site was reverted, but ${BOT_NOT_SAVED}` };
   }), [replaceDraft, showPublished, holdDraft, touchDraftUpdatedAt]);
 
   const revertDraftFromArchive = React.useCallback(() => replaceDraft(async () => {
     const result = await Store.fsRestoreDraftFromArchive();
-    if (!result || !result.ok) return false;
+    if (!result.ok) {
+      return stopped(['no-archive', 'empty-archive'].includes(result.error)
+        ? 'Nothing was changed. There is no draft archive to restore.'
+        : 'Nothing was changed. Check your connection, then try again.');
+    }
     const held = holdDraft(result.content, result.updatedAtMs);
     setDirty(!draftMatchesPublished(held, publishedSnapshotRef.current));
     touchDraftUpdatedAt();
-    return true;
+    return { ok: true, message: '' };
   }), [replaceDraft, holdDraft, touchDraftUpdatedAt]);
 
   return {
     content, setAt, replace, publish, reset, discardDraft, syncDraftFromPublished: discardDraft, previewDraft,
     dirty, hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, draftUpdatedAt,
-    publishedSnapshot, publishedAt, setDirty, synced, remoteDraftNotice,
+    publishedSnapshot, publishedAt, setDirty, synced, draftLoadFailed, retryDraftLoad: loadDraft, remoteDraftNotice,
     saveLLMConfig, agentBusy, setAgentBusy, adoptRemoteDraft, flushDraftNow,
     publishing, draftSaving, draftSyncStatus, canPublish, revertToPublishedVersion, revertDraftFromArchive,
   };
