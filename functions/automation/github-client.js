@@ -151,7 +151,8 @@ function createGithubClient({ fetchImpl, token }) {
       return { path: res.data.path, text: Buffer.from(res.data.content, 'base64').toString('utf8') };
     },
 
-    // GitHub cuts very large trees short; what it returns is used as is.
+    // GitHub cuts very large trees short. The array then has `truncated: true`,
+    // kept out of its enumerable keys so it still compares and spreads as a plain list.
     async listFiles(fullName, ref) {
       if (typeof ref !== 'string' || !ref || ref === '.' || ref.includes('..')) {
         throw githubError('github-not-found', 'That is not a valid branch name.');
@@ -159,8 +160,9 @@ function createGithubClient({ fetchImpl, token }) {
       const res = await get(`${repoPath(fullName)}/git/trees/${encodeURIComponent(ref)}`, {
         query: { recursive: 1 }, empty: [409], // 409: empty repository
       });
-      if (!res) return [];
-      return res.data.tree.filter((f) => f.type === 'blob').map(({ path, size }) => ({ path, size }));
+      const tree = res ? res.data.tree : [];
+      const files = tree.filter((f) => f.type === 'blob').map(({ path, size }) => ({ path, size }));
+      return Object.defineProperty(files, 'truncated', { value: !!res && res.data.truncated === true });
     },
 
     async getLatestReleaseTag(fullName) {

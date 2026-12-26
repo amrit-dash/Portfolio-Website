@@ -128,6 +128,19 @@ test('listFiles returns files only and treats an empty repository as no files', 
   assert.deepEqual(await api.listFiles('octo/empty', 'main'), []);
 });
 
+test('listFiles says when GitHub cut the list short', async () => {
+  const tree = [{ type: 'blob', path: 'a.png', size: 9 }];
+  const { api } = client({
+    [`${API}/repos/octo/demo/git/trees/main`]: [reply({ tree, truncated: true }), reply({ tree, truncated: false })],
+    [`${API}/repos/octo/empty/git/trees/main`]: reply({}, { status: 409 }),
+  });
+  const cut = await api.listFiles('octo/demo', 'main');
+  assert.equal(cut.truncated, true);
+  assert.deepEqual(cut, [{ path: 'a.png', size: 9 }]);
+  assert.equal((await api.listFiles('octo/demo', 'main')).truncated, false);
+  assert.equal((await api.listFiles('octo/empty', 'main')).truncated, false);
+});
+
 test('release, commits and languages', async () => {
   const { api, calls } = client({
     [`${API}/repos/octo/demo/releases/latest`]: reply({ tag_name: 'v2' }),
