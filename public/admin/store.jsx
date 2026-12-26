@@ -44,6 +44,8 @@ function fsTsToIso(ts) {
   return null;
 }
 
+const fsTsToMs = (ts) => (ts && typeof ts.toMillis === 'function' ? ts.toMillis() : null);
+
 /* ---------- Default content (seed) ----------
    Data-driven sections (expertise / experience / projects / socials) are
    seeded from the live site's data.jsx via window.PORTFOLIO_DATA so the
@@ -1328,7 +1330,8 @@ const Store = {
     } catch (e) { return []; }
   },
 
-  /* ---------- Automation (Review page) ---------- */
+  /* ---------- Automation (Review and Workflows pages) ---------- */
+  // Without a time limit: running a workflow answers after up to nine minutes.
   automation(action, payload) {
     return this._agentFetch('/automation', { ...payload, action });
   },
@@ -1353,6 +1356,40 @@ const Store = {
         .sort((a, b) => String(b.listedAt).localeCompare(String(a.listedAt)))),
       (e) => { console.warn('[store] review listen', e && e.message); cb(null); }
     );
+  },
+
+  // Calls back with what `query` finds, or null when it cannot be read. Returns an unsubscribe fn.
+  _listenAutomation(query, read, cb) {
+    if (!this.fsReady()) return () => {};
+    return query(window.fb.db).onSnapshot(
+      (snap) => cb(read(snap.docs)),
+      (e) => { console.warn('[store] automation listen', e && e.message); cb(null); }
+    );
+  },
+  // Dates are milliseconds, or null. The ready-made workflows come first.
+  listenWorkflows(cb) {
+    const read = (docs) => docs.map((doc) => {
+      const { nextRunAt, leaseUntil, lastRun, ...workflow } = doc.data();
+      return {
+        ...workflow, id: doc.id, nextRunAt: fsTsToMs(nextRunAt), leaseUntil: fsTsToMs(leaseUntil),
+        lastRun: lastRun ? { ...lastRun, at: fsTsToMs(lastRun.at) } : null,
+      };
+    }).sort((a, b) => (b.createdBy === 'system') - (a.createdBy === 'system')
+      || (a.createdBy === 'system' ? b.id.localeCompare(a.id) : String(a.name).localeCompare(String(b.name))));
+    return this._listenAutomation((db) => db.collection('workflows'), read, cb);
+  },
+  // The last runs of one workflow, newest first. Sorted here: together with `where`, the
+  // server would need an index for it. There are at most 90 days of them.
+  listenWorkflowRuns(id, cb, limit = 10) {
+    const read = (docs) => docs.map((doc) => {
+      const { startedAt, finishedAt, ...run } = doc.data();
+      return { ...run, id: doc.id, startedAt: fsTsToMs(startedAt), finishedAt: fsTsToMs(finishedAt) };
+    }).sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);
+    return this._listenAutomation((db) => db.collection('workflow_runs').where('workflowId', '==', id), read, cb);
+  },
+  listenGithubAccounts(cb) {
+    const read = (docs) => docs.map((doc) => ({ ...doc.data(), id: doc.id })).sort((a, b) => a.id.localeCompare(b.id));
+    return this._listenAutomation((db) => db.collection('github_accounts'), read, cb);
   },
 
   /* ---------- Live draft listener (U14) ----------

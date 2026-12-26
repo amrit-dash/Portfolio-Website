@@ -1,0 +1,392 @@
+/* What the Workflows page works out without React or Firebase.
+   Plain script: the browser gets window.WORKFLOWS_LOGIC, tests use require().
+   Dates are milliseconds here; store.jsx turns Firestore dates into them. */
+'use strict';
+
+(function () {
+  const { isSame } = typeof module !== 'undefined' && module.exports ? require('./draft-merge') : window.DRAFT_MERGE;
+
+  /* ---------- times, always those of India ---------- */
+
+  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const pad = (number) => String(number).padStart(2, '0');
+  const hourText = (hour) => `${pad(hour)}:00`;
+
+  const INDIA = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const indiaParts = (ms) => Object.fromEntries(INDIA.formatToParts(new Date(ms)).map(({ type, value }) => [type, value]));
+  function indiaTime(ms, now) {
+    const { weekday, day, month, year, hour, minute } = indiaParts(ms);
+    return `${weekday} ${day} ${month}${year === indiaParts(now).year ? '' : ` ${year}`}, ${hour}:${minute}`;
+  }
+
+  // Whole seconds, rounded up, so 0:00 means over.
+  function clock(ms) {
+    const seconds = Math.max(0, Math.ceil(ms / 1000));
+    return `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`;
+  }
+
+  /* ---------- messages ---------- */
+
+  const COMMON = {
+    'github-unavailable': () => 'GitHub did not answer, so nothing was changed. Try again in a few minutes.',
+    'github-rate-limit': ({ resetAt }) => {
+      const ms = Date.parse(resetAt);
+      const { hour, minute } = Number.isNaN(ms) ? {} : indiaParts(ms);
+      return `GitHub does not take more requests for now. Try again ${hour ? `after ${hour}:${minute} India time` : 'in an hour'}.`;
+    },
+    'github-not-found': () => 'GitHub does not show this. It may be private, renamed or deleted.',
+    'github-auth': () => 'GitHub did not accept the saved sign-in. Sign in again under GitHub accounts, then try again.',
+    'github-not-configured': () => 'GitHub sign-in is not set up for this site yet. You can still watch an account by name.',
+    'not-signed-in': () => 'You are signed out of this console. Sign in again, then try again.',
+    forbidden: () => 'Your sign-in to this console was not accepted. Sign out, sign in as the owner, then try again.',
+    unreachable: () => 'The server did not answer. Check your connection, then try again.',
+    'already-running': () => 'This workflow is running now. Try again when it is done.',
+    'workflow-not-found': () => 'This workflow does not exist any more.',
+    'workflow-limit': () => 'You have the most workflows there can be. Delete one first.',
+    'workflow-is-template': () => 'This ready-made workflow cannot be deleted. Switch it off instead.',
+    'invalid-workflow': () => 'Some settings are missing or not allowed. Correct them, then save.',
+    'draft-missing': () => 'There is no saved draft of your site. Reload this page to save one, then try again.',
+    'review-busy': () => 'This repository is being drafted or changed right now. Wait a minute, then try again.',
+    cap: () => 'Today\'s limit for AI calls is reached, so nothing was drafted. Try again tomorrow.',
+  };
+  const SPECIAL = {
+    watch: { 'github-not-found': () => 'No GitHub user or organisation has that name.' },
+    connect: {
+      // Also said when GitHub does not tell what the sign-in may do.
+      'github-auth': () => 'This sign-in was not saved, because it may allow more than reading public information. Remove the app in your GitHub settings, then sign in again.',
+    },
+    link: {
+      'github-not-found': () => 'GitHub has no public repository at that link. Check the link. Private repositories cannot be used.',
+      unreachable: () => 'The connection was lost. The project may still arrive in Review, so look there in a few minutes before you try again.',
+    },
+    run: { unreachable: () => 'The server did not answer. Look at the last runs before you start it again.' },
+  };
+  // One plain sentence for an error answer. A message that came with an unknown code can be
+  // a raw answer of some server, so it is not shown.
+  function explain(result, context) {
+    const said = [SPECIAL[context] || {}, COMMON].find((sentences) => Object.hasOwn(sentences, result.error));
+    return said ? said[result.error](result) : 'The server did not finish. Look at this page again in a minute, then try again.';
+  }
+
+  const isUrlName = (name) => /^[a-z\d][\w-]*(\/[\w.-]+)?$/i.test(name) && !/\/\.{1,2}$/.test(name);
+  // The page of an account or an `owner/name` repository, or '' for anything else.
+  const githubUrl = (name) => (typeof name === 'string' && isUrlName(name) ? `https://github.com/${name}` : '');
+
+  /* ---------- sign-in with a code ---------- */
+
+  const CODE_SECONDS = 900; // what GitHub gives; the server does not pass it on
+  const STOPS = ['github-not-configured', 'github-auth', 'not-signed-in', 'forbidden'];
+
+  /* Fetches a code and asks the server whether it was entered on GitHub. The next question
+     is put one interval after the last answer, so two never overlap.
+     state: 'idle'|'starting'|'waiting'|'done'|'denied'|'expired'|'failed' */
+  function createSignIn({ call, onChange = () => {}, now = () => Date.now(), later = (run, ms) => setTimeout(run, ms), cancel = (id) => clearTimeout(id) }) {
+    let shown = { state: 'idle' };
+    let round = 0; // answers about an earlier code are dropped
+    let id = null;
+    let interval = 0;
+    let nextAt = 0;
+    let expiresAt = 0;
+    let isAsking = false;
+    let timers = [];
+
+    const clear = () => { timers.forEach(cancel); timers = []; };
+    const show = (next) => { shown = next; onChange(); };
+    const end = (next) => { clear(); show(next); };
+
+    function schedule() {
+      nextAt = now() + interval;
+      clear();
+      timers = [later(ask, interval), later(() => end({ state: 'expired' }), Math.max(0, expiresAt - now()))];
+    }
+
+    async function ask() {
+      if (isAsking) { schedule(); return; } // about an earlier code
+      const mine = round;
+      isAsking = true;
+      const result = await call('githubConnectPoll', { id });
+      isAsking = false;
+      if (mine !== round || (shown.state !== 'waiting' && result.state !== 'done')) return;
+      if (result.state === 'done') end({ state: 'done', account: result.account });
+      else if (result.state === 'denied' || result.state === 'expired') end({ state: result.state });
+      else if (STOPS.includes(result.error)) end({ state: 'failed', message: explain(result, 'connect') });
+      else {
+        interval = Math.max(interval, (Number(result.interval) || 0) * 1000);
+        schedule();
+        show({ ...shown, hasTrouble: !!result.error });
+      }
+    }
+
+    return {
+      get state() { return shown.state; },
+      get userCode() { return shown.userCode; },
+      get verificationUri() { return shown.verificationUri; },
+      get account() { return shown.account; },
+      get message() { return shown.message; },
+      get hasTrouble() { return !!shown.hasTrouble; },
+      msLeft: () => Math.max(0, expiresAt - now()),
+      async start() {
+        if (shown.state === 'starting') return;
+        round += 1;
+        const mine = round;
+        clear();
+        show({ state: 'starting' });
+        const asked = now();
+        const result = await call('githubConnectStart');
+        if (mine !== round) return;
+        if (result.error) { show({ state: 'failed', message: explain(result, 'connect') }); return; }
+        id = result.id;
+        interval = (Number(result.interval) || 5) * 1000;
+        expiresAt = asked + (Number(result.expiresIn) || CODE_SECONDS) * 1000;
+        schedule();
+        show({ state: 'waiting', userCode: result.userCode, verificationUri: result.verificationUri });
+      },
+      // Browsers slow timers down in a tab that is not looked at. Call this when it is again.
+      poke() {
+        if (shown.state === 'waiting' && !isAsking && now() >= nextAt) ask();
+      },
+      stop() {
+        round += 1;
+        clear();
+        shown = { state: 'idle' };
+      },
+    };
+  }
+
+  /* ---------- runs ---------- */
+
+  // As long as the server holds a workflow for one run. An unfinished run that is younger can
+  // only be under way: the page may hear of a run and of its workflow at different moments.
+  const HELD_MS = 15 * 60e3;
+
+  // -> 'running'|'crashed'|'ok'|'problem'
+  function runState(run, workflow, now) {
+    if (run.finishedAt !== null) return run.ok ? 'ok' : 'problem';
+    const until = workflow.leaseId === run.id ? workflow.leaseUntil : run.startedAt + HELD_MS;
+    return until > now ? 'running' : 'crashed';
+  }
+
+  // -> as above, or 'never'. A run that ended takes its hold away, so one left over crashed.
+  function workflowState({ leaseId, leaseUntil, lastRun }, now) {
+    if (leaseUntil > now) return 'running';
+    if (leaseId) return 'crashed';
+    if (!lastRun) return 'never';
+    return lastRun.ok ? 'ok' : 'problem';
+  }
+
+  /* ---------- schedule and switch ---------- */
+
+  function describeSchedule(schedule) {
+    const { kind, hour, weekday } = schedule || {};
+    if (!Number.isInteger(hour)) return 'No valid schedule';
+    if (kind === 'daily') return `Every day at ${hourText(hour)}`;
+    return kind === 'weekly' && WEEKDAYS[weekday] ? `Every ${WEEKDAYS[weekday]} at ${hourText(hour)}` : 'No valid schedule';
+  }
+
+  function describeNext({ enabled, nextRunAt }, now) {
+    if (!enabled) return 'Switched off';
+    if (!nextRunAt) return 'No next run planned';
+    return nextRunAt <= now ? 'Due now. It starts within an hour.' : `Next run: ${indiaTime(nextRunAt, now)}`;
+  }
+
+  const stepsOf = ({ steps }) => (Array.isArray(steps) ? steps : []).map((step) => step || {});
+
+  // Why the workflow cannot be switched on, or ''. `accounts` as from Store.listenGithubAccounts.
+  function switchBlocker(workflow, accounts) {
+    if (workflow.enabled || !stepsOf(workflow).some(({ type }) => type === 'github.findRepos')) return '';
+    if (accounts === undefined) return 'Checking your GitHub accounts…';
+    if (accounts === null) return 'Your GitHub accounts could not be loaded, so this cannot be switched on now.';
+    return accounts.length ? '' : 'Connect a GitHub account first. Without one there is nothing to look at.';
+  }
+
+  /* ---------- the form of one workflow ---------- */
+
+  // The limits are those of functions/automation/workflow-schema.js, which has the last word.
+  const MAX = { name: 80, nameContains: 100, topics: 50, days: 3650, images: 8, guidance: 500 };
+  const RELATIONSHIPS = [
+    { value: 'owner', label: 'Repositories you own' },
+    { value: 'collaborator', label: 'Repositories you collaborate on' },
+    { value: 'organization_member', label: 'Repositories of your organisations that have commits by you' },
+  ];
+  const STEPS = {
+    'github.findRepos': { title: 'Find repositories on GitHub', text: 'Looks for public repositories in your GitHub accounts.' },
+    'github.findProjectChanges': { title: 'Find changes to your projects', text: 'Checks the repositories of projects on your site for a new description, website or release.' },
+    'filter.known': { title: 'Skip what is known', text: 'Leaves out what is on your site, or was in Review before.' },
+    'images.collect': { title: 'Collect images', text: 'Takes pictures from the repository.' },
+    'ai.draftProject': { title: 'Write the project text', text: 'The AI writes a first version from the repository.' },
+    'review.submit': { title: 'Send to Review', text: 'Nothing gets on your site before you approve it.' },
+  };
+  const SETTING_LABELS = {
+    accounts: 'GitHub accounts', relationship: 'Which repositories', forks: 'Include forks', archived: 'Include archived',
+    nameContains: 'Name contains', topics: 'Topics', pushedWithinDays: 'Changed in the last days',
+    maxCandidates: 'Most images per repository', guidance: 'Writing guidance',
+  };
+
+  // Settings as the form holds them. `out` gives the stored value, or undefined when `check`
+  // (which gives a sentence or '') would complain.
+  const splitTopics = (text) => [...new Set(text.split(',').map((topic) => topic.trim().toLowerCase()).filter(Boolean))];
+  const asText = (value) => (typeof value === 'string' ? value : '');
+  const same = (value) => value;
+  const isDays = (text) => /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= MAX.days;
+  const atMost = (max) => (value) => (value.trim().length > max ? `Use at most ${max} characters.` : '');
+  const SETTINGS = {
+    accounts: { in: (value) => (Array.isArray(value) ? value : 'all'), out: same, check: (value) => (value.length ? '' : 'Choose at least one account.') },
+    relationship: {
+      in: (value) => (Array.isArray(value) ? value : RELATIONSHIPS.map((one) => one.value)),
+      out: (value) => RELATIONSHIPS.map((one) => one.value).filter((one) => value.includes(one)),
+      check: (value) => (value.length ? '' : 'Choose at least one.'),
+    },
+    forks: { in: (value) => value === true, out: same },
+    archived: { in: (value) => value === true, out: same },
+    nameContains: { in: asText, out: (value) => value.trim(), check: atMost(MAX.nameContains) },
+    topics: {
+      in: (value) => (Array.isArray(value) ? value.join(', ') : ''),
+      out: splitTopics,
+      check: (value) => {
+        const topics = splitTopics(value);
+        if (topics.length > MAX.topics) return `Use at most ${MAX.topics} topics.`;
+        return topics.every((topic) => /^[a-z\d][a-z\d-]{0,49}$/.test(topic)) ? '' : 'Topics have only letters, numbers and hyphens. Put a comma between two.';
+      },
+    },
+    pushedWithinDays: {
+      in: (value) => (Number.isInteger(value) ? String(value) : ''),
+      out: (value) => (value.trim() ? Number(value) : null),
+      check: (value) => (!value.trim() || isDays(value.trim()) ? '' : `Use a whole number from 1 to ${MAX.days}, or leave it empty.`),
+    },
+    maxCandidates: { in: (value) => String(Number.isInteger(value) ? value : MAX.images), out: Number },
+    guidance: { in: asText, out: (value) => value.trim(), check: atMost(MAX.guidance) },
+  };
+  const SETTINGS_OF = {
+    'github.findRepos': ['accounts', 'relationship', 'forks', 'archived', 'nameContains', 'topics', 'pushedWithinDays'],
+    'images.collect': ['maxCandidates'],
+    'ai.draftProject': ['guidance'],
+  };
+  const settingsOf = (type) => (Object.hasOwn(SETTINGS_OF, type) ? SETTINGS_OF[type] : []);
+  const mapSettings = ({ type, params }, change) => ({
+    type, params: { ...params, ...Object.fromEntries(settingsOf(type).map((name) => [name, change(SETTINGS[name], (params || {})[name], name)])) },
+  });
+
+  // Steps and settings this page does not know go through unchanged.
+  function formOf(workflow) {
+    const { kind, hour, weekday } = workflow.schedule || {};
+    return {
+      name: asText(workflow.name),
+      kind: kind === 'weekly' ? 'weekly' : 'daily',
+      hour: Number.isInteger(hour) ? hour : 6,
+      weekday: Number.isInteger(weekday) ? weekday : 1,
+      steps: stepsOf(workflow).map((step) => mapSettings(step, (setting, value) => setting.in(value))),
+    };
+  }
+
+  // -> { workflow, problems }: what to save, and a sentence per wrong field, by 'name' or
+  // '<step index>.<setting>'. The switch is left out, so saving does not touch it.
+  function workflowOf(form) {
+    const problems = {};
+    const name = form.name.trim();
+    if (!name) problems.name = 'Give the workflow a name.';
+    else if (name.length > MAX.name) problems.name = `Use at most ${MAX.name} characters.`;
+    const steps = form.steps.map((step, i) => mapSettings(step, (setting, value, key) => {
+      const problem = setting.check ? setting.check(value) : '';
+      if (problem) problems[`${i}.${key}`] = problem;
+      return setting.out(value);
+    }));
+    const { kind, hour, weekday } = form;
+    return { workflow: { name, schedule: { kind, hour, weekday: kind === 'weekly' ? weekday : null }, steps }, problems };
+  }
+
+  const copyOf = ({ name, schedule, steps }) => ({ name: `Copy of ${name}`.slice(0, MAX.name).trim(), schedule, steps });
+
+  /* Holds what the owner types into one workflow. `base` is the stored version the typing
+     started from, `seen` the one the listener reported last. */
+  function createWorkflowForm({ workflow, onChange = () => {} }) {
+    let base = formOf(workflow);
+    let typed = base;
+    let seen = base;
+    let reported = null; // while saving: the versions that came in
+    const isEdited = () => !isSame(typed, base);
+    const take = (version) => { base = version; typed = version; };
+
+    return {
+      get values() { return typed; },
+      get isEdited() { return isEdited(); },
+      get isSaving() { return !!reported; },
+      get isChangedElsewhere() { return !reported && !isSame(seen, base); },
+      get problems() { return workflowOf(typed).problems; },
+      edit(changes) { typed = { ...typed, ...changes }; onChange(); },
+      editStep(at, changes) {
+        this.edit({ steps: typed.steps.map((step, i) => (i === at ? { ...step, params: { ...step.params, ...changes } } : step)) });
+      },
+      // The workflow as the listener reports it. Typed edits are never replaced.
+      receive(next) {
+        seen = formOf(next);
+        if (reported) reported.push(seen);
+        else if (!isEdited() || isSame(typed, seen)) take(seen);
+        onChange();
+      },
+      dropEdits() { take(seen); onChange(); },
+      // `send(workflow)` saves it. -> { ok: true, ...answer } or { ok: false, ...answer }
+      async save(send) {
+        const { workflow: ready, problems } = workflowOf(typed);
+        if (reported || Object.keys(problems).length) return { ok: false, problems };
+        reported = [];
+        onChange();
+        const result = await send(ready);
+        const during = reported;
+        reported = null;
+        if (!result.error) {
+          take(formOf(result.workflow));
+          // Our own version may still be on its way from the listener.
+          if (during.some((version) => isSame(version, base))) take(seen); else seen = base;
+        }
+        onChange();
+        return { ...result, ok: !result.error };
+      },
+    };
+  }
+
+  // The reasons the server gives for refusing a workflow, with the names used in the form.
+  function errorLines({ errors }) {
+    return (Array.isArray(errors) ? errors : []).map((line) => {
+      const [, type, setting, rest] = /^Step \d+ \(([\w.]+)\): "?(\w+)"? (.*)$/.exec(line) || [];
+      if (Object.hasOwn(STEPS, type) && Object.hasOwn(SETTING_LABELS, setting)) return `${STEPS[type].title}: ${SETTING_LABELS[setting]} ${rest}`;
+      return Object.keys(STEPS).reduce((text, one) => text.replaceAll(one, `"${STEPS[one].title}"`), String(line));
+    });
+  }
+
+  /* ---------- a pasted link ---------- */
+
+  // What to do with the answer of draftFromLink:
+  //   { open, isNew }: that item of Review; { ask }: whether to draft it all the same;
+  //   { text, projectId? }: a sentence, with the project in the draft it is about.
+  // `itemStatus` is that of the item the answer names. `isForced`: it was asked before.
+  function linkOutcome(result, { itemStatus, isForced = false, draftProjects = [] } = {}) {
+    const { outcome, itemId, projectId, inProgress } = result;
+    if (result.error) return { text: explain(result, 'link') };
+    if (outcome === 'created') return { open: itemId, isNew: true };
+    if (outcome === 'cap') return { text: explain({ error: 'cap' }) };
+    if (outcome === 'already-project') {
+      const project = draftProjects.find((one) => one && one.id === projectId);
+      return project
+        ? { text: `This repository is on your site already, as "${project.title || projectId}".`, projectId }
+        : { text: 'The project of this repository is out of your draft but still on your live site. Publish your draft first, then paste the link again.' };
+    }
+    if (inProgress) return { text: 'This repository is being drafted already. Look in Review in a minute.' };
+    if (outcome === 'known' && itemStatus === 'pending') return { open: itemId, isNew: false };
+    // An item that could not be read may be any of these.
+    const isUnclear = outcome === 'known' && itemId && !itemStatus;
+    if (isForced || isUnclear) return { text: 'Nothing was drafted, because this repository is in Review or on your site already.' };
+    if (outcome === 'rejected-before') return { ask: 'You rejected this repository before.' };
+    if (outcome === 'known') return { ask: 'This repository was on your site or approved before, and is not on it any more.' };
+    return { text: explain({}, 'link') };
+  }
+
+  const api = {
+    WEEKDAYS, RELATIONSHIPS, STEPS, SETTING_LABELS, MAX, hourText, indiaTime, clock, explain, errorLines, githubUrl,
+    createSignIn, runState, workflowState, describeSchedule, describeNext, switchBlocker,
+    formOf, workflowOf, copyOf, createWorkflowForm, linkOutcome,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (typeof window !== 'undefined') window.WORKFLOWS_LOGIC = api;
+})();

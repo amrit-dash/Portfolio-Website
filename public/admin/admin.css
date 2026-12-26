@@ -6219,3 +6219,258 @@ body::before {
       margin-left: 52px;
    }
 }
+
+/* =====================================================
+   WORKFLOWS — accounts, links and scheduled workflows. Shares the review__ styles.
+   ===================================================== */
+.review .sel:focus-visible {
+   outline: none;
+}
+
+.review input[type="radio"] {
+   width: 17px;
+   height: 17px;
+   margin: 0;
+   flex-shrink: 0;
+   accent-color: var(--accent);
+   color-scheme: dark;
+   cursor: pointer;
+}
+
+[data-theme="light"] .review input[type="radio"] {
+   color-scheme: light;
+}
+
+/* The console's amber and red are too pale to read as text on the light theme. */
+[data-theme="light"] .workflows {
+   --warn: #855600;
+   --danger: #b3261e;
+}
+
+.workflows__hidden {
+   position: absolute;
+   width: 1px;
+   height: 1px;
+   overflow: hidden;
+   clip-path: inset(50%);
+   white-space: nowrap;
+}
+
+.workflows .btn {
+   position: relative;
+   text-decoration: none;
+}
+
+.workflows__gap {
+   margin-bottom: 14px;
+}
+
+.workflows__list,
+.workflows__steps {
+   padding: 0;
+   list-style: none;
+}
+
+.workflows__account+.workflows__account,
+.workflows__run+.workflows__run {
+   margin-top: 12px;
+   padding-top: 12px;
+   border-top: 1px solid var(--line);
+}
+
+.workflows__account .review__notice {
+   margin: 10px 0 0;
+}
+
+.workflows__accountrow,
+.workflows__row {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: 10px;
+}
+
+.workflows__accountrow .item__text,
+.workflows__row .review__open {
+   flex: 1 1 260px;
+}
+
+.workflows__actions,
+.workflows__signin,
+.workflows__switch,
+.workflows__running {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: 10px;
+}
+
+.workflows__signin {
+   margin-bottom: 16px;
+}
+
+.workflows__switch {
+   font-size: 12px;
+   color: var(--fg-dim);
+}
+
+.workflows .tog:disabled {
+   opacity: .4;
+   cursor: not-allowed;
+}
+
+.workflows__code {
+   margin-bottom: 16px;
+   padding: 14px;
+   border: 1px solid var(--line-2);
+   border-radius: 10px;
+   background: var(--bg-elev);
+   font-size: 13px;
+}
+
+.workflows__usercode {
+   margin: 10px 0;
+   font-family: var(--font-mono);
+   font-size: 28px;
+   letter-spacing: .08em;
+   overflow-wrap: anywhere;
+   user-select: all;
+}
+
+.workflows__code .helptext {
+   margin-top: 10px;
+}
+
+.workflows__line>div {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 10px;
+}
+
+.workflows__line .inp {
+   flex: 1 1 220px;
+   width: auto;
+   min-width: 0;
+}
+
+.workflows__under {
+   padding: 0 13px 12px 39px;
+   font-size: 12.5px;
+   color: var(--fg-dim);
+   overflow-wrap: anywhere;
+}
+
+.workflows__under .review__notice {
+   margin: 10px 0 0;
+}
+
+.workflows__reason {
+   margin-bottom: 6px;
+   color: var(--warn);
+}
+
+.workflows__form[data-locked="true"] {
+   opacity: .5;
+}
+
+.workflows__group {
+   border: 0;
+   margin: 0 0 14px;
+   padding: 0;
+   min-width: 0;
+}
+
+.workflows__group legend {
+   margin-bottom: 6px;
+   padding: 0;
+   font-family: var(--font-mono);
+   font-size: 10.5px;
+   letter-spacing: .08em;
+   color: var(--fg-dim);
+}
+
+.workflows__group .workflows__check {
+   display: flex;
+   align-items: flex-start;
+   gap: 9px;
+   padding: 3px 0;
+   font-family: var(--font-body);
+   font-size: 13px;
+   letter-spacing: 0;
+   color: var(--fg);
+   overflow-wrap: anywhere;
+   cursor: pointer;
+}
+
+.workflows__check>span {
+   min-width: 0;
+}
+
+.workflows__indent {
+   padding-left: 26px;
+}
+
+.workflows__problem {
+   font-size: 12px;
+   color: var(--danger);
+}
+
+.workflows .ta[aria-invalid="true"] {
+   border-color: var(--danger);
+}
+
+.workflows__steps {
+   counter-reset: step;
+}
+
+.workflows__steps>li {
+   padding: 12px 0;
+   border-top: 1px solid var(--line);
+   counter-increment: step;
+}
+
+.workflows__steptitle {
+   font-size: 13.5px;
+   font-weight: 500;
+}
+
+.workflows__steptitle::before {
+   content: counter(step) '. ';
+}
+
+.workflows__run {
+   font-size: 12.5px;
+   color: var(--fg-dim);
+   overflow-wrap: anywhere;
+}
+
+.workflows__run .review__title {
+   color: var(--fg);
+   font-size: 13px;
+}
+
+@media (max-width: 820px) {
+   .workflows__under {
+      padding-left: 13px;
+   }
+
+   .workflows .callout--actions {
+      flex-wrap: wrap;
+   }
+
+   .workflows .callout__body {
+      flex: 1 1 0;
+   }
+
+   .workflows .callout__actions {
+      flex: 1 1 100%;
+      order: 1;
+      flex-flow: row wrap;
+      justify-content: flex-start;
+   }
+
+   .workflows .callout__actions .btn {
+      flex: 0 0 auto;
+      width: auto;
+   }
+}

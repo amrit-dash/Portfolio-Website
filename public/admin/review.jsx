@@ -303,7 +303,7 @@ function ReviewPendingRow({ item, isTicked, isOpen, onTick, onOpen, children }) 
     <div className="item">
       <div className="item__hd">
         <input type="checkbox" className="review__check" checked={isTicked} onChange={onTick} aria-label={'Select ' + reviewTitle(item)} />
-        <button type="button" className="review__open" aria-expanded={isOpen} onClick={onOpen}>
+        <button type="button" className="review__open" id={'review-open-' + item.id} aria-expanded={isOpen} onClick={onOpen}>
           {image ? <img className="minithumb" src={window.assetUrl(image)} alt="" /> : <span className="miniico"><AdminIcon name="projects" size={15} /></span>}
           <ReviewRowText item={item}>
             {item.kind === 'update' ? <ReviewBadge tone="warn">UPDATE EXISTING?</ReviewBadge> : <ReviewBadge>NEW</ReviewBadge>}
@@ -339,12 +339,13 @@ function ReviewDecidedRow({ item, badge, work, problem, action, children }) {
 
 /* ---------- page ---------- */
 
-function ReviewPage({ content, publishedSnapshot, publishedAt, synced, pending, flushDraftNow, setAgentBusy, adoptRemoteDraft }) {
+/* `firstOpenId`: the item to open when the page opens. */
+function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, synced, pending, flushDraftNow, setAgentBusy, adoptRemoteDraft }) {
   const { PageHead, Btn } = window.ADMIN_UI;
   const { Store, contentForCompare } = window.ADMIN_STORE;
   const L = window.REVIEW_LOGIC;
   const [tab, setTab] = useRvState('pending');
-  const [openId, setOpenId] = useRvState(null);
+  const [openId, setOpenId] = useRvState(firstOpenId || null);
   const [ticked, setTicked] = useRvState([]);
   const [working, setWorking] = useRvState({}); // item ID -> what is being done to it
   const [problems, setProblems] = useRvState({}); // item ID -> { text, fields }
@@ -355,6 +356,14 @@ function ReviewPage({ content, publishedSnapshot, publishedAt, synced, pending, 
   const openForm = useRvRef(null); // { id, form } of the open item
   const decided = useReviewItems(tab, tab !== 'pending');
   const { items, retry } = tab === 'pending' ? pending : decided;
+  const toShow = useRvRef(firstOpenId);
+  useRvEffect(() => {
+    const row = toShow.current && document.getElementById('review-open-' + toShow.current);
+    if (!row) return; // not listed yet
+    toShow.current = null;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'start' });
+  }, [items]);
   const tabInfo = REVIEW_TABS.find(({ id }) => id === tab);
   const chosen = (pending.items || []).filter(({ id }) => ticked.includes(id));
 
@@ -571,4 +580,7 @@ function ReviewPage({ content, publishedSnapshot, publishedAt, synced, pending, 
   );
 }
 
-window.ADMIN_REVIEW = { ReviewPage, useReviewItems };
+window.ADMIN_REVIEW = {
+  ReviewPage, useReviewItems, reviewCall,
+  ReviewBadge, ReviewBusy, ReviewLink, ReviewNotice, // also used by the Workflows page
+};
