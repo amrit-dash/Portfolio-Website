@@ -56,6 +56,21 @@
     return joined;
   }
 
+  /* When taking a change back: whether an entry without an ID may be the later version of one that
+     is about to come back or go. Joining the lists would then keep both, or drop the wrong one. */
+  function isMixedUp(ours, theirs, slots) {
+    const mine = ours.filter((slot) => !slot.isKnown).map((slot) => slot.local);
+    const returning = theirs.filter((slot) => !slot.isKnown).map((slot) => slot.remote);
+    const isLoose = (slot, entry) => !hasId(slot.base) || !hasId(entry);
+    const isUnclear = slots.some((slot) => {
+      if ('remote' in slot || ('local' in slot && isSame(slot.local, slot.base))) return false;
+      const others = 'local' in slot ? returning : [...returning, ...mine];
+      return others.some((entry) => isLoose(slot, entry));
+    });
+    const isClash = (a, b) => !hasId(a) && !hasId(b) && keyOf(a) && keyOf(a) === keyOf(b) && !isSame(a, b);
+    return isUnclear || mine.some((a) => returning.some((b) => isClash(a, b)));
+  }
+
   function mergeLists(base, local, remote, report, path, isUndo) {
     // One slot per entry, whatever side it is on.
     const slots = base.map((entry) => ({ base: entry, isKnown: true }));
@@ -69,6 +84,11 @@
     };
     const theirs = place(remote, 'remote');
     let ours = place(local, 'local');
+
+    if (isUndo && isMixedUp(ours, theirs, slots)) {
+      report({ kind: 'both', path });
+      return local;
+    }
 
     // Entries both sides added. The same ID can be two different things: both are kept.
     const [mine, added] = [ours, theirs].map((side) => side.filter((slot) => !slot.isKnown));
@@ -117,7 +137,8 @@
   // wins, as it is what the owner typed last. `report` hears of each such case:
   // { kind: 'both' | 'removed-there' | 'removed-here', path, name }.
   // `isUndo` is for taking a change back: `base` is the draft after it, `remote` the one before
-  // it and `local` the one now. Whatever was changed since then stays as it is in `local`.
+  // it and `local` the one now. Whatever was changed since then stays as it is in `local`, and
+  // so does a whole list whose entries cannot be told apart.
   function mergeDraftEdits(base, local, remote, report = () => {}, path = [], isUndo = false) {
     if (isSame(local, base)) return remote;
     if (isSame(remote, base) || isSame(local, remote)) return local;

@@ -32,6 +32,7 @@ beforeEach(async () => {
 
 const answer = { status: 200, body: { reply: 'Done.', turnId: 'turn_1', changedPaths: ['hero.title'], toolCalls: [] } };
 const work = async () => { runs += 1; return answer; };
+const final = ({ status, body }) => ({ status, body: { ...body, isFinal: true } }); // how the turn's own answer is marked
 const once = (run = work, over = {}) => runOnce({
   db, requestId: ID, chatId: 't', endsAt: clock + 9 * MIN, now: () => clock, sleep: async (ms) => { clock += ms; }, ...over,
 }, run);
@@ -51,12 +52,12 @@ test('an ID in another format is refused before anything runs', async () => {
 });
 
 test('the same ID later returns the stored answer, an error too', async () => {
-  assert.deepEqual(await once(), answer);
-  assert.deepEqual(await once(), answer);
+  assert.deepEqual(await once(), final(answer));
+  assert.deepEqual(await once(), final(answer));
   const failed = { status: 502, body: { error: 'provider-error', message: 'Down' } };
   const requestId = 'another-request-0001';
-  assert.deepEqual(await once(async () => failed, { requestId }), failed);
-  assert.deepEqual(await once(work, { requestId }), failed);
+  assert.deepEqual(await once(async () => failed, { requestId }), final(failed));
+  assert.deepEqual(await once(work, { requestId }), final(failed));
   assert.equal(runs, 1);
 });
 
@@ -65,7 +66,7 @@ test('of many at the same moment one runs, and the others get its answer', async
   const wait = { now: Date.now, endsAt: Date.now() + 9 * MIN, sleep: () => new Promise((r) => { setTimeout(r, 50); }) };
   const results = await Promise.all(Array.from({ length: 5 }, () => once(slow, wait)));
   assert.equal(runs, 1);
-  results.forEach((result) => assert.deepEqual(result, answer));
+  results.forEach((result) => assert.deepEqual(result, final(answer)));
 });
 
 // The first turn is claimed, and its function call is gone or still busy.
@@ -75,9 +76,39 @@ test('waiting stops before its own time is up', async () => {
   await claimOnly();
   const endsAt = clock + 2 * MIN; // shorter than the first turn has
   const result = await once(work, { endsAt });
-  assert.equal(result.body.error, 'still-working');
+  assert.deepEqual([result.body.error, result.body.isFinal], ['still-working', undefined]);
   assert.ok(clock < endsAt - 5e3 && clock > T0 + MIN);
   assert.equal(runs, 0);
+});
+
+// `db` whose reads of a request fail while `isDown()`.
+const failing = (isDown) => ({
+  runTransaction: (job) => db.runTransaction(job),
+  collection: (name) => ({
+    where: (...args) => db.collection(name).where(...args),
+    doc: (id) => {
+      const ref = db.collection(name).doc(id);
+      const get = ref.get.bind(ref);
+      ref.get = async () => { if (isDown()) throw new Error('14 UNAVAILABLE'); return get(); };
+      return ref;
+    },
+  }),
+});
+
+test('a read that fails while waiting does not end the wait', async () => {
+  let finish;
+  const first = once(() => new Promise((resolve) => { finish = () => resolve(answer); }));
+  while (!finish) await new Promise((r) => { setTimeout(r, 10); });
+  let reads = 0;
+  const sleep = async (ms) => { clock += ms; if (reads === 3) { finish(); await first; } };
+  const result = await once(work, { db: failing(() => { reads += 1; return reads <= 3; }), sleep });
+  assert.deepEqual([result, runs], [final(answer), 0]);
+});
+
+test('when no read works, the answer is "still working" and not an end of the turn', async () => {
+  await claimOnly();
+  const result = await once(work, { db: failing(() => true), endsAt: clock + 2 * MIN });
+  assert.deepEqual([result.body.error, result.body.isFinal, runs], ['still-working', undefined, 0]);
 });
 
 test('a turn that was cut off is never run again', async () => {
@@ -85,7 +116,7 @@ test('a turn that was cut off is never run again', async () => {
   clock = T0 + 10 * MIN;
   for (let i = 0; i < 2; i += 1) {
     const result = await once();
-    assert.deepEqual([result.status, result.body.error], [409, 'interrupted']);
+    assert.deepEqual([result.status, result.body.error, result.body.isFinal], [409, 'interrupted', true]);
     assert.match(result.body.message, /may already have the change/);
   }
   assert.equal(runs, 0);
@@ -110,7 +141,7 @@ test('a result that cannot be stored is still answered', async () => {
     const col = db.collection(name);
     return { doc: (id) => Object.assign(Object.create(col.doc(id)), { set: async () => { throw new Error('unavailable'); } }), where: (...args) => col.where(...args) };
   }, runTransaction: (job) => db.runTransaction((tx) => job({ get: (ref) => tx.get(db.doc(ref.path)), create: (ref, data) => tx.create(db.doc(ref.path), data) })) };
-  assert.deepEqual(await once(work, { db: broken }), answer);
+  assert.deepEqual(await once(work, { db: broken }), final(answer));
   clock += 10 * MIN;
   assert.equal((await once()).body.error, 'interrupted');
   assert.equal(runs, 1);
@@ -119,7 +150,7 @@ test('a result that cannot be stored is still answered', async () => {
 test('no key is stored, wherever it is in the answer', async () => {
   const body = { reply: `It is ${KEY}`, toolCalls: [{ name: 'x', args: { apiKey: 'typed-key' }, result: { deep: [[{ note: KEY }]] } }] };
   const result = await once(async () => ({ status: 200, body }), { secrets: () => [KEY, '', undefined] });
-  assert.equal(result.body, body);
+  assert.deepEqual(result.body, { ...body, isFinal: true });
   const again = JSON.stringify(await once(work, { secrets: () => [KEY] }));
   assert.ok(!again.includes(KEY) && !again.includes('typed-key'));
   assert.match(again, /redacted/);
@@ -162,7 +193,7 @@ test('clearing the chat drops the answers, but the message still does not run ag
   assert.deepEqual(Object.keys(await stored()).sort(), ['chatId', 'expiresAt', 'state']);
   const result = await once();
   assert.deepEqual([result.status, result.body.error], [409, 'cleared']);
-  assert.deepEqual(await once(work, { requestId: 'another-request-0004' }), answer);
+  assert.deepEqual(await once(work, { requestId: 'another-request-0004' }), final(answer));
   assert.equal((await stored('another-request-0005')).state, 'running');
   assert.equal(runs, 2);
 });
@@ -201,9 +232,18 @@ test('POST /agent twice with one ID: one turn, one edit, one use of the daily li
   const [one, two] = await Promise.all([post(message), post(message)]);
   assert.equal(one.status, 200, JSON.stringify(one));
   assert.equal(one.body.turnId, two.body.turnId);
+  assert.deepEqual([one.body.isFinal, two.body.isFinal], [true, true]);
   const count = async () => [(await db.doc('content/draft').get()).data().content.expertise.length, (await db.collection('agent_daily').get()).docs[0].data().count];
   assert.deepEqual([calls, await count()], [2, [1, 1]]);
   assert.equal((await post({ ...message, requestId: 'no/good' })).status, 400);
+  // Refused before the turn: nothing claimed the ID, so the same one runs once it is right.
+  const early = await post({ ...message, message: '', requestId: 'another-request-0006' });
+  assert.deepEqual([early.status, early.body.isFinal], [400, undefined]);
+  // Refused inside the turn: marked, so Retry takes a new ID.
+  await db.doc('config/settings').set({ agentDailyTurnCap: 1 });
+  const capped = await post({ ...message, requestId: 'another-request-0007' });
+  assert.deepEqual([capped.status, capped.body.error, capped.body.isFinal], [429, 'daily-cap', true]);
+  await db.doc('config/settings').delete();
   assert.deepEqual(await count(), [1, 1]);
   assert.equal((await post({ message: 'add it', chatId: 't' })).status, 200); // an old open tab
   assert.deepEqual(await count(), [2, 2]);

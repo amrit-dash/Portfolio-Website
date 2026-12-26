@@ -864,20 +864,9 @@ async function execSetLimits(a, ctx) {
   return { ok: true, limits };
 }
 
-async function execPublish(ctx) {
-  const { session, db, FieldValue } = ctx;
-  // Publishing writes the draft too. Stored first, the edits of this turn can be undone, and a
-  // draft the owner changed meanwhile is not overwritten.
-  const saved = await session.commit();
-  if (!saved.ok) return { ok: false, error: 'stale-draft', message: 'The draft was changed during this turn. Nothing was published. Ask again in a new message.' };
-  const result = await agentPublish({ db, FieldValue, content: session.content });
-  await session.noteOwnWrite();
-  return result;
-}
-
 async function execUndo(ctx) {
   const { session, db, FieldValue, chatId } = ctx;
-  const result = await undoLastChange({ db, FieldValue, chatId, exceptTurnId: session.turnId });
+  const result = await undoLastChange({ db, FieldValue, chatId, exceptTurnId: session.turnId, endsAt: session.endsAt });
   if (result.ok) await session.reload();
   return result;
 }
@@ -1592,10 +1581,18 @@ async function executeTool(name, args, ctx) {
   const { session } = ctx;
   const projects = () => session.content && session.content.projects;
   if (!ctx.knownProjects) ctx.knownProjects = [projects()];
-  const { content, dirty, changedPaths, pathBefore } = session;
-  const earlier = { content, dirty, changedPaths: [...changedPaths], pathBefore: { ...pathBefore }, pathIds: { ...session.pathIds } };
+  const { content, dirty, changedPaths, pathBefore, stored, touchedPaths } = session;
+  const earlier = { content, dirty, changedPaths: [...changedPaths], pathBefore: { ...pathBefore }, pathIds: { ...session.pathIds }, touchedPaths };
 
-  const result = await runTool(name, args, ctx);
+  let result;
+  try {
+    result = await runTool(name, args, ctx);
+  } catch (e) {
+    console.error(`[agent/tool] ${name}`, e && e.message);
+    // As an answer and not an error, because the turn may have stored something before this.
+    result = refuse('tool-failed', `This tool broke off, so what it does may be done in part: ${(e && e.message) || 'internal error'}`);
+    if (session.stored === stored) Object.assign(session, earlier);
+  }
   if (session.content === content) return result;
   if (RESTORING_TOOLS.includes(name)) {
     ctx.knownProjects.push(projects());
@@ -1661,7 +1658,7 @@ async function runTool(name, args, ctx) {
     setCv: () => execSetCv(a, session),
     uploadAsset: () => execUploadAsset(a, session, ctx),
     setLimits: () => execSetLimits(a, ctx),
-    publish: () => execPublish(ctx),
+    publish: () => agentPublish(ctx),
     undoLastChange: () => execUndo(ctx),
     syncDraftFromPublished: () => execSyncDraftFromPublished(session, ctx.db),
     getDraftStatus: () => execGetDraftStatus(session, ctx.db),

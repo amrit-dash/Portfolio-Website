@@ -6,7 +6,7 @@
 
 const { isSame, mergeDraftEdits } = require('../draft-merge');
 const { renumberExpertise, normalizeProjectItem, coerceExperienceArray } = require('../shared-schema');
-const { deepClone, firestoreSafeValue } = require('./content-ops');
+const { deepClone, firestoreSafeValue, isTimeUp } = require('./content-ops');
 const { pathString } = require('./guards');
 const { unpack } = require('./pack');
 
@@ -43,25 +43,32 @@ function tidy(content) {
   return next;
 }
 
-// -> { content, left }: the new draft, and what was changed since and so was left as it is
+// -> { content, left }: the new draft (equal to `now` when nothing comes back), and what was changed since and so was left as it is
 function takeBack({ before, after, now }) {
   const left = [];
   const note = ({ path, name }) => left.push([...path, name].filter(Boolean).join(' › '));
-  const content = mergeDraftEdits(tidy(after), tidy(now), tidy(before), note, [], true);
-  if (Array.isArray(content.expertise)) content.expertise = renumberExpertise(content.expertise);
+  const [from, current, to] = [after, now, before].map(tidy);
+  const content = { ...now };
+  // Section by section, so that one where nothing comes back also keeps its untidied fields.
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const joined = mergeDraftEdits(from[key], current[key], to[key], note, [key], true);
+    if (isSame(joined, current[key])) continue;
+    if (joined === undefined) delete content[key];
+    else content[key] = key === 'expertise' && Array.isArray(joined) ? renumberExpertise(joined) : joined;
+  }
   return { content, left: [...new Set(left)] };
 }
 
-function messageOf({ isChanged, left, done }) {
+function messageOf({ left, done }) {
   const more = left.length > MAX_NAMED ? ` and ${left.length - MAX_NAMED} more` : '';
   const kept = left.length ? ` Changed again since, so left as it is: ${left.slice(0, MAX_NAMED).join(', ')}${more}.` : '';
-  if (isChanged) return done + kept;
+  if (done) return done + kept;
   return `Nothing was changed.${kept || ' The draft no longer has this change.'}`;
 }
 
 /* `plan(states)` returns { before, after } to go back between, or a refusal. Everything is read
    and written in one transaction, so two undos cannot both use one snapshot. */
-function undoWith({ db, FieldValue, chatId, turnId, exceptTurnId, isUsedUp, done }, plan) {
+function undoWith({ db, FieldValue, chatId, turnId, exceptTurnId, endsAt, isUsedUp, done }, plan) {
   const draftRef = db.doc('content/draft');
   return db.runTransaction(async (tx) => {
     const snap = await findSnapshot(tx, turnsOf(db, chatId), { turnId, exceptTurnId });
@@ -80,15 +87,17 @@ function undoWith({ db, FieldValue, chatId, turnId, exceptTurnId, isUsedUp, done
     const draft = await tx.get(draftRef);
     const now = deepClone((draft.data() || {}).content || {});
     const { content, left } = takeBack({ ...back, now });
-    const isChanged = !isSame(content, now);
-    if (isChanged) tx.set(draftRef, { content: firestoreSafeValue(content), updatedAt: FieldValue.serverTimestamp() });
+    // Kept, because the owner may put things back so that this can be undone after all.
+    if (isSame(content, now)) return { ok: false, error: 'nothing-undone', left, message: messageOf({ left }) };
+    if (isTimeUp(endsAt)) return refuse('out-of-time', 'The time for this message ran out.');
+    tx.set(draftRef, { content: firestoreSafeValue(content), updatedAt: FieldValue.serverTimestamp() });
     if (isUsedUp) tx.delete(snap.ref);
-    return { ok: true, restoredFrom: snap.id, left, message: messageOf({ isChanged, left, done }) };
+    return { ok: true, restoredFrom: snap.id, left, message: messageOf({ left, done }) };
   });
 }
 
 /* `turnId` names the turn. Without it, it is the latest one that changed the draft, except
-   `exceptTurnId`. */
+   `exceptTurnId`. `endsAt` is when the turn that asks for this is cut off. */
 function undoLastChange(options) {
   return undoWith({ ...options, isUsedUp: true, done: 'The change was undone.' }, (states) => states);
 }

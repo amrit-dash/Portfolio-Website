@@ -440,7 +440,7 @@ function applyAgentTurnResult(res, patchFn) {
       pending: false,
       text: '',
       error: agentErrorText(res),
-      errorCode: res.error,
+      isFinal: res.isFinal === true,
       quickReplies: undefined,
     });
     return;
@@ -461,7 +461,7 @@ function applyAgentTurnResult(res, patchFn) {
     quickReplies: (res && res.quickReplies) || undefined,
     ts: Date.now(),
     error: undefined,
-    errorCode: undefined,
+    isFinal: undefined,
   };
   if (turnClearedHistory(res.toolCalls)) {
     agentChat.collapseToCurrentTurn(assistantMsg);
@@ -529,7 +529,7 @@ async function retryAgentMessage({ failedIndex, route, setAgentBusy }) {
   const hasAttach = !!(userMsg.attachments && userMsg.attachments.length);
   if (!hasText && !hasAttach) return;
 
-  const requestId = window.AGENT_LOGIC.requestIdForRetry(userMsg.requestId, failed.errorCode, () => crypto.randomUUID());
+  const requestId = window.AGENT_LOGIC.requestIdForRetry(userMsg.requestId, failed.isFinal, () => crypto.randomUUID());
   agentChat.patchMessage(failedIndex - 1, { requestId });
   agentChat.removeMessage(failedIndex);
   agentChat.push({ role: 'assistant', text: '', pending: true, ts: Date.now() });

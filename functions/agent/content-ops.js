@@ -18,6 +18,10 @@ const { isSame, mergeDraftEdits } = require('../draft-merge');
 const { pack } = require('./pack');
 
 const SNAPSHOT_RING = 10;
+const STORE_MS = 5e3; // what a write may still take before the function call is cut off
+
+// Nothing may be stored after the owner heard that the turn was cut off.
+const isTimeUp = (endsAt) => endsAt !== undefined && Date.now() >= endsAt - STORE_MS;
 
 function deepClone(v) {
   /* JSON.stringify(undefined) is undefined (not a string) — JSON.parse then throws
@@ -154,23 +158,26 @@ function buildOutline(content) {
   return outline;
 }
 
-/* Gives projects and cards without an ID one, as the admin does when it saves the draft.
-   Otherwise an undo could not recognise them after that. */
+/* Gives projects, cards and impact entries without an ID one, as the admin or an edit of the
+   list would. Otherwise an undo could not recognise them after that. */
 function withIds(content) {
-  const next = { ...content };
-  for (const [key, prefix] of [['projects', 'proj_'], ['cards', 'card_']]) {
-    const list = next[key];
-    if (!Array.isArray(list)) continue;
+  const fill = (owner, key, prefix) => {
+    const list = owner && owner[key];
+    if (!Array.isArray(list)) return owner;
     const used = new Set(list.map((entry) => entry && entry.id));
-    next[key] = list.map((entry, i) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.id) return entry;
-      let n = i;
-      while (used.has(prefix + n)) n += 1;
-      used.add(prefix + n);
-      return { ...entry, id: prefix + n };
-    });
-  }
-  return next;
+    return {
+      ...owner,
+      [key]: list.map((entry, i) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.id) return entry;
+        let n = i;
+        while (used.has(prefix + n)) n += 1;
+        used.add(prefix + n);
+        return { ...entry, id: prefix + n };
+      }),
+    };
+  };
+  const next = fill(fill({ ...content }, 'projects', 'proj_'), 'cards', 'card_');
+  return next.about ? { ...next, about: fill(next.about, 'impact', 'imp_') } : next;
 }
 
 const isIndex = (key) => /^\d+$/.test(key);
@@ -190,7 +197,7 @@ function pathByIds(content, keys) {
 }
 
 class DraftSession {
-  constructor({ db, FieldValue, chatId, turnId }) {
+  constructor({ db, FieldValue, chatId, turnId, endsAt }) {
     this.db = db;
     this.FieldValue = FieldValue;
     this.chatId = chatId || 'default';
@@ -199,11 +206,15 @@ class DraftSession {
     this.content = null;
     this.before = null; // the draft as this turn found it
     this.stored = null; // the draft as it is in Firestore, as far as this turn knows
-    this.priorUpdateTime = null;
+    this.priorUpdateTime = null; // undefined after this turn wrote the draft itself
+    this.endsAt = endsAt; // when the function call is cut off, in ms
     this.changedPaths = [];
+    this.storedPaths = []; // of these, the ones in the stored draft
+    this.touchedPaths = []; // edited since the last write
     this.pathBefore = {};
     this.pathIds = {};
     this.dirty = false;
+    this.hasStored = false; // whether this turn wrote the draft or published it
     this.hasUndone = false;
   }
 
@@ -220,16 +231,12 @@ class DraftSession {
   /* After the undo tool changed the stored draft: goes on from there, with what this turn
      had edited but not stored yet on top. */
   async reload() {
-    const { before, content } = this;
-    await this.load();
-    if (!this.dirty) return;
-    this.content = mergeDraftEdits(before, content, this.content);
-    this.hasUndone = true;
-  }
-
-  /* After this turn itself wrote the draft. */
-  async noteOwnWrite() {
-    this.priorUpdateTime = ((await this.draftRef.get()).data() || {}).updatedAt || null;
+    const { before, content, stored } = this;
+    const now = await this.load();
+    // What this turn stored before the undo is still its own change, so it stays undoable.
+    this.before = mergeDraftEdits(stored, now, before, undefined, [], true);
+    if (this.dirty) this.content = mergeDraftEdits(stored, content, now);
+    this.hasUndone = this.changedPaths.length > 0;
   }
 
   readPath(path) {
@@ -245,6 +252,7 @@ class DraftSession {
 
   noteBefore(path) {
     const p = pathString(path);
+    this.touchedPaths = [...this.touchedPaths, p];
     const ids = pathByIds(this.content, normalizePath(path));
     if (!(p in this.pathBefore)) {
       this.pathBefore[p] = deepClone(getAtPath(this.content, path));
@@ -316,39 +324,79 @@ class DraftSession {
     await batch.commit();
   }
 
-  /* Can run more than once in a turn; the snapshot then covers all of it. */
-  async commit() {
-    if (!this.dirty) return { ok: true, changed: false };
+  isOutOfTime() {
+    return isTimeUp(this.endsAt);
+  }
+
+  /* Whether the draft is still as this turn last read or wrote it. */
+  isCurrent(snap) {
+    const { content, updatedAt = null } = (snap.exists && snap.data()) || {};
+    const known = this.priorUpdateTime;
+    // The time of its own write is not known to the turn, so after one the content tells.
+    if (known !== undefined && (known || updatedAt)) return timestampsEqual(updatedAt, known);
+    return isSame(withIds(content || {}), this.stored);
+  }
+
+  /* Can run more than once in a turn; the snapshot then covers all of it.
+     `alsoWrite(tx, content)` adds writes that happen only together with the check that the draft
+     did not change meanwhile. */
+  async commit(alsoWrite) {
+    if (!this.dirty && !alsoWrite) return { ok: true, changed: false };
     const before = firestoreSafeValue(this.before);
     const after = firestoreSafeValue(withIds(this.content));
     const isUnchanged = isSame(before, after);
     if (isUnchanged) this.changedPaths = [];
-    if (isSame(this.stored, after)) return { ok: true, changed: false };
+    const changed = !isSame(this.stored, after);
+    if (!changed && !alsoWrite) return { ok: true, changed: false };
 
     const next = { content: after, updatedAt: this.FieldValue.serverTimestamp() };
     const snapshotRef = this.db.doc(`agent_snapshots/${this.chatId}/turns/${this.turnId}`);
     const commitId = crypto.randomUUID();
     const snapshot = isUnchanged ? null : { ...this.snapshot(before, after), commitId };
+    const isDone = (own) => own.exists && own.data().commitId === commitId;
     const result = await this.db.runTransaction(async (tx) => {
       const [snap, own] = await tx.getAll(this.draftRef, snapshotRef);
       // Stored already, but the answer got lost and the transaction runs again.
-      if (own.exists && own.data().commitId === commitId) return { ok: true };
-      const cur = snap.exists ? snap.data().updatedAt : null;
-      if (cur && this.priorUpdateTime && !timestampsEqual(cur, this.priorUpdateTime)) {
-        return { ok: false, reason: 'stale-precondition' };
+      if (isDone(own)) return { ok: true };
+      const isOverwriting = !this.isCurrent(snap) && !isSame((snap.data() || {}).content, after);
+      if (isOverwriting) return { ok: false, reason: 'stale-precondition' };
+      if (this.isOutOfTime()) return { ok: false, reason: 'out-of-time' };
+      if (changed) {
+        tx.set(this.draftRef, next);
+        if (snapshot) tx.set(snapshotRef, snapshot);
+        else tx.delete(snapshotRef);
       }
-      tx.set(this.draftRef, next);
-      if (snapshot) tx.set(snapshotRef, snapshot);
-      else tx.delete(snapshotRef);
+      if (alsoWrite) alsoWrite(tx, after);
       return { ok: true };
+    }).catch(async (e) => {
+      // It may be stored all the same. Then an error would invite making the change twice.
+      const own = await snapshotRef.get().catch(() => null);
+      if (changed && own && isDone(own)) return { ok: true };
+      throw e;
     });
     if (!result.ok) return { ...result, changed: false };
+    this.hasStored = true;
     this.content = after;
-    this.stored = after;
     this.dirty = false;
+    this.storedPaths = [...this.changedPaths];
+    this.touchedPaths = [];
+    if (!changed) return { ok: true, changed };
+    this.stored = after;
+    this.priorUpdateTime = undefined;
     // The change is stored. Old snapshots that stay a little longer do no harm.
     await this.evictOldSnapshots().catch((e) => console.error('[agent/snapshots]', e && e.message));
-    return { ok: true, changed: true };
+    return { ok: true, changed };
+  }
+
+  /* Forgets the edits that could not be stored. -> their paths */
+  dropUnstored() {
+    const isStored = (p) => this.storedPaths.includes(p);
+    const lost = this.dirty ? this.changedPaths.filter((p) => !isStored(p) || this.touchedPaths.includes(p)) : [];
+    this.changedPaths = this.changedPaths.filter(isStored);
+    this.content = this.stored;
+    this.dirty = false;
+    this.touchedPaths = [];
+    return lost;
   }
 
   perPathRevertData() {
@@ -364,6 +412,7 @@ class DraftSession {
 
 function timestampsEqual(a, b) {
   if (!a || !b) return false;
+  if (typeof a.isEqual === 'function') return a.isEqual(b); // finer than milliseconds
   const ams = a.toMillis ? a.toMillis() : (a.seconds ? a.seconds * 1000 : Number(a));
   const bms = b.toMillis ? b.toMillis() : (b.seconds ? b.seconds * 1000 : Number(b));
   return ams === bms;
@@ -378,5 +427,6 @@ module.exports = {
   outlineEntry,
   buildOutline,
   DraftSession,
+  isTimeUp,
   timestampsEqual,
 };

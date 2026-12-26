@@ -158,10 +158,10 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 ### Agent architecture
 
-1. Owner sends a message (Agent page or floating dock) → `POST /agent` with Firebase ID token and a `requestId`. The first request claims the ID before anything runs. The same ID again waits for that turn and gets its answer; a turn that was cut off never runs again under its ID. Retry reuses the ID unless the server said the turn failed.
+1. Owner sends a message (Agent page or floating dock) → `POST /agent` with Firebase ID token and a `requestId`. The first request claims the ID before anything runs. The same ID again waits for that turn and gets its answer; a turn that was cut off never runs again under its ID. `isFinal` in an answer says that this turn is over; only then does Retry take a new ID.
 2. Loop loads `config/agent` key server-side, `content/draft` into an in-memory session.
 3. Provider adapter runs a tool loop (≤25 iterations). **Content-mutating tools execute sequentially** against one draft copy.
-4. On success: single `content/draft` write with `updatedAt` precondition, and the undo snapshot in the same transaction (`publish` stores the edits made so far first); persist canonical messages + audit.
+4. On success: single `content/draft` write with `updatedAt` precondition, and the undo snapshot in the same transaction (`publish` stores the edits made so far and the published copy in one transaction, and refuses when the draft changed since the turn read it); persist canonical messages + audit. A turn that fails after it stored or did something ends as a finished answer (`stoppedEarly`) that says what is done and what is not, so nothing offers to repeat it. Nothing is stored in the last 5 seconds before the function call is cut off.
 5. Admin `onSnapshot` on `content/draft` adopts agent writes live (pauses autosave during turns; preserves focused field).
 6. Response includes `{ reply, toolCalls, changedPaths, reviewLinks, quickReplies }`.
 
@@ -323,5 +323,5 @@ npm run smoke                   # build + headless load of dist/site; this page 
 - JSX in `public/` transpiles in-browser at dev time; production uses esbuild output in `dist/`.
 - Admin live-preview uses cross-origin `?adminpreview=` on the portfolio site (`amritdash.web.app`); draft/published must stay in sync via Firestore, not shared `localStorage`.
 - `shared-schema.js` and `admin/draft-merge.js` are copied into `functions/` on build and on functions predeploy. Edit the files in `public/` only, then run the build and commit the copies.
-- **Undo** never writes an old draft back. The admin names the turn (`turnId`); `revert-path` also names the path. A value changed again since stays, and the answer says so. A project in the current draft keeps its ID.
+- **Undo** never writes an old draft back. The admin names the turn (`turnId`); `revert-path` also names the path. A value changed again since stays, and the answer says so; so does a whole list without IDs whose entries cannot be told apart. An undo that would change nothing is refused and keeps the snapshot. A project in the current draft keeps its ID.
 - See `docs/handover/2026-06-02-admin-agentic-ai-handover.md` for implementation history; `PLAN.md` for the broader production migration roadmap.

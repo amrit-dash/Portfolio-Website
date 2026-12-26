@@ -14,7 +14,7 @@ const functionsRequire = createRequire(require.resolve('../../functions/index.js
 const { initializeApp, deleteApp } = functionsRequire('firebase-admin/app');
 const { getFirestore, FieldValue } = functionsRequire('firebase-admin/firestore');
 
-const COLLECTIONS = ['content', 'agent_chats', 'agent_snapshots', 'agent_audit', 'agent_daily', 'config'];
+const COLLECTIONS = ['content', 'agent_chats', 'agent_snapshots', 'agent_audit', 'agent_daily', 'config', 'bot_questions'];
 const project = (id, over = {}) => ({ id, title: id.toUpperCase(), desc: `${id} text`, tags: ['t'], links: [], ...over });
 const START = {
   hero: { title: 'Hi', line: 'x' },
@@ -46,8 +46,8 @@ const snapshots = async () => (await db.collection('agent_snapshots/t/turns').ge
 const undo = (turnId) => undoLastChange({ db, FieldValue, chatId: 't', turnId });
 const revert = (turnId, path) => revertPath({ db, FieldValue, chatId: 't', turnId, path });
 
-async function open(turnId = `turn_${turnCount += 1}`) {
-  const session = new DraftSession({ db, FieldValue, chatId: 't', turnId });
+async function open(turnId = `turn_${turnCount += 1}`, over = {}) {
+  const session = new DraftSession({ db, FieldValue, chatId: 't', turnId, ...over });
   await session.load();
   const ctx = { session, db, FieldValue, chatId: 't' };
   return { turnId, session, use: (name, args = {}) => executeTool(name, args, ctx) };
@@ -108,7 +108,9 @@ test('an added project the owner worked on since stays', async () => {
   await change((c) => { c.projects[3].desc = 'typed'; });
   const result = await undo(id);
   assert.deepEqual(result.left, ['projects › P9']);
+  assert.deepEqual([result.ok, result.error], [false, 'nothing-undone']);
   assert.match(result.message, /Nothing was changed/);
+  assert.deepEqual(await snapshots(), [id]);
   assert.deepEqual(await ids(), ['p1', 'p2', 'p3', 'p9']);
 });
 
@@ -281,12 +283,14 @@ test('a value typed since stays when its path is reverted, and bot settings can 
 const run = (t, ...answers) => {
   const { generate } = providers;
   t.after(() => { providers.generate = generate; });
-  providers.generate = async () => answers.shift();
+  providers.generate = async () => { const next = answers.shift(); return typeof next === 'function' ? next() : next; };
   return runAgentTurn({
     db, FieldValue, agentConfig: { active: 'fake', byProvider: { fake: { model: 'm' } } }, providerKey: 'k', providerCatalog: { fake: { endpoint: '' } },
-    message: 'go', chatId: 't', settings: {},
+    message: 'go', chatId: 't', settings: {}, ...run.over,
   });
 };
+const down = () => { throw new Error('Provider is down.'); };
+const DONE = { text: 'Done.', toolCalls: [] };
 const asks = (...calls) => ({ text: '', toolCalls: calls.map(([name, args], i) => ({ id: `c${i}`, name, args })) });
 
 test('a turn answers with the ID its change is undone by', async (t) => {
@@ -311,4 +315,198 @@ test('a finished turn stays finished when its record cannot be stored', async (t
   const { status, body } = await run(t, asks(set('hero.title', long)), asks(set('hero.title', 'Agent')), asks(set('hero.line', long)), { text: long, toolCalls: [] });
   assert.deepEqual([status, body.changedPaths], [200, ['hero.title', 'hero.line']]);
   assert.equal((await draft()).hero.title, 'Agent');
+});
+
+/* ---------- publishing ---------- */
+
+const published = async () => (await db.doc('content/published').get()).data();
+
+test('a turn that only publishes does not overwrite what was approved meanwhile', async (t) => {
+  const { status, body } = await run(t, async () => { await change((c) => { c.projects.push(APPROVED); }); return asks(['publish', {}]); }, DONE);
+  assert.deepEqual([status, body.toolCalls[0].result.error], [200, 'stale-draft']);
+  assert.deepEqual(await ids(), ['p1', 'p2', 'p3', 'repo-new']);
+  assert.equal(await published(), undefined);
+});
+
+test('a change right after the draft was read by publishing is not overwritten either', async () => {
+  // The owner saves at each point between two steps of publishing.
+  for (const at of [1, 2, 3, 4, 5, 6]) {
+    await db.recursiveDelete(db.collection('content'));
+    await store(START);
+    let steps = 0;
+    const approve = async () => { steps += 1; if (steps === at) await change((c) => { c.projects.push(APPROVED); }); };
+    const between = {
+      doc: (path) => { const ref = db.doc(path); for (const name of ['get', 'set']) { const real = ref[name].bind(ref); ref[name] = async (...args) => { await approve(); return real(...args); }; } return ref; },
+      collection: (path) => db.collection(path), batch: () => db.batch(),
+      runTransaction: async (job) => { await approve(); const result = await db.runTransaction(job); await approve(); return result; },
+    };
+    const session = new DraftSession({ db: between, FieldValue, chatId: 't', turnId: `publish_${at}` });
+    await session.load();
+    const ctx = { session, db: between, FieldValue, chatId: 't' };
+    await executeTool(...set('hero.title', 'Agent'), ctx);
+    await executeTool('publish', {}, ctx);
+    await executeTool(...set('hero.line', 'later'), ctx);
+    await session.commit();
+    if (steps >= at) assert.ok((await ids()).includes('repo-new'), `step ${at}`);
+  }
+});
+
+test('publishing without edits still publishes, with the keys taken out', async () => {
+  await store({ ...START, bot: { ...START.bot, providers: { active: 'gemini', byProvider: { gemini: { apiKey: 'secret', model: 'm' } } } } });
+  const { use, session } = await open();
+  assert.deepEqual(await use('publish'), { ok: true, published: true });
+  assert.equal((await published()).content.bot.providers.byProvider.gemini.apiKey, '');
+  assert.equal((await db.doc('config/llm').get()).data().byProvider.gemini.apiKey, 'secret');
+  assert.equal((await db.collection('content/published/versions').get()).size, 1);
+  assert.deepEqual([await snapshots(), session.hasStored], [[], true]);
+});
+
+/* ---------- turns that stop early ---------- */
+
+test('a model error after publishing is a finished answer that says what is done', async (t) => {
+  const { status, body } = await run(t, asks(add(project('p9')), ['publish', {}]), asks(set('hero.line', 'later')), down);
+  assert.deepEqual([status, body.error, body.stoppedEarly], [200, undefined, true]);
+  assert.match(body.reply, /stopped.*Provider is down.*published the site.*projects, hero\.line/s);
+  assert.deepEqual([body.changedPaths, body.perPathUndo.length], [['projects', 'hero.line'], 2]);
+  const stored = (await db.collection('agent_chats/t/messages').orderBy('ts').get()).docs.map((doc) => doc.data());
+  assert.deepEqual([stored[1].text, stored[1].turnMeta.stoppedEarly], [body.reply, true]);
+  assert.equal((await undo(body.turnId)).ok, true);
+  assert.deepEqual(await draft(), START);
+});
+
+test('a model error after an undo is a finished answer, so nothing invites a second undo', async (t) => {
+  await turn(set('hero.title', 'wanted'));
+  await turn(set('hero.line', 'bad'));
+  const { status, body } = await run(t, asks(['undoLastChange', {}]), down);
+  assert.deepEqual([status, body.stoppedEarly], [200, true]);
+  assert.match(body.reply, /undid an earlier change/);
+  assert.deepEqual((await draft()).hero, { title: 'wanted', line: 'x' });
+});
+
+test('edits that cannot be stored any more are named, the stored ones stay', async (t) => {
+  const { status, body } = await run(t, asks(set('hero.title', 'Agent'), ['publish', {}], set('hero.line', 'later')),
+    async () => { await change((c) => { c.projects.push(APPROVED); }); return DONE; });
+  assert.deepEqual([status, body.stoppedEarly, body.changedPaths], [200, true, ['hero.title']]);
+  assert.match(body.reply, /Not stored: hero\.line/);
+  assert.deepEqual([(await draft()).hero, (await ids()).length], [{ title: 'Agent', line: 'x' }, 4]);
+});
+
+test('settings and inbox changes count as done too', async (t) => {
+  await db.doc('bot_questions/q').set({ q: 'Hello?' });
+  const inbox = await run(t, asks(['acceptInboxToQA', { inboxId: 'q', qs: ['Hello?'], as: ['Hi'] }]), down);
+  assert.deepEqual([inbox.status, inbox.body.stoppedEarly], [200, true]);
+  assert.equal((await draft()).bot.qa.length, 2); // the question left the inbox, so its answer is not dropped
+  const limits = await run(t, asks(['setLimits', { botRatePerHour: 20 }]), down);
+  assert.deepEqual([limits.status, limits.body.stoppedEarly], [200, true]);
+  assert.match(limits.body.reply, /changed the limits/);
+});
+
+test('a tool that breaks half way does not end the turn as a plain error', async (t) => {
+  const real = DraftSession.prototype.commit;
+  t.after(() => { DraftSession.prototype.commit = real; });
+  let calls = 0;
+  DraftSession.prototype.commit = async function commit(...args) { calls += 1; const result = await real.apply(this, args); if (calls === 1) throw new Error('answer lost'); return result; };
+  const { status, body } = await run(t, asks(set('hero.title', 'Agent'), ['publish', {}]), down);
+  assert.deepEqual([status, body.stoppedEarly, body.toolCalls[1].result.error], [200, true, 'tool-failed']);
+  assert.match(body.reply, /published the site \(it broke off/);
+});
+
+test('a write whose answer got lost is a finished turn; one that failed says to check the draft', async (t) => {
+  t.after(() => { run.over = {}; });
+  const breaking = (isStored) => ({
+    doc: (path) => db.doc(path), collection: (path) => db.collection(path), batch: () => db.batch(),
+    runTransaction: async (job) => {
+      let isCommit = false;
+      const attempt = (tx) => job(new Proxy(tx, { get: (real, name) => { if (name === 'getAll') isCommit = true; return typeof real[name] === 'function' ? real[name].bind(real) : real[name]; } }));
+      const failed = new Error('no answer');
+      const result = await db.runTransaction(async (tx) => { const value = await attempt(tx); if (isCommit && !isStored) throw failed; return value; });
+      if (isCommit) throw failed;
+      return result;
+    },
+  });
+  run.over = { db: breaking(false) };
+  const failed = await run(t, asks(set('hero.title', 'Agent')), DONE);
+  assert.deepEqual([failed.status, failed.body.error, (await draft()).hero.title], [500, 'not-saved', 'Hi']);
+  assert.match(failed.body.message, /Check the draft/);
+  run.over = { db: breaking(true) };
+  const lost = await run(t, asks(set('hero.title', 'Agent')), DONE);
+  assert.deepEqual([lost.status, lost.body.changedPaths, (await draft()).hero.title], [200, ['hero.title'], 'Agent']);
+});
+
+test('without anything stored a model error stays an error', async (t) => {
+  const { status, body } = await run(t, asks(set('hero.title', 'Agent')), down);
+  assert.deepEqual([status, body.error], [502, 'provider-error']);
+  assert.deepEqual(await draft(), START);
+});
+
+/* ---------- more than one write in a turn ---------- */
+
+test('publish, undo, then another edit: undoing the turn takes back both of its edits', async () => {
+  await turn(set('hero.title', 'first'));
+  const id = await turn(set('hero.line', 'A'), ['publish', {}], ['undoLastChange', {}], set('projects.0.desc', 'B'));
+  assert.deepEqual((await draft()).hero, { title: 'Hi', line: 'A' });
+  assert.equal((await undo(id)).ok, true);
+  assert.deepEqual(await draft(), START);
+});
+
+/* ---------- what counts as undone ---------- */
+
+test('an undo that changes nothing keeps the snapshot, for when it can', async () => {
+  const id = await turn(set('hero.title', 'Agent'));
+  await change((c) => { c.hero.title = 'Owner'; });
+  for (const result of [await undo(id), await undo(), await revert(id, 'hero.title')]) {
+    assert.deepEqual([result.ok, result.error, result.left], [false, 'nothing-undone', ['hero › title']]);
+    assert.match(result.message, /^Nothing was changed\./);
+  }
+  assert.deepEqual(await snapshots(), [id]);
+  await change((c) => { c.hero.title = 'Agent'; });
+  assert.equal((await undo(id)).ok, true);
+  assert.deepEqual(await draft(), START);
+});
+
+test('old fields that are only tidied are no undone change, and are left alone', async () => {
+  const old = { hero: { title: 'Hi' }, projects: [{ id: 'p1', title: 'x', description: 'legacy' }], experience: [{ id: 'e', company: 'c', date: '2020 - 2021' }], expertise: [{ title: 'a' }] };
+  await store(old);
+  const id = await turn(set('hero.title', 'Agent'), set('projects.0.title', 'Agent'));
+  await change((c) => { c.hero.title = 'Owner'; c.projects[0].title = 'Owner'; });
+  assert.equal((await undo(id)).error, 'nothing-undone');
+  await change((c) => { c.hero.title = 'Agent'; });
+  assert.equal((await undo(id)).ok, true);
+  assert.deepEqual(await draft(), { ...old, projects: [{ ...old.projects[0], title: 'Owner' }] });
+});
+
+test('a list without IDs that both changed is left as it is, and named', async () => {
+  const cases = [
+    [{ about: { bio: ['one', 'two'] } }, set('about.bio.0', 'agent para'), (c) => { c.about.bio[0] = 'agent para, fixed'; }, 'about › bio'],
+    [{ projects: [project('p1', { tags: ['x', 'y'] })] }, set('projects.0.tags.0', 'agent'), (c) => { c.projects[0].tags[0] = 'mine'; }, 'projects › P1 › tags'],
+    [{ experience: [{ id: 'e1', company: 'C', roles: [{ name: 'R1', date: 'a' }, { name: 'R2', date: 'b' }] }] }, set('experience.0.roles.0.date', 'agent'), (c) => { c.experience[0].roles[0].name = 'Mine'; }, 'experience › C › roles'],
+    [{ about: { impact: [{ label: 'Now', html: 'a' }, { label: 'Then', html: 'b' }] } }, set('about.impact.0.html', 'agent'), (c) => { c.about.impact[0].html = 'agent, fixed'; }, 'about › impact › Now › html'],
+  ];
+  for (const [content, call, edit, place] of cases) {
+    await store(content);
+    const id = await turn(call);
+    await change(edit);
+    const now = await draft();
+    assert.deepEqual((await undo(id)).left, [place]);
+    assert.deepEqual(await draft(), now);
+  }
+});
+
+/* ---------- time ---------- */
+
+test('nothing is stored once the time of the turn is over', async (t) => {
+  const { session, use } = await open('late', { endsAt: Date.now() + 4e3 });
+  await use(...set('hero.title', 'Agent'));
+  assert.equal((await session.commit()).reason, 'out-of-time');
+  assert.equal((await use('publish')).error, 'out-of-time');
+  await turn(set('hero.line', 'earlier'));
+  assert.equal((await use('undoLastChange')).error, 'out-of-time');
+  assert.deepEqual([(await draft()).hero, await published()], [{ title: 'Hi', line: 'earlier' }, undefined]);
+
+  run.over = { endsAt: Date.now() + 5.3e3 };
+  t.after(() => { run.over = {}; });
+  const slow = async () => { await new Promise((r) => { setTimeout(r, 500); }); return asks(['setLimits', { botRatePerHour: 21 }]); };
+  const { status, body } = await run(t, slow, DONE);
+  assert.deepEqual([status, body.error], [504, 'out-of-time']);
+  assert.equal((await db.doc('config/settings').get()).exists, false);
 });

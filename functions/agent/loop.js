@@ -73,6 +73,56 @@ function withReviewItem(body, toolLog) {
   };
 }
 
+/* What tools did besides editing the draft in memory. It stays when the turn fails later. */
+const DONE_BY = {
+  publish: 'published the site',
+  undoLastChange: 'undid an earlier change',
+  setLimits: 'changed the limits',
+  setConsoleTheme: 'changed the look of the admin',
+  acceptInboxToQA: 'moved an inbox question into the answers',
+  applyInboxSuggestion: 'handled an inbox question',
+  dismissInboxQuestion: 'removed an inbox question',
+  purgeInboxJunk: 'cleaned up the inbox',
+  runInboxTriage: 'sorted the inbox',
+  clearAnalytics: 'cleared the analytics',
+  clearChatHistory: 'cleared the chat history',
+  createWorkflow: 'created a workflow',
+  updateWorkflow: 'changed a workflow',
+  draftProjectFromRepo: 'put a project draft into Review',
+  generateImage: 'made an image',
+  uploadAsset: 'uploaded a file',
+};
+const EDITS_ONLY = ['syncDraftFromPublished'];
+
+// -> [{ name, text }]
+function doneBesides(toolLog) {
+  const tools = new Set(ALL_TOOLS.filter((tool) => tool.sideEffect && !EDITS_ONLY.includes(tool.name)).map(({ name }) => name));
+  return toolLog.filter(({ name }) => tools.has(name)).flatMap(({ name, result }) => {
+    const text = DONE_BY[name] || `used ${name}`;
+    if (result && result.error === 'tool-failed') return [{ name, text: `${text} (it broke off, so check whether that is complete)` }];
+    return result && result.ok ? [{ name, text }] : [];
+  });
+}
+
+/* The answer of a turn that stopped after it had stored something. It is not an error, because
+   Retry would then do all of it again. */
+function stoppedReply({ why, done, stored, lost, isUnsure }) {
+  const sentence = (text) => `${text}${/[.!?]$/.test(text) ? '' : '.'}`;
+  const paths = (list) => list.map((p) => p.replace(/^\(sync-from-published\)$/, 'the copy of the published site')).join(', ');
+  return [
+    sentence(`The agent stopped early: ${why}`),
+    done.length ? `Before that it ${[...new Set(done.map(({ text }) => text))].join(', ')}.` : '',
+    stored.length ? `Stored in the draft: ${paths(stored)}.` : '',
+    lost.length ? `${isUnsure ? 'Perhaps not stored, so check the draft' : 'Not stored'}: ${paths(lost)}.` : '',
+    'If something is missing, ask only for that in a new message.',
+  ].filter(Boolean).join(' ');
+}
+
+const COMMIT_FAILED = {
+  'stale-precondition': { status: 409, error: 'stale-draft', message: 'Draft changed during the turn — retry.', why: 'The draft was changed during this turn.' },
+  'out-of-time': { status: 504, error: 'out-of-time', message: 'The time for this message ran out, so the site draft was not changed.', why: 'The time for this message ran out.' },
+};
+
 async function loadChatMeta(db, chatId) {
   const snap = await db.doc(`agent_chats/${chatId}`).get();
   return snap.exists ? (snap.data() || {}) : {};
@@ -158,7 +208,7 @@ async function runAgentTurn({
   const cid = chatId || 'default';
   const turnId = newId('turn');
   const turnStartedAt = Date.now();
-  const session = new DraftSession({ db, FieldValue, chatId: cid, turnId });
+  const session = new DraftSession({ db, FieldValue, chatId: cid, turnId, endsAt });
   await session.load();
 
   const outline = buildOutline(session.content);
@@ -193,8 +243,13 @@ async function runAgentTurn({
   const toolLog = [];
   let reply = '';
   let iter = 0;
+  let stopped = null; // { status, error, message, why } when the turn cannot go on
 
-  while (iter < MAX_TOOL_ITERS) {
+  while (iter < MAX_TOOL_ITERS && !stopped) {
+    if (session.isOutOfTime()) {
+      stopped = COMMIT_FAILED['out-of-time'];
+      break;
+    }
     iter++;
     let gen;
     try {
@@ -210,7 +265,8 @@ async function runAgentTurn({
       });
     } catch (e) {
       const msg = (e && e.message) ? String(e.message) : 'Provider request failed';
-      return { status: 502, body: withReviewItem({ error: 'provider-error', provider: providerId, message: msg }, toolLog) };
+      stopped = { status: 502, error: 'provider-error', message: msg, why: msg };
+      break;
     }
 
     reply = gen.text || reply;
@@ -235,6 +291,10 @@ async function runAgentTurn({
 
     const toolResults = [];
     for (const tc of calls) {
+      if (session.isOutOfTime()) {
+        stopped = COMMIT_FAILED['out-of-time'];
+        break;
+      }
       const toolDef = tools.find((t) => t.name === tc.name);
       let result;
       if (!toolDef) result = { ok: false, error: 'unknown-tool', name: tc.name };
@@ -245,13 +305,32 @@ async function runAgentTurn({
     messages.push(makeToolResultMessage(toolResults));
   }
 
-  if (iter >= MAX_TOOL_ITERS && toolLog.length) {
+  if (iter >= MAX_TOOL_ITERS && toolLog.length && !stopped) {
     reply = (reply ? reply + '\n\n' : '') + '(Turn stopped: tool iteration limit reached.)';
   }
 
-  const commitResult = await session.commit();
-  if (!commitResult.ok && commitResult.reason === 'stale-precondition') {
-    return { status: 409, body: withReviewItem({ error: 'stale-draft', message: 'Draft changed during the turn — retry.' }, toolLog) };
+  const done = doneBesides(toolLog);
+  // A project draft in Review is no reason to go on: drafting it again is refused while it waits.
+  const isUndone = !session.hasStored && done.every(({ name }) => name === 'draftProjectFromRepo');
+  const failWith = ({ status, error, message: text }) => ({ status, body: withReviewItem({ error, provider: providerId, message: text }, toolLog) });
+  if (stopped && isUndone) return failWith(stopped);
+
+  let commitResult;
+  let isUnsure = false;
+  try {
+    commitResult = await session.commit();
+  } catch (e) {
+    console.error('[agent/commit]', e && e.message);
+    isUnsure = true;
+    commitResult = { ok: false };
+    const why = `The draft could not be saved (${(e && e.message) || 'internal error'}).`;
+    stopped = stopped || { status: 500, error: 'not-saved', why, message: `${why} Check the draft before you press Retry: the change may be there already.` };
+  }
+  if (!commitResult.ok) stopped = stopped || COMMIT_FAILED[commitResult.reason];
+  if (stopped && isUndone) return failWith(stopped);
+  if (stopped) {
+    const lost = commitResult.ok ? [] : session.dropUnstored();
+    reply = stoppedReply({ why: stopped.why, done, stored: session.changedPaths, lost, isUnsure });
   }
   // The change is stored now. An error from here on would invite a second try, which would make
   // the change twice, so what cannot be recorded is only logged.
@@ -276,7 +355,7 @@ async function runAgentTurn({
     changedPaths: session.changedPaths,
     perPathUndo,
   }));
-  const quickReplies = inferQuickReplies({ reply, toolLog, outline });
+  const quickReplies = stopped ? [] : inferQuickReplies({ reply, toolLog, outline });
   const repliedAt = Date.now();
   const durationMs = repliedAt - turnStartedAt;
   const turnMeta = {
@@ -289,6 +368,7 @@ async function runAgentTurn({
     durationMs,
     repliedAt,
     bounded: iter >= MAX_TOOL_ITERS,
+    ...(stopped ? { stoppedEarly: true } : {}),
     ...(quickReplies.length ? { quickReplies } : {}),
   };
   const newMessages = [
@@ -318,6 +398,7 @@ async function runAgentTurn({
       perPathUndo,
       reviewLinks: session.changedPaths.slice(0, 10).map((p) => ({ path: p })),
       bounded: iter >= MAX_TOOL_ITERS,
+      ...(stopped ? { stoppedEarly: true } : {}),
       durationMs,
       repliedAt,
       providerSwitched: providerChanged,

@@ -3,20 +3,19 @@ const assert = require('node:assert/strict');
 const { requestIdForRetry } = require('../../public/admin/agent-logic');
 const { isRequestId } = require('../../functions/agent/requests');
 
-const retry = (code) => requestIdForRetry('first', code, () => 'fresh');
+const retry = (isFinal) => requestIdForRetry('first', isFinal, () => 'fresh');
 
 test('a retry without a certain answer asks for the first turn again', () => {
-  for (const code of ['connection-lost', 'unreachable', 'still-working', 'not-signed-in', 'bad-response', 'http-200', 'http-502', 'http-504', undefined]) {
-    assert.equal(retry(code), 'first', code);
-  }
+  // Whatever the error is called: a 403 or a failed read says nothing about the turn.
+  for (const isFinal of [undefined, false, null]) assert.equal(retry(isFinal), 'first');
 });
 
-test('a retry after an error of the server really runs again', () => {
-  for (const code of ['provider-error', 'stale-draft', 'daily-cap', 'interrupted', 'internal', 'no-config']) assert.equal(retry(code), 'fresh', code);
+test('a retry after the turn itself ended really runs again', () => {
+  assert.equal(retry(true), 'fresh');
 });
 
 test('a message without an ID gets one', () => {
-  assert.equal(requestIdForRetry(undefined, 'unreachable', () => 'fresh'), 'fresh');
+  assert.equal(requestIdForRetry(undefined, undefined, () => 'fresh'), 'fresh');
 });
 
 test('what the browser makes is a valid request ID', () => {

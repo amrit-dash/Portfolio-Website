@@ -6,7 +6,10 @@
 
    state: 'running' until the turn ends, 'done' with its answer in `result`, 'cleared' when the
    chat was cleared since. A record that is still 'running' after its time is one that was cut
-   off. None of them ever runs again. */
+   off. None of them ever runs again.
+
+   `isFinal` in an answer says that the turn is over, so that Retry may start a new one. Every
+   other error is only about this request. */
 
 const crypto = require('node:crypto');
 const { stripKeyFields } = require('./audit');
@@ -16,6 +19,7 @@ const KEEP_MS = 7 * 24 * 3600e3; // long enough for a tab that was left open
 const POLL_MS = 2000;
 const STOP_EARLY_MS = 15e3; // so that a waiting call can still answer
 const GRACE_MS = 5e3; // clocks differ, and the last write takes a moment
+const READ_MS = 10e3;
 const REMOVE_MAX = 20;
 const CLEAR_MAX = 300;
 const MAX_REPLY = 20e3;
@@ -23,6 +27,8 @@ const MAX_REPLY = 20e3;
 const isRequestId = (id) => typeof id === 'string' && /^[\w-]{16,64}$/.test(id);
 const requestsOf = (db) => db.collection('agent_requests');
 const failure = (status, error, message) => ({ status, body: { error, message } });
+
+const asFinal = ({ status, body }) => ({ status, body: { ...body, isFinal: true } });
 
 const interrupted = () => failure(409, 'interrupted', 'The agent was cut off before it finished this message. The draft may already have the change, so check it before you send the message again.');
 const cleared = () => failure(409, 'cleared', 'This message was already answered, and the chat was cleared since. It was not run again.');
@@ -54,12 +60,29 @@ async function removeOld(db, now) {
   await Promise.all(docs.map(({ ref }) => ref.delete()));
 }
 
+// -> the snapshot, or null when it could not be read in time
+async function tryRead(ref) {
+  let timer;
+  const tooSlow = new Promise((resolve, reject) => { timer = setTimeout(reject, READ_MS, new Error('no answer in time')); });
+  try {
+    return await Promise.race([ref.get(), tooSlow]);
+  } catch (e) {
+    console.error('[agent/requests] read', e && e.message);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function waitForFirst(ref, { endsAt, now, sleep }) {
   for (;;) {
-    const record = (await ref.get()).data();
-    if (record && record.state === 'done') return unpack(record.result);
-    if (record && record.state === 'cleared') return cleared();
-    if (!record || now() >= record.endsAt.toMillis() + GRACE_MS) return interrupted();
+    const snap = await tryRead(ref);
+    if (snap) { // a failed read says nothing about the turn, so the wait goes on
+      const record = snap.data();
+      if (record && record.state === 'done') return asFinal(unpack(record.result));
+      if (record && record.state === 'cleared') return asFinal(cleared());
+      if (!record || now() >= record.endsAt.toMillis() + GRACE_MS) return asFinal(interrupted());
+    }
     if (now() + POLL_MS >= endsAt - STOP_EARLY_MS) return stillWorking();
     await sleep(POLL_MS);
   }
@@ -97,7 +120,7 @@ async function runOnce({
     console.error('[agent/requests] answer not stored', e && e.message);
   }
   await cleaning;
-  return result;
+  return asFinal(result);
 }
 
 /* Drops the stored answers of a chat. The records stay, or a request that arrives late would

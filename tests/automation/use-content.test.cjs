@@ -753,6 +753,13 @@ test('a dropped agent request says what is known, by how long it took', async ()
   assert.match(early.message, /press Retry.*does not run twice/);
 });
 
+test('only the server can mark an answer as the end of the turn', async () => {
+  const admin = await openAdmin();
+  const answer = (status, body) => { admin.fetch = async () => ({ ok: status < 400, status, text: async () => JSON.stringify(body) }); return admin.Store.agentTurn({ message: 'go', requestId: 'id-1' }); };
+  assert.equal((await answer(502, { error: 'provider-error', message: 'Down', isFinal: true })).isFinal, true);
+  for (const [status, error] of [[403, 'forbidden'], [500, 'internal'], [202, 'still-working']]) assert.equal((await answer(status, { error })).isFinal, undefined);
+});
+
 test('a message carries its request ID, and Undo names the turn', async () => {
   const admin = await openAdmin();
   const sent = [];

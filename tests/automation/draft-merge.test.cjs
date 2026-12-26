@@ -165,6 +165,33 @@ test('undoing: a later order stays and is reported', () => {
   assert.deepEqual(told, [{ kind: 'both', path: [] }]);
 });
 
+test('undoing: a text the owner corrected since is not joined by the original', () => {
+  const p = (text) => ({ text });
+  for (const [after, before, now] of [
+    [['agent para', 'two'], ['one', 'two'], ['agent para, fixed', 'two']],
+    [[p('agent'), p('two')], [p('one'), p('two')], [p('agent, fixed'), p('two')]],
+    [[{ id: 'i', ...p('agent') }], [p('one')], [{ id: 'i', ...p('agent, fixed') }]],
+    [['agent para', 'two'], ['one', 'two'], ['two']], // deleted since
+    [[social('New', 'agent')], [social('Old')], [social('New', 'agent'), social('Old', 'mine')]], // the same label again
+  ]) {
+    const told = [];
+    assert.deepEqual(undo({ list: after }, { list: before }, { list: now }, told).list, now);
+    assert.deepEqual(told, [{ kind: 'both', path: ['list'] }]);
+  }
+});
+
+test('undoing: an added text the owner rewrote stays and is reported, the rest is undone', () => {
+  const told = [];
+  assert.deepEqual(undo({ list: ['one', 'agent'] }, { list: ['one'] }, { list: ['one', 'agent, fixed'] }, told), { list: ['one', 'agent, fixed'] });
+  assert.deepEqual(told, [{ kind: 'both', path: ['list'] }]);
+});
+
+test('undoing: a text rewritten by the agent only, beside an edit of the owner, goes back', () => {
+  const told = [];
+  assert.deepEqual(undo(['agent', 'two'], ['one', 'two'], ['agent', 'two, mine', 'three'], told).sort(), ['one', 'three', 'two, mine']);
+  assert.deepEqual(told, []);
+});
+
 test('the copy for the functions is the same file', () => {
   const read = (file) => require('node:fs').readFileSync(require('node:path').join(__dirname, '../..', file), 'utf8');
   assert.equal(read('functions/draft-merge.js'), read('public/admin/draft-merge.js'));
