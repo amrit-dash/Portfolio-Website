@@ -412,6 +412,22 @@ test('while GitHub cannot confirm a project link, nothing new is proposed', asyn
   assert.equal((await run()).outcome, 'already-project');
 });
 
+test('a repository handled before gets its earlier result without looking up links', async () => {
+  await run();
+  await site({ draft: [linked('octo/other')] });
+  world.repos['octo/other'] = githubError('github-unavailable', 'x');
+  world.asked = [];
+  for (const [status, outcome] of [['pending', 'known'], ['rejected', 'rejected-before'], ['approved', 'known']]) {
+    await decide(status);
+    assert.deepEqual(await run(), { outcome, itemId: 'repo_42', projectId: null }, status);
+  }
+  assert.deepEqual(world.asked, []);
+  // Bringing it back, or another repository, still needs the answer.
+  await assert.rejects(run({ force: true }), { code: 'github-unavailable' });
+  await assert.rejects(run({ repo: repo({ repoId: 43, fullName: 'octo/two', name: 'two' }) }), { code: 'github-unavailable' });
+  assert.equal(await count('review_items'), 1);
+});
+
 test('an exact match needs no other link, and a permanent refusal is remembered', async () => {
   await site({ draft: [linked('octo/other'), linked('octo/demo', { id: 'mine' })] });
   world.repos['octo/other'] = githubError('github-unavailable', 'x');

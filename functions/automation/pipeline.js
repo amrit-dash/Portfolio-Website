@@ -36,21 +36,30 @@ async function resolveSiteLinks(deps, { repo, client }) {
   return createLedger(deps).resolveLinks({ projects: all, client, repo });
 }
 
-// -> { onSite: { projectId } } when the repository is a project already, else { target }:
-// the project it probably is, or null. `unresolved` are links GitHub did not answer for.
-// One of them could be this repository, so then only an exact match counts.
-function locate({ site, repo, entry, unresolved }) {
-  const match = (projects) => matchRepo({ repo, projects, names: entry ? entry.names : [] });
-  const exact = match(site.all);
-  if (exact.match === 'exact') return { onSite: { projectId: exact.projectId } };
-  if (unresolved.length) {
+const matchIn = ({ projects, repo, entry }) => matchRepo({ repo, projects, names: entry ? entry.names : [] });
+
+// -> { projectId } when the repository is one of these projects already, else null
+function exactMatch(found) {
+  const { match, projectId } = matchIn(found);
+  return match === 'exact' ? { projectId } : null;
+}
+
+// `names` are links GitHub did not answer for just now. One of them could be the
+// repository at hand, so without an exact match nothing is decided.
+function requireConfirmed(names) {
+  if (names.length) {
     throw githubError('github-unavailable', 'GitHub could not confirm where a project link leads. Try again later.');
   }
+}
+
+// -> the project this repository probably is, or null
+function probableMatch({ site, repo, entry }) {
+  const match = (projects) => matchIn({ projects, repo, entry });
   const found = match(site.editable);
-  if (found.match === 'none') return { target: null };
+  if (found.match === 'none') return null;
   // Looked up by its match, because an old project may have no ID.
   const isFound = (one) => one.match === found.match && one.reason === found.reason;
-  return { target: site.editable.find((project) => isFound(match([project]))) };
+  return site.editable.find((project) => isFound(match([project])));
 }
 
 const isStillApplied = (item, site) => !!item && item.status === 'approved' && !!item.applied
@@ -69,7 +78,8 @@ function earlierResult({ entry, item, site, itemId, changeKey, force }) {
 }
 
 // Drafts a claimed repository and saves the item. If that fails, or the repository became a
-// project meanwhile, the claim is released and the images stored here are deleted. `previous` is the item being replaced, if any.
+// project meanwhile, the claim is released and the images stored here are deleted.
+// `previous` is the item being replaced, if any.
 async function draftClaimed(deps, {
   claimId, previous, itemId, repo, client, site, target, changeKey, relationship, workflowId,
   guidance, maxImages, deadline, acceptFields,
@@ -132,8 +142,9 @@ async function draftClaimed(deps, {
       const stored = (await tx.get(itemRef)).data();
       const current = await loadSite(tx, db);
       if (!entry) throw busy('Another call took over this repository. Try again.');
-      const located = changeKey ? {} : locate({ site: current, repo, entry, unresolved });
-      if (located.onSite) return located.onSite;
+      const found = changeKey ? null : exactMatch({ projects: current.all, repo, entry });
+      if (found) return found;
+      requireConfirmed(unresolved);
       if (statusOf(stored) !== statusOf(previous) || isStillApplied(stored, current)) {
         throw busy('This item was decided while it was being drafted.');
       }
@@ -201,18 +212,33 @@ async function processRepo(deps, {
   if (!repo || repo.private !== false) throw githubError('github-not-found', 'That repository is not public.');
   const changeKey = change ? change.changeKey : null;
   const itemId = `repo_${repo.repoId}${changeKey ? `_${changeKey}` : ''}`;
-  const unresolved = change ? [] : await resolveSiteLinks(deps, { repo, client });
+  const ledger = createLedger(deps);
+  const itemRef = itemRefFor(deps, itemId);
 
-  const check = async (entry, item, tx) => {
-    const site = await loadSite(tx, deps.db);
-    const { onSite, target } = change
-      ? { target: site.editable.find((p) => p.id === change.projectId) }
-      : locate({ site, repo, entry, unresolved });
-    if (onSite) return { refused: result('already-project', onSite) };
+  // -> { refused } when there is nothing to draft, else { site, target }
+  const look = ({ entry, item, site }) => {
+    const target = change && site.editable.find((p) => p.id === change.projectId);
     if (change && !target) return { refused: result('known') };
+    const onSite = change ? null : exactMatch({ projects: site.all, repo, entry });
+    if (onSite) return { refused: result('already-project', onSite) };
     return { refused: earlierResult({ entry, item, site, itemId, changeKey, force }), site, target };
   };
-  const claim = await createLedger(deps).claim({ repoId: repo.repoId, itemRef: itemRefFor(deps, itemId), check });
+
+  // What was handled before needs no answer from GitHub about other projects' links.
+  const handled = change || force ? null : await ledger.getEntry(repo.repoId);
+  if (handled) {
+    const { refused } = look({ entry: handled, item: (await itemRef.get()).data(), site: await loadSite(deps.db, deps.db) });
+    if (refused) return refused;
+  }
+
+  const unresolved = change ? [] : await resolveSiteLinks(deps, { repo, client });
+  const check = async (entry, item, tx) => {
+    const found = look({ entry, item, site: await loadSite(tx, deps.db) });
+    if (found.refused || change) return found;
+    requireConfirmed(unresolved);
+    return { ...found, target: probableMatch({ site: found.site, repo, entry }) };
+  };
+  const claim = await ledger.claim({ repoId: repo.repoId, itemRef, check });
   if (claim.refused) return claim.refused;
   if (claim.inProgress) return { ...result('known'), inProgress: true };
   return draftClaimed(deps, {
@@ -252,8 +278,10 @@ async function draftAgain(deps, { id, client = publicClient(deps), deadline }) {
   const check = async (entry, current, tx) => {
     checkOpen(current);
     const site = await loadSite(tx, deps.db);
-    const { onSite } = current.changeKey ? {} : locate({ site, repo, entry, unresolved });
-    return onSite ? { refused: result('already-project', { itemId: id, ...onSite }) } : { site };
+    const onSite = current.changeKey ? null : exactMatch({ projects: site.all, repo, entry });
+    if (onSite) return { refused: result('already-project', { itemId: id, ...onSite }) };
+    requireConfirmed(unresolved);
+    return { site };
   };
   const claim = await createLedger(deps).claim({ repoId: repo.repoId, itemRef, check });
   if (claim.refused) return claim.refused;
