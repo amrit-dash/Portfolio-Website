@@ -59,7 +59,8 @@ function exactMatch(found) {
 // repository at hand, so without an exact match nothing is decided.
 function requireConfirmed(names) {
   if (names.length) {
-    throw githubError('github-unavailable', 'GitHub could not confirm where a project link leads. Try again later.');
+    // Marked, because it is no problem of the repository at hand: it stops every new one.
+    throw githubError('github-unavailable', 'GitHub could not confirm where a project link leads. Try again later.', { isProjectLink: true });
   }
 }
 

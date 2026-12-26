@@ -14,6 +14,7 @@ const KEEP_RUNS_MS = 90 * DAY;
 const MAX_WORKFLOWS = 20; // the ready-made ones included
 const DELETE_BATCH = 400;
 const ALREADY_EXISTS = 6; // gRPC status
+const CUT_OFF = 'This run was cut off before it was done.';
 const NEVER_RUN = { nextRunAt: null, leaseUntil: null, leaseId: null, lastRun: null };
 
 const fail = (code, message, details) => Object.assign(new Error(message), { code, details });
@@ -118,7 +119,9 @@ function followingRun(deps, { enabled, schedule }) {
   }
 }
 
-// Takes the lease and opens the entry in the log.
+// Takes the lease and opens the entry in the log. A run that still held the lease after it
+// had ended was cut off. Its entry is closed as failed, and the workflow shows that until
+// this run is done.
 // -> { runId, workflow } where workflow is null when the stored one is not valid;
 //    or null when a scheduled run is not needed any more
 function startRun(deps, { id, trigger, blank }) {
@@ -129,7 +132,13 @@ function startRun(deps, { id, trigger, blank }) {
     if (trigger === 'schedule' && !(stored && isDue(deps, stored) && !isRunning(deps, stored))) return null;
     if (!stored) throw notFound();
     if (isRunning(deps, stored)) throw alreadyRunning();
+    const oldRef = stored.leaseId ? runs(deps).doc(stored.leaseId) : null;
+    const old = oldRef && (await tx.get(oldRef)).data();
+    const isCutOff = !!old && old.finishedAt === null;
+    const at = deps.now();
+    if (isCutOff) tx.update(oldRef, { finishedAt: at, ok: false, summary: CUT_OFF });
     tx.update(ref, {
+      ...(isCutOff ? { lastRun: { runId: oldRef.id, at, ok: false, summary: CUT_OFF } } : {}),
       leaseId: runRef.id,
       leaseUntil: new Date(deps.now().getTime() + LEASE_MS),
       nextRunAt: followingRun(deps, stored),

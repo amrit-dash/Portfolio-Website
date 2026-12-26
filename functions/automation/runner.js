@@ -3,17 +3,18 @@
 //
 // A run, as stored in workflow_runs/{runId}:
 //   { workflowId, trigger: 'schedule'|'manual', startedAt, finishedAt, ok, found, known, created,
-//     failed: [{ repo, message }], left, stoppedBy: null|'limit'|'time'|'cap'|'rate-limit'|'auth'|'github', summary }
+//     failed: [{ repo, message }], left, stoppedBy: null|'limit'|'time'|'cap'|'rate-limit'|'auth'|'github'|'error', summary }
 // found = known + created + failed + left. Messages and summaries are written here; they
 // hold names of repositories and accounts, but never text from GitHub, a model or an error.
 
 const { createAccounts } = require('./accounts');
-const { createLedger } = require('./ledger');
+const { createLedger, isPermanent } = require('./ledger');
 const { processRepo } = require('./pipeline');
 const { labelOf } = require('./error-label');
 const store = require('./workflow-store');
 
 const MAX_CREATED = 10;
+const MAX_IN_A_ROW = 3; // repositories that fail for a reason that may be a general one
 // One repository can take a minute of images and three of model time, and the function
 // ends after nine. All workflows of one function call share this time.
 const STOP_STARTING_MS = 240e3;
@@ -30,35 +31,67 @@ function logError(deps, what, error) {
 }
 
 /* ---------- accounts ---------- */
-// account: { id, login, kind, client|null, problem: null|'missing'|'signed-out'|'limited'|'unreadable' }
+// account: { id, login, kind, client|null, isLimited, problem }. `problem` is null or
+//   'missing'         not connected
+//   'signed-out'      needs a new sign-in
+//   'refused'         GitHub refuses it although the sign-in was renewed
+//   'not-configured'  cannot be renewed without the right client ID
+//   'limited', 'unreadable'  its repositories could not all be listed
+
+const UNUSABLE = ['missing', 'signed-out', 'refused', 'not-configured'];
 
 async function chosenAccounts({ deps }, wanted) {
   const { docs } = await deps.db.collection('github_accounts').get();
-  const connected = docs.map((doc) => ({ id: doc.id, login: doc.data().login || doc.id, kind: doc.data().kind, client: null, problem: null }));
+  const connected = docs.map((doc) => ({
+    id: doc.id, login: doc.data().login || doc.id, kind: doc.data().kind, client: null, isLimited: false, problem: null,
+  }));
   if (wanted === 'all' || !connected.length) return connected;
   return wanted.map((id) => connected.find((account) => account.id === id) || { id, login: id, problem: 'missing' });
 }
 
-// Runs `work(client)`. A refused sign-in is tried once more with a fresh client, because a
-// token renewed elsewhere ends the old one. Refused again, the account needs a new sign-in.
+// GitHub limits a token, and everything unsigned together: watched accounts share that.
+function markLimited(run, limited) {
+  for (const account of run.chosen) {
+    if (account === limited || (account.kind !== 'signed-in' && limited.kind !== 'signed-in')) account.isLimited = true;
+  }
+}
+
+// Runs `work(client)`. A refused sign-in is tried once more with a renewed one. Notes on the
+// account when it cannot be used any more, or not before the limit of its client ends.
 async function withClient(run, account, work) {
-  const attempt = async () => {
-    account.client = account.client || await run.accounts.clientFor(account.id);
+  const { accounts, deps } = run;
+  const attempt = async (refused) => {
+    try {
+      account.client = account.client || await accounts.clientFor(account.id, { refused });
+    } catch (error) {
+      if (hasCode(error, 'github-not-found')) account.problem = 'missing'; // disconnected meanwhile
+      throw error;
+    }
     return work(account.client);
   };
   try {
-    return await attempt();
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!hasCode(error, 'github-auth')) throw error;
+      const refused = account.client;
+      account.client = null;
+      return await attempt(refused);
+    }
   } catch (error) {
-    if (!hasCode(error, 'github-auth')) throw error;
-  }
-  account.client = null;
-  try {
-    return await attempt();
-  } catch (error) {
+    if (hasCode(error, 'github-rate-limit')) markLimited(run, account);
+    if (hasCode(error, 'github-not-configured')) {
+      account.problem = 'not-configured';
+      logError(deps, `renewing the sign-in of ${account.id}`, error);
+    }
     if (hasCode(error, 'github-auth')) {
-      account.problem = 'signed-out';
-      await run.accounts.requireSignIn(account.id, account.client)
-        .catch((e) => logError(run.deps, 'marking an account for a new sign-in', e));
+      let isSignedOut = false;
+      try {
+        isSignedOut = await accounts.requireSignIn(account.id, account.client);
+      } catch (e) {
+        logError(deps, 'marking an account for a new sign-in', e);
+      }
+      account.problem = isSignedOut ? 'signed-out' : 'refused';
     }
     throw error;
   }
@@ -84,6 +117,10 @@ async function findRepos(run, params) {
     if (isTimeUp(run)) {
       run.stoppedBy = 'time';
       break;
+    }
+    if (account.isLimited) {
+      account.problem = 'limited';
+      continue;
     }
     try {
       // The relationship settings are about signed-in accounts. Watching one means all it owns.
@@ -114,31 +151,48 @@ const FIND = { 'github.findRepos': findRepos };
 
 /* ---------- drafting ---------- */
 
-// Whether an organisation's repository has commits by this account. A refusal is about
-// that repository alone, while no answer at all is a problem with GitHub.
-async function hasOwnCommits(client, repo, login) {
-  try {
-    return await client.hasCommitsBy(repo.fullName, login);
-  } catch (error) {
-    if (hasCode(error, 'github-unavailable') && error.status) {
-      throw Object.assign(new Error('The commits could not be read.'), { code: 'commits-unreadable' });
-    }
-    throw error;
-  }
+// The same `deps`, except that a turn of the daily limit which never reached the model, as
+// GitHub failed first, is used for the next attempt. Inherited, so that `bucket` stays lazy.
+function sharingTurns(deps) {
+  let hasTurn = false;
+  const own = {
+    async checkCap() {
+      if (hasTurn) return { ok: true };
+      const cap = await deps.checkCap();
+      hasTurn = cap.ok;
+      return cap;
+    },
+    generateDraft(prompt) {
+      hasTurn = false;
+      return deps.generateDraft(prompt);
+    },
+  };
+  return Object.assign(Object.create(deps), own);
 }
 
-// Tries the accounts a repository was found through, the closest first.
-// -> a result of processRepo, or { outcome: 'not-own'|'signed-out' }
+const isOutage = (error) => hasCode(error, 'github-unavailable') && !isPermanent(error);
+
+// Tries the accounts a repository was found through, the closest first: one can be limited,
+// or refused by the organisation, where another is not.
+// -> a result of processRepo, or { outcome: 'not-own'|'left'|'time' } or { outcome: 'failed', error }
 async function draft(run, { repo, sources, change }) {
   const { deps, began, params } = run;
-  let outcome = 'not-own';
+  const refusals = [];
+  let isLimited = false;
+  let isSkipped = false;
   for (const { account, relationship } of sources) {
+    if (account.isLimited || UNUSABLE.includes(account.problem)) {
+      isLimited = isLimited || account.isLimited;
+      isSkipped = true;
+      continue;
+    }
     try {
-      if (account.problem === 'signed-out') throw Object.assign(new Error('signed out'), { code: 'github-auth' });
       const result = await withClient(run, account, async (client) => {
-        if (relationship === 'organization_member' && !await hasOwnCommits(client, repo, account.login)) return null;
+        if (relationship === 'organization_member' && !await client.hasCommitsBy(repo.fullName, account.login)) return null;
+        // Another attempt may have taken minutes.
+        if (isTimeUp(run)) return { outcome: 'time' };
         const now = deps.now().getTime();
-        return processRepo(deps, {
+        return processRepo(run.draftDeps, {
           repo, relationship, change, client,
           workflowId: run.workflowId,
           guidance: params['ai.draftProject'].guidance,
@@ -148,45 +202,70 @@ async function draft(run, { repo, sources, change }) {
       });
       if (result) return result;
     } catch (error) {
-      if (!hasCode(error, 'github-auth')) throw error;
-      outcome = 'signed-out';
+      if (error && error.isProjectLink) throw error;
+      if (account.isLimited || UNUSABLE.includes(account.problem)) {
+        isLimited = isLimited || account.isLimited;
+        isSkipped = true;
+      } else if (hasCode(error, 'github-unavailable') || hasCode(error, 'github-not-found')) {
+        refusals.push(error);
+      } else {
+        throw error;
+      }
     }
   }
-  return { outcome };
+  // A refusal is an answer, so it says nothing about an outage.
+  if (refusals.length && refusals.every(isOutage)) run.outages += 1;
+  if (isLimited) {
+    run.isLimited = true;
+    return { outcome: 'left' };
+  }
+  if (refusals.length) return { outcome: 'failed', error: refusals[0] };
+  return { outcome: isSkipped ? 'left' : 'not-own' };
 }
 
-const STOPPING = { 'github-rate-limit': 'rate-limit', 'github-unavailable': 'github' };
 const FAILED = {
+  'github-unavailable': 'GitHub refused or failed to answer questions about this repository. The next run tries it again.',
   'github-not-found': 'This repository is not public any more.',
   'review-busy': 'This repository was drafted or decided elsewhere at the same time.',
-  'commits-unreadable': 'GitHub did not say whether this repository has commits by you.',
 };
 
+function addFailure(run, { repo }, error) {
+  const isExpected = Object.hasOwn(FAILED, error && error.code);
+  if (!isExpected) logError(run.deps, `repository ${repo.repoId}`, error);
+  run.crashes = isExpected ? 0 : run.crashes + 1;
+  run.failed.push({
+    repo: repo.fullName,
+    message: isExpected ? FAILED[error.code] : 'Something went wrong with this repository. The next run tries it again.',
+  });
+}
+
+// -> why no further repository is started, or null
 async function draftAll(run, candidates) {
   for (const candidate of candidates) {
-    if (run.created >= MAX_CREATED) run.stoppedBy = 'limit';
-    else if (isTimeUp(run)) run.stoppedBy = 'time';
-    if (run.stoppedBy) return;
+    if (run.created >= MAX_CREATED) return 'limit';
+    if (isTimeUp(run)) return 'time';
     try {
-      const { outcome } = await draft(run, candidate);
-      if (outcome === 'cap') run.stoppedBy = 'cap';
-      else if (outcome === 'created') run.created += 1;
-      else if (outcome === 'not-own') run.found -= 1;
-      else if (outcome !== 'signed-out') run.known += 1;
-    } catch (error) {
-      const code = error && error.code;
-      if (Object.hasOwn(STOPPING, code)) {
-        run.stoppedBy = STOPPING[code];
-        return;
+      const { outcome, error } = await draft(run, candidate);
+      if (outcome === 'cap' || outcome === 'time') return outcome;
+      if (outcome === 'failed') {
+        addFailure(run, candidate, error);
+      } else if (outcome !== 'left') {
+        if (outcome === 'created') run.created += 1;
+        else if (outcome === 'not-own') run.found -= 1;
+        else run.known += 1;
+        run.crashes = 0;
+        // What was known may not have needed GitHub.
+        if (outcome === 'created' || outcome === 'not-own') run.outages = 0;
       }
-      const isExpected = Object.hasOwn(FAILED, code);
-      if (!isExpected) logError(run.deps, `repository ${candidate.repo.repoId}`, error);
-      run.failed.push({
-        repo: candidate.repo.fullName,
-        message: isExpected ? FAILED[code] : 'Something went wrong with this repository. The next run tries it again.',
-      });
+    } catch (error) {
+      if (error && error.isProjectLink) return 'github';
+      if (hasCode(error, 'review-busy')) run.outages = 0;
+      addFailure(run, candidate, error);
     }
+    if (run.outages >= MAX_IN_A_ROW) return 'github';
+    if (run.crashes >= MAX_IN_A_ROW) return 'error';
   }
+  return null;
 }
 
 /* ---------- a run ---------- */
@@ -198,6 +277,7 @@ async function work(run, workflow) {
   if (!Object.hasOwn(FIND, find.type)) return 'This kind of workflow is not available yet.';
   run.params = Object.fromEntries(workflow.steps.map(({ type, params }) => [type, params]));
   run.accounts = createAccounts(run.deps);
+  run.draftDeps = sharingTurns(run.deps);
   const { problem, candidates } = await FIND[find.type](run, find.params);
   if (problem) return problem;
 
@@ -207,7 +287,8 @@ async function work(run, workflow) {
   // change, processRepo looks at the change instead.
   const entries = await Promise.all(candidates.map(({ repo, change }) => (change ? null : getEntry(repo.repoId))));
   run.known = entries.filter(Boolean).length;
-  await draftAll(run, candidates.filter((_, i) => !entries[i]));
+  const reason = await draftAll(run, candidates.filter((_, i) => !entries[i]));
+  run.stoppedBy = reason || run.stoppedBy || (run.isLimited ? 'rate-limit' : null);
   return null;
 }
 
@@ -216,8 +297,8 @@ const countLeft = ({ found, known, created, failed }) => found - known - created
 const STOPPED = {
   time: 'the time for one run was up',
   cap: 'the daily AI limit was reached',
-  'rate-limit': 'GitHub is limiting requests',
   github: 'GitHub could not be reached or could not confirm a project link',
+  error: 'three repositories in a row failed unexpectedly',
 };
 
 function listed(names) {
@@ -236,11 +317,14 @@ function summarise(run) {
   };
   const parts = [
     STOPPED[stoppedBy],
+    run.isLimited ? 'GitHub is limiting requests' : null,
     failed.length ? `${failed.length} could not be handled` : null,
     left ? `${left} ${left === 1 ? 'is' : 'are'} left for the next run` : null,
     named('signed-out', (names, one) => `${names} ${one ? 'needs' : 'need'} a new sign-in`),
+    named('refused', (names) => `GitHub did not accept the sign-in of ${names}`),
+    named('not-configured', (names) => `the sign-in of ${names} cannot be renewed, because the GitHub app is not set up correctly`),
     named('missing', (names, one) => `${names} ${one ? 'is' : 'are'} not connected`),
-    named('limited', (names) => `GitHub is limiting requests for ${names}`),
+    run.isLimited ? null : named('limited', (names) => `GitHub is limiting requests for ${names}`),
     named('unreadable', (names) => `the repositories of ${names} could not be read`),
   ].filter(Boolean);
   let start = parts.length ? 'Nothing was added to Review' : 'Nothing new to add to Review';
@@ -253,7 +337,7 @@ function summarise(run) {
 function accountsStop({ chosen }) {
   if (!chosen.length || !chosen.every(({ problem }) => problem)) return null;
   const has = (problem) => chosen.some((account) => account.problem === problem);
-  if (has('signed-out')) return 'auth';
+  if (has('signed-out') || has('refused')) return 'auth';
   if (has('limited')) return 'rate-limit';
   return has('unreadable') ? 'github' : null;
 }
@@ -270,7 +354,7 @@ async function runWorkflow(deps, { id, trigger, began = deps.now() }) {
   if (!started) return null;
   const { runId, workflow } = started;
 
-  const run = { deps, began, workflowId: id, chosen: [], ...numbers };
+  const run = { deps, began, workflowId: id, chosen: [], isLimited: false, outages: 0, crashes: 0, ...numbers };
   let problem;
   try {
     problem = await work(run, workflow);
@@ -286,7 +370,8 @@ async function runWorkflow(deps, { id, trigger, began = deps.now() }) {
     startedAt,
     finishedAt: deps.now(),
     // One failed repository is no failed run: it is listed, and tried again next time.
-    ok: !problem && !['rate-limit', 'github', 'auth'].includes(stoppedBy) && !run.chosen.some((account) => account.problem),
+    ok: !problem && !run.isLimited && !['rate-limit', 'github', 'auth', 'error'].includes(stoppedBy)
+      && !run.chosen.some((account) => account.problem),
     found: run.found,
     known: run.known,
     created: run.created,

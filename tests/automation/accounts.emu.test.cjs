@@ -348,3 +348,68 @@ test('a rate limit reaches the caller with its reset time', async () => {
   assert.equal(res.body.error, 'github-rate-limit');
   assert.equal(res.body.resetAt, new Date(1798300000e3).toISOString());
 });
+
+/* ---------- a client GitHub refused ---------- */
+
+test('a refused token is renewed although it has time left, by one caller only', async () => {
+  await seed();
+  const gh = fakeGithub({ ...LANGS, [TOKEN]: [async () => { await new Promise((r) => setTimeout(r, 300)); return expiring(2); }] });
+  const callers = [1, 2].map(() => createAccounts(deps(gh.fetchImpl)));
+  const refused = await Promise.all(callers.map((accounts) => accounts.clientFor('octo')));
+  const fresh = await Promise.all(callers.map((accounts, i) => accounts.clientFor('octo', { refused: refused[i] })));
+  assert.deepEqual(gh.calls.map((c) => c.form.refresh_token), ['REFRESH-1']);
+  for (const client of fresh) assert.equal(await bearer(gh, client), 'Bearer ACCESS-2');
+  // Somebody who is refused later finds the new pair.
+  assert.equal(await bearer(gh, await callers[0].clientFor('octo', { refused: refused[0] })), 'Bearer ACCESS-2');
+  assert.equal(gh.calls.filter((c) => c.form).length, 1);
+});
+
+test('only a refused renewal asks for a new sign-in; an outage does not', async () => {
+  for (const [answer, code, status] of [
+    [reply({}, { status: 503 }), 'github-unavailable', 'ok'],
+    [reply({ error: 'bad_refresh_token' }), 'github-auth', 'reconnect'],
+  ]) {
+    await seed();
+    const accounts = createAccounts(deps(fakeGithub({ [TOKEN]: answer }).fetchImpl));
+    const refused = await accounts.clientFor('octo');
+    await assert.rejects(accounts.clientFor('octo', { refused }), { code });
+    assert.equal((await read('github_accounts/octo')).status, status);
+    const secret = await read('server_secrets/github_octo');
+    if (status === 'ok') assert.deepEqual([secret.refreshToken, secret.refreshLease], ['REFRESH-1', null]);
+    else assert.equal(secret, undefined);
+  }
+});
+
+test('requireSignIn leaves alone what may still work', async () => {
+  const accounts = createAccounts(deps(fakeGithub({}).fetchImpl));
+  const lease = { id: 'other', until: new Date(T0 + 30e3) };
+  const cases = [
+    [{ refreshToken: null, expiresAt: null }, true],
+    [{ refreshToken: null, expiresAt: null, refreshLease: lease }, false],
+    [{}, false], // its refresh token was not refused
+    [{ accessToken: 'ACCESS-9', refreshToken: null }, false],
+  ];
+  for (const [now, expected] of cases) {
+    await seed();
+    const client = await accounts.clientFor('octo');
+    await seed(now);
+    assert.equal(await accounts.requireSignIn('octo', client), expected);
+    assert.equal((await read('github_accounts/octo')).status, expected ? 'reconnect' : 'ok');
+    assert.equal(!!(await read('server_secrets/github_octo')), !expected);
+  }
+  await db.doc('github_accounts/octo').update({ status: 'ok' });
+  await db.doc('server_secrets/github_octo').delete();
+  assert.equal(await accounts.requireSignIn('octo'), true);
+});
+
+test('a refusal while the new pair is not saved yet loses nothing', async () => {
+  await seed({ expiresAt: new Date(T0 + 6 * 60e3) });
+  let runner;
+  let old;
+  const gh = fakeGithub({ ...LANGS, [TOKEN]: async () => { await runner.requireSignIn('octo', old); return expiring(2); } });
+  runner = createAccounts(deps(gh.fetchImpl));
+  old = await runner.clientFor('octo');
+  clock += 2 * 60e3;
+  assert.equal(await bearer(gh, await createAccounts(deps(gh.fetchImpl)).clientFor('octo')), 'Bearer ACCESS-2');
+  assert.equal((await read('github_accounts/octo')).status, 'ok');
+});

@@ -153,4 +153,4 @@ function createLedger({ db, now }) {
   return { getEntry, resolveLinks, claim, release, readClaimed, writeProposed, readForDecision, writeDecision };
 }
 
-module.exports = { createLedger };
+module.exports = { createLedger, isPermanent };

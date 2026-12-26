@@ -129,7 +129,8 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
 
   // Decides, in one transaction, what a caller may do with the stored token:
   // use it, refresh it (holding the lease), wait for whoever is, or sign in again.
-  function claimToken(login, leaseId) {
+  // `refused` is a token GitHub did not accept: that one is refreshed whatever time it has left.
+  function claimToken(login, leaseId, refused) {
     return db.runTransaction(async (tx) => {
       const [accountSnap, secretSnap] = await tx.getAll(accountRef(login), secretRef(login));
       if (!accountSnap.exists) throw githubError('github-not-found', 'This GitHub account is not connected.');
@@ -137,9 +138,10 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
       const secret = secretSnap.data();
       if (!secret) return { signIn: true };
       const { accessToken, refreshToken: current, expiresAt, refreshLease } = secret;
-      if (!expiresAt || msLeft(expiresAt) >= REFRESH_MARGIN_MS) return { use: accessToken };
+      const isFresh = !expiresAt || msLeft(expiresAt) >= REFRESH_MARGIN_MS;
+      if (isFresh && accessToken !== refused) return { use: accessToken };
       if (!current) {
-        if (msLeft(expiresAt) > 0) return { use: accessToken };
+        if (isFresh || msLeft(expiresAt) > 0) return { use: accessToken };
         tx.delete(secretRef(login));
         tx.update(accountRef(login), { status: 'reconnect' });
         return { signIn: true };
@@ -188,8 +190,9 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
   }
 
   // A client for a connected account, refreshing its token first when it is
-  // about to end. Watched accounts get an unsigned client.
-  async function clientFor(login) {
+  // about to end. Watched accounts get an unsigned client. `refused` is an earlier client
+  // GitHub did not accept: the new one has another token, if the old one can be refreshed.
+  async function clientFor(login, { refused = null } = {}) {
     assertLogin(login);
     const leaseId = crypto.randomUUID();
     const attempts = (2 * LEASE_MS) / LEASE_POLL_MS;
@@ -199,7 +202,7 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
         await sleep(LEASE_POLL_MS);
         if (await leaseHeld(login)) continue;
       }
-      const claim = await claimToken(login, leaseId);
+      const claim = await claimToken(login, leaseId, tokenOf.get(refused) || null);
       if (claim.signIn) throw signInAgain();
       waiting = !!claim.wait;
       if (waiting) continue;
@@ -230,14 +233,21 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
   }
 
   // For a caller whose client from clientFor GitHub refused, or who got none because the
-  // account has no token: asks for a new sign-in, unless there has been one since.
+  // account has no token: asks for a new sign-in. Not while the stored token may still
+  // work: it is another one, is being refreshed, or can be. Only a refused refresh ends that.
+  // -> whether a new sign-in is needed
   function requireSignIn(login, client = null) {
     return db.runTransaction(async (tx) => {
       const [accountSnap, secretSnap] = await tx.getAll(accountRef(login), secretRef(login));
-      if (!accountSnap.exists || accountSnap.data().kind !== 'signed-in') return;
-      if (secretSnap.exists && !(client && secretSnap.data().accessToken === tokenOf.get(client))) return;
+      if (!accountSnap.exists || accountSnap.data().kind !== 'signed-in') return false;
+      if (secretSnap.exists) {
+        const { accessToken, refreshToken: current, refreshLease } = secretSnap.data();
+        const isRefreshing = !!refreshLease && msLeft(refreshLease.until) > 0;
+        if (isRefreshing || current || !client || accessToken !== tokenOf.get(client)) return false;
+      }
       tx.delete(secretRef(login));
       tx.update(accountRef(login), { status: 'reconnect' });
+      return true;
     });
   }
 
