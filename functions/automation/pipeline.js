@@ -200,18 +200,16 @@ async function deleteReplaced(deps, { previous, images }) {
 
 // Deletes new images after their item could not be saved. The save may have gone through
 // although its answer was lost, so images the item holds stay.
-// -> the stored item, or undefined when there is none or it could not be read
 async function deleteUnsaved(deps, { itemRef, images }) {
   let stored;
   try {
     stored = (await itemRef.get()).data();
   } catch {
     logCleanup(deps, `new images of ${itemRef.id} were kept, because the item could not be read`);
-    return undefined;
+    return;
   }
   const inUse = ((stored && stored.images) || []).map(({ url }) => url);
   await deleteImages({ bucket: deps.bucket, images, keepUrls: inUse });
-  return stored;
 }
 
 // Failures here are logged, so the caller sees the first error. An unreleased claim expires.
@@ -330,7 +328,6 @@ const actions = {
 
 module.exports = {
   processRepo, draftFromLink, draftAgain, actions,
-  // for review.js and generated-image.js
-  loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient, deleteUnshown, deleteUnsaved,
-  mayBePublished,
+  // for review.js
+  loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient, deleteUnshown, mayBePublished,
 };

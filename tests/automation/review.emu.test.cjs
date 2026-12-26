@@ -4,8 +4,6 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
 const { createAutomationHandler } = require('../../functions/automation/endpoint');
-const { createGenerateImage } = require('../../functions/automation/generated-image');
-const multimodal = require('../../functions/agent/multimodal');
 const { rawRepo } = require('./fake-github.cjs');
 
 const functionsRequire = createRequire(require.resolve('../../functions/index.js'));
@@ -28,7 +26,7 @@ after(async () => { await deleteApp(app); });
 beforeEach(async () => {
   clock = T0;
   logs = [];
-  world = { github: {}, asked: [], saved: [], deleted: [], deleteFails: false, prompts: [], capChecks: 0 };
+  world = { github: {}, asked: [], deleted: [], deleteFails: false };
   for (const name of ['github_repos', 'review_items', 'content']) await db.recursiveDelete(db.collection(name));
   await site({});
 });
@@ -38,7 +36,7 @@ beforeEach(async () => {
 const bucket = {
   name: 'demo.appspot.com',
   file: (path) => ({
-    save: async (buffer, options) => { world.saved.push({ path, buffer, options }); },
+    save: async () => {},
     delete: async () => {
       if (world.deleteFails) throw new Error('storage down');
       world.deleted.push(path);
@@ -60,12 +58,7 @@ const deps = () => ({
     const found = world.github[`${owner}/${name}`] || 404;
     return typeof found === 'number' ? new Response('{}', { status: found }) : Response.json(found);
   },
-  checkCap: async () => { world.capChecks += 1; return { ok: !world.capReached }; },
-  generateImage: async (prompt) => {
-    world.prompts.push(prompt);
-    if (world.onGenerate) await world.onGenerate();
-    return world.output || png();
-  },
+  checkCap: async () => ({ ok: true }),
   generateDraft: async () => JSON.stringify({ title: 'Again', desc: 'Drafted again.', cat: 'Web', type: '.app', tags: [], skills: [] }),
 });
 
@@ -91,14 +84,6 @@ const imageOf = (itemId, file) => {
   const path = `public/review/${itemId}/${file}.png`;
   return { url: `${STORAGE}${encodeURIComponent(path)}?alt=media`, path, name: 'shot.png', width: 800, height: 500, source: 'readme' };
 };
-// `extra` makes otherwise identical images different files.
-function png(width = 1024, height = 768, extra = '') {
-  const head = Buffer.alloc(33);
-  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(head);
-  head.writeUInt32BE(width, 16);
-  head.writeUInt32BE(height, 20);
-  return Buffer.concat([head, Buffer.from(extra)]);
-}
 const project = (over = {}) => ({
   id: 'p1', title: 'Something Else', cat: 'Web', type: '.app', image: 'assets/projects/i.svg', gallery: 'g', desc: 'd', tags: [], skills: [], links: [], ...over,
 });
@@ -763,208 +748,4 @@ test('on an update, accepted fields are saved and existing odd values stay', asy
   });
   await ok('saveItem', { id, acceptFields: [] });
   assert.deepEqual((await item()).acceptFields, []);
-});
-
-/* ---------- generated image ---------- */
-
-const seedBare = (over = {}, where) => seedNew({
-  images: [], flags: ['needs-images', 'draft-failed'], ...over, proposal: { image: '', gallery: '', ...over.proposal },
-}, where);
-// The database, with `run(number, work)` in place of its transactions.
-const withTransactions = (run) => {
-  let calls = 0;
-  return { ...deps(), db: new Proxy(db, {
-    get(to, key) {
-      if (key === 'runTransaction') return (work) => { calls += 1; return run(calls, work); };
-      return typeof to[key] === 'function' ? to[key].bind(to) : to[key];
-    },
-  }) };
-};
-
-test('a generated thumbnail is stored, chosen and clears needs-images', async () => {
-  const id = await seedBare();
-  clock += 1000;
-  const was = await item();
-  const result = await ok('generateImage', { id, slot: 'image', prompt: '  A blue house.  ' });
-  const [{ path, buffer, options }] = world.saved;
-  assert.match(path, /^public\/review\/repo_42\/[0-9a-f]{24}\.png$/);
-  assert.deepEqual([buffer, options], [png(), { contentType: 'image/png', resumable: false, metadata: { cacheControl: 'public, max-age=31536000' } }]);
-  const image = {
-    url: `${STORAGE}${encodeURIComponent(path)}?alt=media`, path, name: 'generated.png', width: 1024, height: 768, source: 'generated',
-  };
-  const proposal = { ...was.proposal, image: image.url };
-  assert.deepEqual(result, { outcome: 'generated', itemId: id, image, proposal });
-  const { updatedAt, ...saved } = await item();
-  const { updatedAt: _, ...before } = was;
-  assert.deepEqual(saved, { ...before, images: [image], proposal, flags: ['draft-failed'] });
-  assert.equal(updatedAt.toMillis(), T0 + 1000);
-  assert.deepEqual([world.prompts, world.capChecks, world.deleted], [['A blue house.'], 1, []]);
-  // From here on it is an image of the item like any other.
-  await ok('saveItem', { id, proposal: { gallery: image.url } });
-  await ok('rejectItems', { ids: [id] });
-  assert.deepEqual(world.deleted, [path]);
-});
-
-test('a generated gallery image does not stand in for a thumbnail', async () => {
-  const id = await seedBare();
-  const { image } = await ok('generateImage', { id, slot: 'gallery' });
-  const saved = await item();
-  assert.deepEqual([saved.proposal.image, saved.proposal.gallery], ['', image.url]);
-  assert.ok(saved.flags.includes('needs-images'));
-  await ok('generateImage', { id, slot: 'image' });
-  assert.deepEqual([(await item()).flags, (await item()).images.length], [['draft-failed'], 2]);
-});
-
-test('without a prompt, the title, category and description describe the subject', async () => {
-  const id = await seedBare({ proposal: { desc: 'Shows trains.' } });
-  for (const prompt of [undefined, null, '', ' \n ']) await ok('generateImage', { id, slot: 'image', prompt });
-  assert.equal(new Set(world.prompts).size, 1);
-  for (const text of ['Demo App', 'Web', 'Shows trains.']) assert.ok(world.prompts[0].includes(text));
-});
-
-test('a bad slot or prompt and an item in the wrong state cost nothing', async () => {
-  const id = await seedBare();
-  await unchanged(async () => {
-    for (const slot of [undefined, 'thumb', 'title', '__proto__', ['image'], 1]) await fails('generateImage', { id, slot }, 'invalid-fields', 400, { fields: ['slot'] });
-    for (const prompt of [1, {}, ['a'], 'x'.repeat(1001)]) await fails('generateImage', { id, slot: 'image', prompt }, 'invalid-fields', 400, { fields: ['prompt'] });
-    for (const wrong of ['repo_1', 'a/b', undefined]) await fails('generateImage', { id: wrong, slot: 'image' }, 'review-item-not-found', 404);
-  });
-  for (const status of ['approved', 'rejected']) {
-    await setItem({ status });
-    await unchanged(() => fails('generateImage', { id, slot: 'image' }, `review-item-${status}`, 409));
-  }
-  await seedBare({}, { entry: liveClaim() });
-  await unchanged(() => fails('generateImage', { id, slot: 'image' }, 'review-busy', 409));
-  assert.deepEqual([world.prompts, world.saved, world.capChecks], [[], [], 0]);
-  await seedBare();
-  await ok('generateImage', { id, slot: 'image', prompt: ` ${'x'.repeat(1000)} ` });
-});
-
-test('the daily cap stops it before anything is generated', async () => {
-  const id = await seedBare();
-  world.capReached = true;
-  await unchanged(async () => {
-    assert.deepEqual(await ok('generateImage', { id, slot: 'image' }), { outcome: 'cap', itemId: id, projectId: null });
-  });
-  assert.deepEqual([world.capChecks, world.prompts, world.saved], [1, [], []]);
-});
-
-test('without an image key the existing message is shown and nothing changes', async () => {
-  const id = await seedBare();
-  const generateImage = createGenerateImage({
-    getAgentConfig: async () => ({}), resolveImageGenConfig: () => ({ imageGemini: null, imageOpenai: null, imagePrefer: null }),
-    generate: multimodal.generateImage,
-  });
-  await unchanged(async () => {
-    const { status, body } = await call('generateImage', { id, slot: 'image' }, { ...deps(), generateImage });
-    assert.deepEqual([status, body.error], [400, 'no-image-key']);
-    assert.match(body.message, /^No image-generation key configured\. Add a Gemini key .* text-only\.$/);
-  });
-  assert.deepEqual(world.saved, []);
-});
-
-test('JPEG and WebP pictures are stored as what they are', async () => {
-  const jpeg = Buffer.from(`ffd8ffe000104a46494600010100000100010000${'ffc00011080200030003012200021101031101'}${'00'.repeat(8)}`, 'hex');
-  const webp = Buffer.concat([Buffer.from('RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0', 'latin1'), Buffer.from('00000000ff0200ff0100', 'hex')]);
-  const id = await seedBare();
-  for (const [output, ext, mime] of [[jpeg, 'jpg', 'image/jpeg'], [webp, 'webp', 'image/webp']]) {
-    world.saved = [];
-    world.output = output;
-    const { image } = await ok('generateImage', { id, slot: 'image' });
-    assert.match(world.saved[0].path, new RegExp(`^public/review/repo_42/[0-9a-f]{24}\\.${ext}$`));
-    assert.equal(world.saved[0].options.contentType, mime);
-    assert.deepEqual([image.name, image.width, image.height], [`generated.${ext}`, 768, 512]);
-  }
-});
-
-test('output that is not a usable PNG, JPEG or WebP is refused', async () => {
-  const id = await seedBare();
-  const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.from([16, 0, 16, 0]), Buffer.alloc(20)]);
-  await unchanged(async () => {
-    for (const output of [Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), Buffer.from('SECRET answer text'), gif, png(0, 0), png(8, 8, Buffer.alloc(8 * 1024 * 1024))]) {
-      world.output = output;
-      await fails('generateImage', { id, slot: 'image' }, 'image-failed', 502);
-    }
-  });
-  assert.deepEqual(world.saved, []);
-  assert.equal(logs.filter(([, , { summary }]) => summary === 'generating an image failed: unusable-output').length, 5);
-  assert.ok(!JSON.stringify(logs).includes('SECRET'));
-});
-
-test('when the item was decided, removed or is redrafted meanwhile, the new file is deleted', async () => {
-  const cases = [
-    [() => setItem({ status: 'approved' }), 'review-item-approved', 409],
-    [() => setItem({ status: 'rejected' }), 'review-item-rejected', 409],
-    [() => db.doc('review_items/repo_42').delete(), 'review-item-not-found', 404],
-    [() => db.doc('github_repos/42').update(liveClaim()), 'review-busy', 409],
-  ];
-  for (const [change, code, status] of cases) {
-    const id = await seedBare();
-    let was;
-    world.onGenerate = async () => { await change(); was = await everything(); };
-    await fails('generateImage', { id, slot: 'image' }, code, status);
-    assert.deepEqual(await everything(), was);
-  }
-  assert.equal(world.saved.length, 4);
-  assert.deepEqual(world.deleted, world.saved.map(({ path }) => path));
-});
-
-test('edits made while the image is generated stay', async () => {
-  const id = await seedBare();
-  world.onGenerate = () => ok('saveItem', { id, proposal: { title: 'Newer' }, roleLine: 'I helped.' });
-  const { proposal, image } = await ok('generateImage', { id, slot: 'image' });
-  assert.deepEqual([proposal.title, (await item()).proposal, (await item()).roleLine], ['Newer', { ...proposal, image: image.url }, 'I helped.']);
-});
-
-test('two clicks at once keep both images', async () => {
-  const id = await seedBare();
-  const [a, b] = await Promise.all(['image', 'gallery'].map((slot) => ok('generateImage', { id, slot })));
-  const saved = await item();
-  assert.deepEqual(saved.images.map(({ url }) => url).sort(), [a.image.url, b.image.url].sort());
-  assert.deepEqual([saved.proposal.image, saved.proposal.gallery, saved.flags], [a.image.url, b.image.url, ['draft-failed']]);
-  await Promise.all([1, 2].map(() => ok('generateImage', { id, slot: 'image' })));
-  assert.equal((await item()).images.length, 4);
-});
-
-test('a failed save deletes the file', async () => {
-  const id = await seedBare();
-  const use = withTransactions((n, work) => { if (n === 2) throw new Error('SECRET'); return db.runTransaction(work); });
-  await unchanged(async () => {
-    const { status, body } = await call('generateImage', { id, slot: 'image' }, use);
-    assert.deepEqual([status, body.error], [500, 'internal']);
-  });
-  assert.deepEqual(world.deleted, [world.saved[0].path]);
-  assert.ok(!JSON.stringify(logs).includes('SECRET'));
-});
-
-test('a save whose answer was lost counts, and is not made twice', async () => {
-  const id = await seedBare();
-  const lost = withTransactions(async (n, work) => {
-    const result = await db.runTransaction(work);
-    if (n === 2) throw new Error('answer lost');
-    return result;
-  });
-  const { status, body } = await call('generateImage', { id, slot: 'image' }, lost);
-  assert.deepEqual([status, body.outcome, body.proposal], [200, 'generated', (await item()).proposal]);
-  // The database client runs the work again after such an error.
-  const repeated = withTransactions(async (n, work) => { if (n === 2) await db.runTransaction(work); return db.runTransaction(work); });
-  assert.equal((await call('generateImage', { id, slot: 'image' }, repeated)).status, 200);
-  assert.equal((await item()).images.length, 2);
-  assert.deepEqual(world.deleted, []);
-});
-
-test('on an update or a change the slot is not accepted by itself', async () => {
-  for (const seed of [seedUpdate, seedChange]) {
-    const id = await seed();
-    const { acceptFields, targetProjectId } = await item(id);
-    const { image } = await ok('generateImage', { id, slot: 'image' });
-    assert.deepEqual((await item(id)).acceptFields, acceptFields);
-    await ok('approveItem', { id });
-    assert.notEqual((await projects()).find((p) => p.id === targetProjectId).image, image.url);
-  }
-  const id = await seedUpdate();
-  const { image } = await ok('generateImage', { id, slot: 'image' });
-  await ok('saveItem', { id, acceptFields: ['image'] });
-  await ok('approveItem', { id });
-  assert.equal((await projects()).find((p) => p.id === 'mine').image, image.url);
 });

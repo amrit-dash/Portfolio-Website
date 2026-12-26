@@ -1,5 +1,4 @@
 // Finds a repository's screenshots and logo, copies them into Storage, deletes them.
-// Generated pictures are checked and stored here as well.
 // README text comes from strangers, so every address is checked against GitHub's own
 // image hosts before each request, redirects included. No GitHub token is sent.
 
@@ -273,20 +272,6 @@ async function store(bucket, itemId, buffer, { mime, ext }) {
   return { url: storageUrl(bucket, path), path };
 }
 
-// -> as inspect, for a model's answer: only PNG, JPEG or WebP of a sensible size
-function inspectGenerated(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length > MAX_BYTES) throw new Error('not a usable image');
-  const kind = inspect(buffer);
-  if (kind.ext === 'gif') throw new Error('not a usable image');
-  return kind;
-}
-
-// `kind` is from inspectGenerated. -> an entry for the item's `images`
-async function storeGenerated({ bucket, itemId, buffer, kind }) {
-  const { ext, width, height } = kind;
-  return { ...await store(bucket, itemId, buffer, kind), name: `generated.${ext}`, width, height, source: 'generated' };
-}
-
 // Without a file list the README images still count. A refused sign-in or a rate limit
 // goes to the caller, which has to stop; nothing has been stored by then.
 async function listFiles(client, fullName, ref) {
@@ -390,4 +375,4 @@ async function deleteImages({ bucket, images, keepUrls }) {
   }));
 }
 
-module.exports = { readmeImageUrls, folderImagePaths, pickRoles, collectImages, inspectGenerated, storeGenerated, deleteImages };
+module.exports = { readmeImageUrls, folderImagePaths, pickRoles, collectImages, deleteImages };

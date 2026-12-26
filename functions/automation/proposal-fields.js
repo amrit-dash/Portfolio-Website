@@ -3,7 +3,7 @@
 const { isDeepStrictEqual } = require('node:util');
 
 const MAX = {
-  title: 120, cat: 120, type: 20, desc: 3000, tag: 60, tags: 30, links: 12, label: 60, href: 2000, image: 2000, roleLine: 300, prompt: 1000,
+  title: 120, cat: 120, type: 20, desc: 3000, tag: 60, tags: 30, links: 12, label: 60, href: 2000, image: 2000, roleLine: 300,
 };
 const FIELDS = ['title', 'cat', 'type', 'image', 'gallery', 'desc', 'tags', 'skills', 'links'];
 // Control characters and the ones that reverse text direction. Line breaks stay.
@@ -113,11 +113,4 @@ function readAcceptFields(value, item) {
 
 const readRoleLine = (value) => readText(value, MAX.roleLine);
 
-// What to draw, on one line. '' when the owner wrote nothing visible.
-function readPrompt(value) {
-  if (typeof value !== 'string') return value == null ? '' : undefined;
-  const text = value.toWellFormed().replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, ' ').replace(HIDDEN, '').trim();
-  return text.length <= MAX.prompt ? text : undefined;
-}
-
-module.exports = { FIELDS, applyEdits, readAcceptFields, readRoleLine, readPrompt };
+module.exports = { FIELDS, applyEdits, readAcceptFields, readRoleLine };
