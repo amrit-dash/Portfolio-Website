@@ -198,6 +198,22 @@ async function deleteReplaced(deps, { previous, images }) {
   await deleteUnshown(deps, { images: previous.images, keepUrls: images.map(({ url }) => url) });
 }
 
+// Deletes new images after their item could not be saved. The save may have gone through
+// although its answer was lost, so images the item holds stay.
+// -> the stored item, or undefined when there is none or it could not be read
+async function deleteUnsaved(deps, { itemRef, images }) {
+  let stored;
+  try {
+    stored = (await itemRef.get()).data();
+  } catch {
+    logCleanup(deps, `new images of ${itemRef.id} were kept, because the item could not be read`);
+    return undefined;
+  }
+  const inUse = ((stored && stored.images) || []).map(({ url }) => url);
+  await deleteImages({ bucket: deps.bucket, images, keepUrls: inUse });
+  return stored;
+}
+
 // Failures here are logged, so the caller sees the first error. An unreleased claim expires.
 async function undo(deps, { ledger, held, itemRef, images }) {
   try {
@@ -205,16 +221,7 @@ async function undo(deps, { ledger, held, itemRef, images }) {
   } catch {
     logCleanup(deps, `the claim on repository ${held.repoId} was not released`);
   }
-  let stored;
-  try {
-    stored = (await itemRef.get()).data();
-  } catch {
-    logCleanup(deps, `new images of repository ${held.repoId} were kept, because its item could not be read`);
-    return;
-  }
-  // The save may have gone through although its answer was lost, so images in use stay.
-  const inUse = ((stored && stored.images) || []).map(({ url }) => url);
-  await deleteImages({ bucket: deps.bucket, images, keepUrls: inUse });
+  await deleteUnsaved(deps, { itemRef, images });
 }
 
 // -> { outcome: 'created'|'known'|'rejected-before'|'already-project'|'cap', itemId, projectId }
@@ -323,6 +330,7 @@ const actions = {
 
 module.exports = {
   processRepo, draftFromLink, draftAgain, actions,
-  // for review.js
-  loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient, deleteUnshown, mayBePublished,
+  // for review.js and generated-image.js
+  loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient, deleteUnshown, deleteUnsaved,
+  mayBePublished,
 };

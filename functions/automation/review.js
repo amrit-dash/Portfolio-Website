@@ -347,4 +347,8 @@ const actions = {
   convertToNew: action(convertToNew, ['id']),
 };
 
-module.exports = { saveItem, approveItem, rejectItems, restoreItem, undoApproval, convertToNew, actions };
+module.exports = {
+  saveItem, approveItem, rejectItems, restoreItem, undoApproval, convertToNew, actions,
+  // for generated-image.js
+  action, decide, fail, withImageFlag,
+};

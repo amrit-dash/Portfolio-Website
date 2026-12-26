@@ -6,6 +6,7 @@ const ACTIONS = {
   ...require('./accounts').actions,
   ...require('./pipeline').actions,
   ...require('./review').actions,
+  ...require('./generated-image').actions,
 };
 
 // Expected failures, told apart by `error.code`. Never 401 or 403: those would
@@ -30,6 +31,8 @@ const ERROR_STATUS = {
   'draft-missing': 409,
   'changed-since': 409,
   'edited-since': 409,
+  'no-image-key': 400,
+  'image-failed': 502,
 };
 
 // Token shapes that could be quoted inside a thrown error message. Group 1, where

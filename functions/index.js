@@ -629,7 +629,8 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: 300, memory: '512
 /* ===================================================== */
 const { createAutomationHandler } = require('./automation/endpoint');
 const { createGenerateDraft } = require('./automation/drafter');
-const { DEFAULT_BUCKET } = require('./agent/multimodal');
+const { createGenerateImage } = require('./automation/generated-image');
+const { DEFAULT_BUCKET, generateImage } = require('./agent/multimodal');
 const automation = createAutomationHandler({
   db,
   FieldValue,
@@ -645,6 +646,7 @@ const automation = createAutomationHandler({
     generate: (...args) => agentProviders.generate(...args),
     alog,
   }),
+  generateImage: createGenerateImage({ getAgentConfig, resolveImageGenConfig, generate: generateImage }),
   now: () => new Date(),
   alog,
   getSettings,
