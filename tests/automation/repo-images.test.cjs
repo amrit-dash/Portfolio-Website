@@ -6,6 +6,7 @@ const {
 
 const RAW = 'https://raw.githubusercontent.com/octo/demo/main';
 const ATTACHMENT = 'https://github.com/user-attachments/assets/fe853809-ba8b-400b-83ab-a9a0da25be8a';
+const OLD_ATTACHMENT = 'https://github.com/octo/my.demo/assets/3325447/0d0b44e2-8f4a-4e99-9b52-a5c1c741c8f7';
 const S3 = 'https://github-production-user-asset-6210df.s3.amazonaws.com';
 const REPO = { fullName: 'octo/demo', defaultBranch: 'main' };
 const urls = (text, over) => readmeImageUrls({ text, readmePath: 'README.md', fullName: 'octo/demo', ref: 'main', ...over });
@@ -203,7 +204,14 @@ test('pickRoles chooses a landscape gallery image and a logo thumbnail', () => {
   assert.deepEqual(pickRoles([small, later]), { image: 'u:later.png', gallery: 'u:later.png' });
   assert.deepEqual(pickRoles([banner]), { image: 'u:logo-banner.png', gallery: 'u:logo-banner.png' });
   assert.deepEqual(pickRoles([image('icon.png', 64, 64)]), { image: 'u:icon.png', gallery: '' });
-  assert.deepEqual(pickRoles([small, phone]), { image: '', gallery: '' });
+  // Without a landscape image, the first one wide enough; a square one counts too.
+  assert.deepEqual(pickRoles([small, phone, image('tall.png', 900, 1900)]), { image: 'u:phone.png', gallery: 'u:phone.png' });
+  assert.deepEqual(pickRoles([phone, logo]), { image: 'u:App-Logo.png', gallery: 'u:phone.png' });
+  assert.deepEqual(pickRoles([phone, later]), { image: 'u:later.png', gallery: 'u:later.png' });
+  // Only small images: the largest is the thumbnail, unless one is a logo.
+  const tiny = image('tiny.png', 90, 90);
+  assert.deepEqual(pickRoles([tiny, small, image('dot.png', 9, 9)]), { image: 'u:small.png', gallery: '' });
+  assert.deepEqual(pickRoles([small, logo]), { image: 'u:App-Logo.png', gallery: '' });
   assert.deepEqual(pickRoles([]), { image: '', gallery: '' });
 });
 
@@ -231,7 +239,7 @@ test('stores a README image and describes it', async () => {
 test('fetches only from GitHub image hosts, over plain https', async () => {
   const allowed = [
     `${RAW}/a.png`, 'https://user-images.githubusercontent.com/1/b.png',
-    'https://private-user-images.githubusercontent.com/1/c.png', 'https://camo.githubusercontent.com/abc/d', ATTACHMENT,
+    'https://private-user-images.githubusercontent.com/1/c.png', 'https://camo.githubusercontent.com/abc/d', ATTACHMENT, OLD_ATTACHMENT,
   ];
   const refused = [
     'https://example.com/a.png', 'http://raw.githubusercontent.com/octo/demo/main/a.png',
@@ -243,6 +251,9 @@ test('fetches only from GitHub image hosts, over plain https', async () => {
     'https://github.com/login', 'https://github.com/user-attachments/../logout', 'https://github.com/user-attachments/files/1/a.png',
     'https://github.com/user-attachments/assets/%2e%2e/%2e%2e/logout', 'https://github.com/user-attachments/assets/..%2f..%2flogout',
     'https://github.com/user-attachments/assets/a/b', 'https://github.com/x/..%2fuser-attachments/assets/a',
+    'https://github.com/octo/demo/assets/1/not-a-uuid', `${OLD_ATTACHMENT}/x`, OLD_ATTACHMENT.replace('/3325447/', '/x/'),
+    OLD_ATTACHMENT.replace('/3325447', ''), OLD_ATTACHMENT.replace('octo/', ''), OLD_ATTACHMENT.replace('octo/', 'octo%2f'),
+    OLD_ATTACHMENT.replace('/assets/', '/issues/'), OLD_ATTACHMENT.replace('my.demo', '%2e%2e'),
     `${S3}/1/a.png`, 'https://s3.amazonaws.com/a.png',
   ];
   const { asked } = await collect({ readme: [...refused, ...allowed].map((u) => `<img src="${u}">`).join('\n') });
@@ -250,18 +261,21 @@ test('fetches only from GitHub image hosts, over plain https', async () => {
 });
 
 test('an attachment may redirect to the GitHub attachment bucket and nowhere else in S3', async () => {
-  const good = await collect({
-    readme: `![x](${ATTACHMENT})`,
-    routes: { [ATTACHMENT]: redirect(`${S3}/1/a.png?X-Amz-Signature=s`), [`${S3}/1/a.png`]: png() },
-  });
+  const [old, good] = await Promise.all([OLD_ATTACHMENT, ATTACHMENT].map((address) => collect({
+    readme: `![x](${address})`,
+    routes: { [address]: redirect(`${S3}/1/a.png?X-Amz-Signature=s`), [`${S3}/1/a.png`]: png() },
+  })));
+  assert.deepEqual(old.names, ['0d0b44e2-8f4a-4e99-9b52-a5c1c741c8f7']);
   assert.equal(good.images.length, 1);
   assert.equal(good.images[0].name, 'fe853809-ba8b-400b-83ab-a9a0da25be8a');
   assert.ok(!JSON.stringify(good.images).includes('X-Amz'));
 
   for (const target of ['https://evil.s3.amazonaws.com/a.png', 'https://s3.amazonaws.com/github-production-user-asset-6210df/a.png', `${S3}:444/a.png`, S3.replace('https', 'http')]) {
-    const bad = await collect({ readme: `![x](${ATTACHMENT})`, routes: { [ATTACHMENT]: redirect(target) } });
-    assert.deepEqual(bad.asked(), [ATTACHMENT], target);
-    assert.deepEqual(bad.images, []);
+    for (const address of [ATTACHMENT, OLD_ATTACHMENT]) {
+      const bad = await collect({ readme: `![x](${address})`, routes: { [address]: redirect(target) } });
+      assert.deepEqual(bad.asked(), [address], target);
+      assert.deepEqual(bad.images, []);
+    }
   }
   // Only a redirect that starts at an attachment address counts.
   const viaRaw = await collect({ readme: '![x](a.png)', routes: { [`${RAW}/a.png`]: redirect(`${S3}/1/a.png`) } });
@@ -380,6 +394,40 @@ test('folder images are used only when the README gives none', async () => {
     const { images } = await collect({ readme, files, routes });
     assert.deepEqual(images.map((i) => [i.name, i.source]), [['my shot#1.png', 'folder']]);
   }
+});
+
+test('a README with only small images also gets folder images, within max', async () => {
+  const icons = Array.from({ length: 8 }, (_, i) => `icon${i}.png`);
+  const shots = Array.from({ length: 8 }, (_, i) => `docs/shot${i}.png`);
+  const routes = Object.fromEntries([
+    ...icons.map((n) => [`${RAW}/${n}`, png(399, 399, n)]), ...shots.map((n) => [`${RAW}/${n}`, png(400, 800, n)]),
+    [`${RAW}/wide.png`, png(400, 900, 'w')],
+  ]);
+  const readme = (names) => names.map((n) => `![x](${n})`).join('\n');
+  const files = (count) => shots.slice(0, count).map((path) => ({ path, size: 9 }));
+
+  const one = await collect({ readme: readme(icons.slice(0, 1)), files: files(8), routes });
+  assert.deepEqual(one.names, ['icon0.png', 'shot0.png', 'shot1.png', 'shot2.png', 'shot3.png', 'shot4.png']);
+  assert.equal(one.images[0].source, 'readme');
+  assert.equal(one.images[1].source, 'folder');
+  // Many icons leave the folder half of the places, or as many as it can fill.
+  const many = await collect({ readme: readme(icons), files: files(8), routes });
+  assert.deepEqual(many.names, ['icon0.png', 'icon1.png', 'icon2.png', 'shot0.png', 'shot1.png', 'shot2.png']);
+  assert.equal(many.bucket.saved.length, 6);
+  const few = await collect({ readme: readme(icons), files: files(1), routes });
+  assert.deepEqual(few.names, ['icon0.png', 'icon1.png', 'icon2.png', 'icon3.png', 'icon4.png', 'shot0.png']);
+  const single = await collect({ readme: readme(icons), files: files(8), routes, max: 1 });
+  assert.deepEqual(single.names, ['shot0.png']);
+  const none = await collect({ readme: readme(icons), files: [], routes, max: 2 });
+  assert.deepEqual(none.names, ['icon0.png', 'icon1.png']);
+  // Icons beyond `max` do not cause extra downloads later on.
+  const big = Array.from({ length: 5 }, (_, i) => `big${i}.png`);
+  const bigRoutes = Object.fromEntries(big.map((n) => [`${RAW}/${n}`, png(800, 500, n)]));
+  const enough = await collect({ readme: readme([...icons, ...big]), files: [], routes: { ...routes, ...bigRoutes }, max: 2 });
+  assert.equal(enough.calls.length, icons.length + 2);
+  // A screenshot after the icons still counts, and the folder is then left alone.
+  const late = await collect({ readme: readme([...icons, 'wide.png']), files: files(8), routes });
+  assert.deepEqual(late.names, ['icon0.png', 'icon1.png', 'icon2.png', 'icon3.png', 'icon4.png', 'wide.png']);
 });
 
 test('lists the files itself only when it needs them and was not given them', async () => {

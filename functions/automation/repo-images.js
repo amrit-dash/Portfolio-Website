@@ -10,7 +10,9 @@ const PREFIX = 'public/review/';
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const MAX_ATTEMPTS = 20; // addresses tried per source (README, folders)
+const MAX_HELD = 64 * 1024 * 1024; // bytes kept in memory before storing
 const TIMEOUT_MS = 15000; // one download, redirects and body included
+const WIDE = 400; // pixels; anything narrower is only good as a thumbnail
 const MAX_README = 300000; // characters searched for images
 
 const RAW_HOST = 'raw.githubusercontent.com';
@@ -20,7 +22,7 @@ const IMAGE_HOSTS = new Set([
   'private-user-images.githubusercontent.com',
   'camo.githubusercontent.com',
 ]);
-// Where github.com/user-attachments/assets/... redirects (checked 2026-12-26).
+// Where both kinds of attachment address (see isAttachment) redirect (checked 2026-12-26).
 const ATTACHMENT_BUCKET = 'github-production-user-asset-6210df.s3.amazonaws.com';
 
 /* ---------- README links ---------- */
@@ -152,16 +154,24 @@ function folderImagePaths(files) {
 
 // -> addresses for a project's `image` and `gallery`; '' where nothing fits.
 function pickRoles(images) {
-  const gallery = images.find(({ width, height }) => width >= 400 && width > height);
+  const wide = images.filter(({ width }) => width >= WIDE);
+  const gallery = wide.find(({ width, height }) => width > height) || wide[0];
   const logo = images.find(({ name, width, height }) => /logo|icon/i.test(name)
     && Math.max(width, height) <= 1.25 * Math.min(width, height));
-  return { image: (logo || gallery || { url: '' }).url, gallery: gallery ? gallery.url : '' };
+  const [largest] = [...images].sort((a, b) => b.width * b.height - a.width * a.height);
+  const image = logo || gallery || largest;
+  return { image: image ? image.url : '', gallery: gallery ? gallery.url : '' };
 }
 
 /* ---------- download ---------- */
 
 // Paths are matched whole and without `%`, so an encoded `..` or `/` never passes.
-const isAttachment = (url) => url.hostname === 'github.com' && /^\/user-attachments\/assets\/[\w-]+$/.test(url.pathname);
+// The second shape is the older one, /<owner>/<repo>/assets/<number>/<uuid>.
+const ATTACHMENT_PATHS = [
+  /^\/user-attachments\/assets\/[\w-]+$/,
+  /^\/[\w-]+\/[\w.-]+\/assets\/\d+\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i,
+];
+const isAttachment = (url) => url.hostname === 'github.com' && ATTACHMENT_PATHS.some((path) => path.test(url.pathname));
 
 // `from` is the address that redirected here, if any.
 function isAllowed(url, from) {
@@ -233,50 +243,74 @@ async function store(bucket, itemId, buffer, { mime, ext }) {
   return { url: storageUrl(bucket, path), path };
 }
 
-// README images, or folder images when the README gives none. Images that cannot be
-// used are skipped. `files` is what client.listFiles returned; leave it out and the
-// list is fetched only if needed.
+// README images first. Folder images are added when no README image is wide enough for
+// the gallery. Images that cannot be used are skipped. `files` is what client.listFiles
+// returned; leave it out and the list is fetched only if needed.
 async function collectImages({
   client, repo, readme, files, itemId, max = 6, fetchImpl, bucket, timeoutMs = TIMEOUT_MS,
 }) {
   if (typeof itemId !== 'string' || !/^[\w-]+$/.test(itemId)) throw new Error('not a valid item ID');
   const { fullName, defaultBranch: ref } = repo;
   const seen = new Set(); // content hashes
+  let held = 0;
+  // README images too narrow for the gallery. They must not crowd out better ones.
+  const isMinor = ({ source, width }) => source === 'readme' && width < WIDE;
 
-  async function collectFrom(addresses, source) {
-    const images = [];
+  // Downloads until `max` images that are not minor are found, plus at most `max` minor ones.
+  async function find(addresses, source) {
+    let minor = 0;
+    const found = [];
     const deadline = Date.now() + 3 * timeoutMs;
     const candidates = addresses.filter((address) => isAllowed(new URL(address))).slice(0, MAX_ATTEMPTS);
     for (const address of candidates) {
-      if (images.length >= max || Date.now() >= deadline) break;
-      let buffer;
-      let info;
+      if (found.length - minor >= max || Date.now() >= deadline) break;
       try {
-        buffer = await download(fetchImpl, address, timeoutMs);
-        info = inspect(buffer);
-      } catch {
-        continue; // a dead link or something that is not an image is expected
-      }
-      const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-      if (seen.has(hash)) continue;
-      seen.add(hash);
-      try {
-        const stored = await store(bucket, itemId, buffer, info);
+        const buffer = await download(fetchImpl, address, timeoutMs);
         const name = decode(new URL(address).pathname).split('/').pop();
-        images.push({ ...stored, name, width: info.width, height: info.height, source });
-      } catch (error) {
-        logFailure('saving an image', error);
+        const image = { ...inspect(buffer), buffer, name, source };
+        const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+        if (seen.has(hash) || held + buffer.length > MAX_HELD) continue;
+        if (isMinor(image)) {
+          if (minor >= max) continue;
+          minor += 1;
+        }
+        seen.add(hash);
+        held += buffer.length;
+        found.push(image);
+      } catch {
+        // A dead link or something that is not an image is expected.
       }
     }
-    return images;
+    return found;
   }
 
-  const fromReadme = readme
-    ? await collectFrom(readmeImageUrls({ text: readme.text, readmePath: readme.path, fullName, ref }), 'readme')
+  const found = readme
+    ? await find(readmeImageUrls({ text: readme.text, readmePath: readme.path, fullName, ref }), 'readme')
     : [];
-  if (fromReadme.length) return fromReadme;
-  const listed = files || await client.listFiles(fullName, ref);
-  return collectFrom(folderImagePaths(listed).map((path) => rawUrl(fullName, ref, path)), 'folder');
+  if (found.every(isMinor)) {
+    const listed = files || await client.listFiles(fullName, ref);
+    found.push(...await find(folderImagePaths(listed).map((path) => rawUrl(fullName, ref, path)), 'folder'));
+  }
+
+  // The others are sure of half the places, or as many as they can fill.
+  const others = found.filter((image) => !isMinor(image)).length;
+  let minorLeft = max - Math.min(others, Math.ceil(max / 2));
+  const chosen = found.filter((image) => {
+    if (!isMinor(image)) return true;
+    minorLeft -= 1;
+    return minorLeft >= 0;
+  }).slice(0, max);
+
+  const images = [];
+  for (const image of chosen) {
+    const { name, width, height, source } = image;
+    try {
+      images.push({ ...await store(bucket, itemId, image.buffer, image), name, width, height, source });
+    } catch (error) {
+      logFailure('saving an image', error);
+    }
+  }
+  return images;
 }
 
 // Deletes review copies whose address is not in `keepUrls`. Failures are logged, not thrown.
