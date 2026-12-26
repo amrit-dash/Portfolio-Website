@@ -2,7 +2,7 @@
 // through `deps`, so tests can require this without credentials.
 
 // name -> async (body, deps) => ({ status, body })
-const ACTIONS = { ...require('./accounts').actions };
+const ACTIONS = { ...require('./accounts').actions, ...require('./pipeline').actions };
 
 // Expected failures, told apart by `error.code`. Never 401 or 403: those would
 // read as a problem with the owner's own admin sign-in.
@@ -12,6 +12,9 @@ const ERROR_STATUS = {
   'github-rate-limit': 429,
   'github-auth': 502,
   'github-unavailable': 502,
+  'review-item-not-found': 404,
+  'review-item-approved': 409,
+  'review-busy': 409,
 };
 
 // Token shapes that could be quoted inside a thrown error message. Group 1, where

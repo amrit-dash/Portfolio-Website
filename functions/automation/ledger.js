@@ -1,0 +1,125 @@
+// The memory of every repository seen, github_repos/{repoId}, and the claims that keep two
+// calls from working on one repository. No Firebase imports.
+//
+// A claim is `claim: { id, until }` on the same document. A document without a `status`
+// holds only a claim: that repository counts as never seen.
+// A project link that leads nowhere is remembered as github_repos/missing_<owner>~<name>
+// with status 'missing' and no repoId, so it is not looked up on every run.
+
+const crypto = require('node:crypto');
+const { githubNamesIn } = require('./repo-identity');
+
+const CLAIM_MS = 10 * 60 * 1000; // longer than a function call can last
+const RECHECK_MS = 7 * 24 * 3600 * 1000; // a missing repository may become public again
+const QUERY_MAX = 30; // values one array-contains-any query accepts
+
+const lower = (name) => name.toLowerCase();
+const union = (...lists) => [...new Set(lists.flat().filter(Boolean))];
+
+function createLedger({ db, now }) {
+  const entries = db.collection('github_repos');
+  const entryRef = (repoId) => entries.doc(String(repoId));
+  const missingRef = (name) => entries.doc(`missing_${name.replace('/', '~')}`);
+  const blank = (repoId, status) => ({
+    repoId, names: [], status, itemId: null, baseline: null, decidedChangeKeys: [],
+  });
+
+  // -> the entry, or null when the repository was never seen
+  async function getEntry(repoId) {
+    const data = (await entryRef(repoId).get()).data();
+    return data && data.status ? data : null;
+  }
+
+  async function namesOnRecord(names) {
+    const found = new Set();
+    for (let i = 0; i < names.length; i += QUERY_MAX) {
+      const { docs } = await entries.where('names', 'array-contains-any', names.slice(i, i + QUERY_MAX)).get();
+      for (const data of docs.map((doc) => doc.data())) {
+        const isStale = data.status === 'missing' && now().getTime() - data.updatedAt.toMillis() >= RECHECK_MS;
+        if (!isStale) data.names.forEach((name) => found.add(name));
+      }
+    }
+    return found;
+  }
+
+  function saveLink(name, repo) {
+    return db.runTransaction(async (tx) => {
+      const ref = entryRef(repo.repoId);
+      const data = (await tx.get(ref)).data() || {};
+      const entry = data.status ? data : { ...blank(repo.repoId, 'linked'), ...data };
+      tx.set(ref, { ...entry, names: union(entry.names, name, lower(repo.fullName)), updatedAt: now() });
+      tx.delete(missingRef(name));
+    });
+  }
+
+  // Finds out which repository every GitHub link in `projects` leads to, once per link.
+  // `repo` is one whose name is already known. A rate limit or a refused sign-in is thrown;
+  // any other failed lookup is tried again next time.
+  async function resolveLinks({ projects, client, repo }) {
+    const names = union(projects.flatMap(githubNamesIn));
+    const known = await namesOnRecord(names);
+    for (const name of names.filter((n) => !known.has(n))) {
+      let found;
+      try {
+        found = name === lower(repo.fullName) ? repo : await client.getRepo(name);
+      } catch (error) {
+        if (error.code === 'github-unavailable') continue;
+        if (error.code !== 'github-not-found') throw error;
+      }
+      if (found) await saveLink(name, found);
+      else await missingRef(name).set({ ...blank(null, 'missing'), names: [name], updatedAt: now() });
+    }
+  }
+
+  // `refuse(entry, item)` returns a result when no work is needed. Otherwise the repository
+  // is claimed. -> { refused } | { inProgress: true } | { claimId, item }
+  function claim({ repoId, itemRef, refuse }) {
+    const claimId = crypto.randomUUID();
+    return db.runTransaction(async (tx) => {
+      const [entrySnap, itemSnap] = await tx.getAll(entryRef(repoId), itemRef);
+      const data = entrySnap.data() || { repoId };
+      const item = itemSnap.data() || null;
+      const refused = refuse(data.status ? data : null, item);
+      if (refused) return { refused };
+      if (data.claim && data.claim.until.toMillis() > now().getTime()) return { inProgress: true };
+      tx.set(entryRef(repoId), { ...data, claim: { id: claimId, until: new Date(now().getTime() + CLAIM_MS) } });
+      return { claimId, item };
+    });
+  }
+
+  // Leaves the entry as it was before the claim, which may be no entry at all.
+  function release({ repoId, claimId }) {
+    return db.runTransaction(async (tx) => {
+      const data = (await tx.get(entryRef(repoId))).data();
+      if (!data || !data.claim || data.claim.id !== claimId) return;
+      const { claim: _, ...entry } = data;
+      if (entry.status) tx.set(entryRef(repoId), entry);
+      else tx.delete(entryRef(repoId));
+    });
+  }
+
+  // Inside a transaction: -> the entry without its claim, or null if the claim is no longer held.
+  async function readClaimed(tx, { repoId, claimId }) {
+    const { claim: held, ...entry } = (await tx.get(entryRef(repoId))).data() || {};
+    if (!held || held.id !== claimId) return null;
+    return entry.status ? entry : blank(repoId, null);
+  }
+
+  // Inside a transaction: records that an item now waits in Review. Ends the claim.
+  function writeProposed(tx, { entry, repo, itemId, changeKey }) {
+    const isChange = !!changeKey;
+    tx.set(entryRef(repo.repoId), {
+      ...entry,
+      names: union(entry.names, lower(repo.fullName)),
+      // A change is about a project on the site, so what is known of the repository stays.
+      status: isChange ? entry.status || 'linked' : 'proposed',
+      itemId: isChange ? entry.itemId : itemId,
+      decidedChangeKeys: entry.decidedChangeKeys.filter((key) => key !== changeKey),
+      updatedAt: now(),
+    });
+  }
+
+  return { getEntry, resolveLinks, claim, release, readClaimed, writeProposed };
+}
+
+module.exports = { createLedger };

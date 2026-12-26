@@ -628,13 +628,23 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: 300, memory: '512
 /*  /automation — owner-only workflow + Review actions    */
 /* ===================================================== */
 const { createAutomationHandler } = require('./automation/endpoint');
+const { createGenerateDraft } = require('./automation/drafter');
+const { DEFAULT_BUCKET } = require('./agent/multimodal');
 const automation = createAutomationHandler({
   db,
   FieldValue,
   admin,
   fetchImpl: fetch,
-  // Placeholder until the drafter exists.
-  generateDraft: async () => { throw new Error('generateDraft is not wired yet'); },
+  // Looked up on use, so the other functions do not load Storage when they start.
+  get bucket() { return admin.storage().bucket(DEFAULT_BUCKET); },
+  checkCap: async () => checkDailyCap(db, FieldValue, await getSettings()),
+  generateDraft: createGenerateDraft({
+    getAgentConfig,
+    resolveAgentKey,
+    catalog: PROVIDERS,
+    generate: (...args) => agentProviders.generate(...args),
+    alog,
+  }),
   now: () => new Date(),
   alog,
   getSettings,
