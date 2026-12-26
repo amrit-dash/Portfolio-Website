@@ -184,7 +184,7 @@ const IGNORED = new Set([
 
 const LOGO_NAME = /logo|icon|launcher|android-chrome/i;
 const SHOT_NAME = /banner|cover|og-image|opengraph|social-preview|hero|thumbnail/;
-const LAUNCHER_LAYER = /[-_](?:foreground|background|monochrome)\b/;
+const NOT_A_LOGO = /[-_](?:foreground|background|monochrome)\b|maskable/; // parts of an icon, or cut for a mask
 const MAIN_ICON = /^(?:app[-_]?)?icon$/;
 
 // The lowest rank is tried first. Icon folders come last: they can hold more files than
@@ -200,38 +200,57 @@ function shotRank(name, folders, inIconFolder) {
   return SHOT_NAME.test(name) ? 2 : 2 + folder;
 }
 
-const SQUARE = /(\d+(?:\.\d+)?)x\d+(?:\.\d+)?(?:@(\d)x?)?/; // 512x512, 83.5x83.5@2x
+// Digits are bounded, so a long run of them is read quickly.
+const SQUARE = /(?<!\d)(\d{1,5}(?:\.\d{1,2})?)x\d{1,5}(?:\.\d{1,2})?(?:@(\d)x?)?/; // 512x512, 83.5x83.5@2x
+const SIZE_IN_NAME = /[-_@.]?(?<!\d)\d{1,5}(?!\d)(?:x\d{1,5}(?!\d))?x?/g;
+const SIZE_IN_FOLDER = /(?<!\d)\d{1,5}x\d{1,5}(?:@\d{1,2}x?)?/g;
 const DENSITY = /-(ldpi|mdpi|hdpi|xhdpi|xxhdpi|xxxhdpi)\b/;
 const SCALE = { ldpi: 0.75, mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
+
+function densityOf(path) {
+  const density = DENSITY.exec(path);
+  return density ? SCALE[density[1]] : 0;
+}
 
 // The width that a path promises, or 0 when it says nothing.
 function promisedWidth(path) {
   const name = path.split('/').pop();
   const square = SQUARE.exec(name) || SQUARE.exec(path);
   if (square) return square[1] * (square[2] || 1);
-  const [number] = (name.match(/\d+/g) || []).map(Number).filter((n) => n >= 16 && n <= 1024).sort((a, b) => b - a);
-  if (number) return number;
+  const numbers = (name.match(/(?<!\d)\d{2,4}(?!\d)/g) || []).map(Number).filter((n) => n >= 16);
+  if (numbers.length) return Math.max(...numbers);
   if (name.includes('playstore')) return 512; // the sizes Android and Apple ask for
   if (name.includes('apple-touch')) return 180;
-  const density = DENSITY.exec(path);
-  return density ? SCALE[density[1]] * (/mipmap|launcher/.test(path) ? 48 : 24) : 0;
+  return /mipmap|launcher/.test(path) ? 48 * densityOf(path) : 0;
 }
 
 // The same for all sizes of one icon, whether the size is in the name or in a folder.
 const setKey = (path) => path.split('/').map((part, i, parts) => (i === parts.length - 1
-  ? part.replace(/[-_@.]?\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)?x?/g, '')
-  : part.replace(/\d+x\d+(?:@\d+x?)?/g, '').replace(DENSITY, ''))).join('/');
+  ? part.replace(SIZE_IN_NAME, '') : part.replace(SIZE_IN_FOLDER, '').replace(DENSITY, ''))).join('/');
 
 function largestOfEachSet(logos) {
   const sets = new Map();
   for (const logo of logos) {
     const key = setKey(logo.path.toLowerCase());
     const best = sets.get(key);
-    // Without a width for both, the larger file is the better guess.
-    const by = best && best.pixels && logo.pixels && best.pixels !== logo.pixels ? 'pixels' : 'size';
-    if (!best || logo[by] > best[by]) sets.set(key, logo);
+    // The first of these that both have and that differs decides.
+    const by = best && ['pixels', 'density', 'size'].find((one) => best[one] && logo[one] && best[one] !== logo[one]);
+    if (!best || (by && logo[by] > best[by])) sets.set(key, logo);
   }
   return [...sets.values()];
+}
+
+const SERVICES = / (google|face ?book|git ?hub|firebase|flutter|twitter|stripe|pay ?pal|whats ?app|linked ?in) /;
+// Not apple-touch-icon and the like, which are the project's own.
+const APPLE = /^(?=.* (?:logo|sign ?in) ).* (apple) /;
+
+// Whether a file is named after a well-known service, as for a sign-in button. Not when the
+// repository is: then it may be about that service.
+function isServiceLogo(name, repoName = '') {
+  const words = name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/);
+  const text = ` ${words.join(' ')} `;
+  const found = SERVICES.exec(text) || APPLE.exec(text);
+  return !!found && !repoName.toLowerCase().replace(/[^a-z]/g, '').includes(found[1].replace(/ /g, ''));
 }
 
 // `path` is in lower case. The lowest rank is tried first.
@@ -246,7 +265,9 @@ function logoRank(path, pixels, inIconFolder) {
 }
 
 // -> { logos, shots }: paths of images that could be a logo and of the others, best first
-function folderImagePaths(files) {
+function folderImagePaths(files, repoName) {
+  // A Flutter app often keeps the icons of the template for the web and the Mac.
+  const isFlutter = files.some(({ path }) => /(?:^|\/)pubspec\.yaml$/.test(path));
   const logos = [];
   const shots = [];
   for (const { path, size } of files) {
@@ -258,9 +279,12 @@ function folderImagePaths(files) {
     const inIconFolder = folders.some((folder) => folder === 'icon' || folder === 'icons');
     const isAppIcon = folders.some((folder) => folder.endsWith('.appiconset')); // of any name, such as 1024.png
     if (isAppIcon || (LOGO_NAME.test(name) && !name.includes('screenshot') && !SHOT_NAME.test(name))) {
-      if (LAUNCHER_LAYER.test(name)) continue;
+      if (NOT_A_LOGO.test(name)) continue;
       const pixels = promisedWidth(lower);
-      logos.push({ path, size, pixels, rank: logoRank(lower, pixels, inIconFolder), depth: folders.length });
+      let rank = logoRank(lower, pixels, inIconFolder);
+      if (isServiceLogo(path.split('/').pop(), repoName)) rank = 9;
+      else if (rank === 1 && isFlutter && folders.some((folder) => folder === 'web' || folder === 'macos')) rank = 1.5;
+      logos.push({ path, size, pixels, rank, density: densityOf(lower), depth: folders.length });
     } else {
       const rank = shotRank(name, folders, inIconFolder);
       if (rank !== undefined) shots.push({ path, rank });
@@ -289,7 +313,7 @@ function pickRoles(images) {
   const wide = images.filter(({ width }) => width >= WIDE);
   const gallery = wide.find(({ width, height }) => width > height) || wide[0];
   const [largest] = [...images].sort((a, b) => b.width * b.height - a.width * a.height);
-  const image = images.find(isLogo) || gallery || largest;
+  const image = images.find((one) => isLogo(one) && !isServiceLogo(one.name)) || gallery || largest;
   return { image: image ? image.url : '', gallery: gallery ? gallery.url : '' };
 }
 
@@ -415,6 +439,7 @@ async function collectImages({
   const max = Math.min(wanted, MAX_IMAGES);
   const endsAt = Math.floor(deadline); // AbortSignal.timeout refuses fractions
   const { fullName, defaultBranch: ref } = repo;
+  const repoName = fullName.split('/').pop();
   const seen = new Set(); // content hashes
   const tried = new Set(); // addresses
   let held = 0;
@@ -460,7 +485,7 @@ async function collectImages({
     : [];
   let logos = [];
   if (Date.now() < endsAt) {
-    const { logos: logoPaths, shots } = folderImagePaths(files || await listFiles(client, fullName, ref));
+    const { logos: logoPaths, shots } = folderImagePaths(files || await listFiles(client, fullName, ref), repoName);
     const addresses = (paths) => paths.map((path) => ({ address: rawUrl(fullName, ref, path), alt: '' })).filter(({ address }) => address);
     logos = await find(addresses(logoPaths), 'folder', { wantedLogos: MAX_LOGOS, attempts: LOGO_ATTEMPTS, stopAfter: timeoutMs });
     const wide = max - found.filter((image) => !isMinor(image)).length;
@@ -468,16 +493,22 @@ async function collectImages({
   }
 
   // One logo is sure of a place, unless `max` is 1; a wordmark counts when there is no other.
-  // Of the other places, images that are not minor are sure of half, or as many as they can fill.
-  const logo = max > 1 && ([...logos, ...found].find(isLogo) || logos.find(({ width }) => width >= LOGO_SIDE));
+  // Of the other places, images that are not minor are sure of half, or as many as they can
+  // fill. Tiny icons only get what is left over.
+  const isOwn = ({ name }) => !isServiceLogo(name, repoName);
+  const isTiny = ({ width, height }) => Math.max(width, height) < LOGO_SIDE;
+  const logo = max > 1 && ([...logos, ...found].find((image) => isLogo(image) && isOwn(image))
+    || logos.find((image) => image.width >= LOGO_SIDE && isOwn(image)));
   const others = found.filter((image) => image !== logo);
   const places = logo ? max - 1 : max;
   let minorLeft = places - Math.min(others.filter((image) => !isMinor(image)).length, Math.ceil(places / 2));
-  const chosen = new Set(others.filter((image) => {
+  const better = others.filter((image) => {
+    if (isTiny(image)) return false;
     if (!isMinor(image)) return true;
     minorLeft -= 1;
     return minorLeft >= 0;
-  }).slice(0, places));
+  });
+  const chosen = new Set([...better, ...others.filter(isTiny)].slice(0, places));
 
   const stored = [];
   for (const image of found.filter((one) => one === logo || chosen.has(one))) {

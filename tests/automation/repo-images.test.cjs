@@ -265,41 +265,81 @@ const FLUTTER = [
   ...['20x20@1x', '20x20@2x', '60x60@3x', '83.5x83.5@2x', '1024x1024@1x'].map((n) => `${IOS}/AppIcon.appiconset/Icon-App-${n}.png`),
   ...['', '@2x', '@3x'].map((n) => `${IOS}/LaunchImage.imageset/LaunchImage${n}.png`),
   ...[16, 128, 1024].map((n) => `macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_${n}.png`),
-  'web/favicon.png', 'web/icons/Icon-192.png', 'web/icons/Icon-512.png', 'web/icons/Icon-maskable-192.png', 'web/icons/Icon-maskable-512.png',
+  'pubspec.yaml', 'web/favicon.png', 'web/icons/Icon-192.png', 'web/icons/Icon-512.png', 'web/icons/Icon-maskable-192.png', 'web/icons/Icon-maskable-512.png',
 ];
-// [what, files, first logo, first screenshot]
+const SMALL = ['home_icon', 'menu', 'search-icon', 'search_icon', 'menu-icon', 'menu_icon', 'check-icon', 'favicon', 'mail'];
+const isSmall = (path) => SMALL.some((name) => path.split('/').pop().includes(name));
+// [what, files, logos offered, other images offered]
 const PROJECTS = [
   ['Flutter app', [...FLUTTER, 'assets/images/onboarding.png', 'assets/images/logo.png', 'assets/icons/home_icon.png'],
-    'assets/images/logo.png', 'assets/images/onboarding.png'],
-  ['Flutter app without its own logo file', FLUTTER, 'web/icons/Icon-512.png', undefined],
-  ['Flutter app with a source icon', [...FLUTTER, 'assets/icon/icon.png', 'assets/icon/menu.png'], 'assets/icon/icon.png', 'assets/icon/menu.png'],
+    ['assets/images/logo.png', `${IOS}/AppIcon.appiconset/Icon-App-1024x1024@1x.png`], ['assets/images/onboarding.png']],
+  ['Flutter app with only its web icons left at default', FLUTTER,
+    [`${IOS}/AppIcon.appiconset/Icon-App-1024x1024@1x.png`, `${RES}/mipmap-xxxhdpi/ic_launcher.png`], []],
+  ['Flutter app with a source icon', [...FLUTTER, 'assets/icon/icon.png', 'assets/icon/menu.png'],
+    ['assets/icon/icon.png', `${IOS}/AppIcon.appiconset/Icon-App-1024x1024@1x.png`], ['assets/icon/menu.png']],
+  ['Flutter app with sign-in buttons', [...FLUTTER, 'assets/images/google_logo.png', 'assets/images/apple_logo.png'],
+    [`${IOS}/AppIcon.appiconset/Icon-App-1024x1024@1x.png`, `${RES}/mipmap-xxxhdpi/ic_launcher.png`], []],
+  ['React Native app with sign-in buttons', ['assets/googleLogo.png', 'assets/sign-in-with-apple-logo.png', 'assets/facebook-icon.png', 'assets/icon.png'],
+    ['assets/icon.png', 'assets/googleLogo.png'], []],
   ['Next.js app', ['app/icon.png', 'app/apple-icon.png', 'app/opengraph-image.png', 'public/images/team.jpg', 'public/search-icon.png', 'public/favicon-32x32.png'],
-    'app/icon.png', 'app/opengraph-image.png'],
+    ['app/icon.png', 'app/apple-icon.png'], ['app/opengraph-image.png', 'public/images/team.jpg']],
   ['Next.js app with a favicon generator set', ['public/favicon-16x16.png', 'public/android-chrome-192x192.png', 'public/android-chrome-512x512.png', 'public/apple-touch-icon.png', 'public/screenshots/home.png'],
-    'public/android-chrome-512x512.png', 'public/screenshots/home.png'],
+    ['public/android-chrome-512x512.png', 'public/apple-touch-icon.png'], ['public/screenshots/home.png']],
   ['Android app', [
     ...DENSITIES.flatMap((d) => ['ic_launcher', 'ic_launcher_round', 'ic_launcher_foreground'].map((n) => `app/src/main/res/mipmap-${d}/${n}.webp`)),
     ...DENSITIES.map((d) => `app/src/main/res/drawable-${d}/ic_search_icon.png`),
     'app/src/main/ic_launcher-playstore.png', 'fastlane/metadata/android/en-US/images/featureGraphic.png',
     'fastlane/metadata/android/en-US/images/phoneScreenshots/1.png',
-  ], 'app/src/main/ic_launcher-playstore.png', 'fastlane/metadata/android/en-US/images/phoneScreenshots/1.png'],
+  ], ['app/src/main/ic_launcher-playstore.png', 'app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp'],
+  ['fastlane/metadata/android/en-US/images/phoneScreenshots/1.png', 'fastlane/metadata/android/en-US/images/featureGraphic.png']],
   ['Android app without a Play Store icon', [
     ...DENSITIES.map((d) => `app/src/main/res/drawable-${d}/ic_menu_icon.png`), ...DENSITIES.map((d) => `app/src/main/res/mipmap-${d}/ic_launcher.png`),
-  ], 'app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', undefined],
+  ], ['app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', 'app/src/main/res/drawable-xxxhdpi/ic_menu_icon.png'], []],
+  ['Android app with a logo for each density', DENSITIES.flatMap((d) => [`app/src/main/res/drawable-${d}/logo.png`, `app/src/main/res/mipmap-${d}/ic_launcher.png`]),
+    ['app/src/main/res/drawable-xxxhdpi/logo.png', 'app/src/main/res/mipmap-xxxhdpi/ic_launcher.png'], []],
   ['monorepo', [
     'apps/docs/public/favicon.png', 'apps/web/public/icons/menu-icon.png', 'apps/web/public/logo.png', 'apps/web/public/og-image.png',
     'packages/ui/src/assets/check-icon.png', 'packages/ui/src/assets/pattern.png',
-  ], 'apps/web/public/logo.png', 'apps/web/public/og-image.png'],
-  ['HTML site', ['img/bg.jpg', 'img/logo.png', 'img/icons/mail.png', 'favicon-32x32.png'], 'img/logo.png', 'img/bg.jpg'],
+  ], ['apps/web/public/logo.png', 'packages/ui/src/assets/check-icon.png', 'apps/docs/public/favicon.png', 'apps/web/public/icons/menu-icon.png'],
+  ['apps/web/public/og-image.png', 'packages/ui/src/assets/pattern.png']],
+  ['HTML site', ['img/bg.jpg', 'img/logo.png', 'img/icons/mail.png', 'favicon-32x32.png'],
+    ['img/logo.png', 'favicon-32x32.png'], ['img/bg.jpg', 'img/icons/mail.png']],
 ];
 
-test('folder images: the first logo and screenshot of typical projects', () => {
-  for (const [what, files, logo, shot] of PROJECTS) {
+test('folder images: what typical projects offer', async () => {
+  // Each file has its path at its end, to recognise it again.
+  const body = (path, logos) => (isSmall(path) ? png(32, 32, path) : logos.includes(path) ? png(192, 192, path) : png(800, 500, path));
+  for (const [what, files, logos, others] of PROJECTS) {
     for (const order of [files, [...files].reverse()]) {
-      const { logos, shots } = listed(order);
-      assert.deepEqual([logos[0], shots[0]], [logo, shot], what);
+      const { bucket } = await collect({
+        readme: null, max: 8, files: order.map((path) => ({ path, size: 1 })),
+        routes: Object.fromEntries(files.map((path) => [`${RAW}/${path.split('/').map(encodeURIComponent).join('/')}`, body(path, listed(files).logos)])),
+      });
+      assert.deepEqual(bucket.saved.map(({ buffer }) => buffer.subarray(33).toString()), [...logos, ...others], what);
     }
   }
+});
+
+test('folder images: logos of well-known services come last', () => {
+  const services = ['a/google-logo.png', 'a/GithubIcon.png', 'a/sign_in_with_apple_icon.png', 'a/logo-apple.png', 'a/stripe_logo-512.png'];
+  const own = ['a/icons/close-icon.png', 'a/googly-logo.png', 'a/pineapple-logo.png', 'b/apple-touch-icon.png', 'b/apple-icon-180x180.png'];
+  const { logos } = listed([...services, ...own]);
+  assert.deepEqual([logos.slice(0, 5).sort(), logos.slice(5).sort()], [[...own].sort(), [...services].sort()]);
+  // Unless the repository is about that service.
+  const files = ['a/github-logo.png', 'a/icon.png'].map((path) => ({ path, size: 1 }));
+  assert.equal(folderImagePaths(files, 'My-GitHub-Stats').logos[0], 'a/github-logo.png');
+  assert.equal(folderImagePaths(files, 'demo').logos[0], 'a/icon.png');
+});
+
+test('folder images: a size above 1024 is a large one, maskable icons are skipped', () => {
+  assert.deepEqual(listed(['x/icons/icon-512.png', 'x/icons/icon-2048.png', 'x/a-icon.png', 'x/icons/icon-maskable-512.png', 'x/maskable_icon.png']).logos, ['x/icons/icon-2048.png', 'x/a-icon.png']);
+});
+
+test('folder images: names with long runs of digits are read quickly', () => {
+  const digits = '1'.repeat(100000);
+  const started = Date.now();
+  listed([`a/icon-${digits}.png`, `a/${digits}/icon.png`, `a/${digits}.${digits}/icon.png`, `a/icon-${`${digits}x`.repeat(3)}.png`, `a/icon${'1.'.repeat(50000)}.png`, `${'1x'.repeat(50000)}/icon.png`]);
+  assert.ok(Date.now() - started < 1000, `${Date.now() - started} ms`);
 });
 
 test('folder images: icon folders come last', () => {
@@ -574,6 +614,28 @@ test('a small icon does not take the place of a screenshot', async () => {
     });
     assert.deepEqual(names, shots);
   }
+});
+
+test('tiny icons only fill the places left over', async () => {
+  const shots = Array.from({ length: 6 }, (_, i) => `docs/s${i}.png`);
+  const icons = ['a-icon.png', 'b-icon.png', 'c-icon.png', 'd-icon.png'];
+  const { names } = await collect({
+    max: 8, readme: null, files: [...icons, ...shots].map((path) => ({ path, size: 9 })),
+    routes: Object.fromEntries([...icons.map((n) => [`${RAW}/${n}`, png(24, 24, n)]), ...shots.map((n) => [`${RAW}/${n}`, png(1200, 800, n)])]),
+  });
+  assert.deepEqual(names, ['a-icon.png', 'b-icon.png', 's0.png', 's1.png', 's2.png', 's3.png', 's4.png', 's5.png']);
+});
+
+test('a service logo in a folder does not take the sure place of the logo in the README', async () => {
+  const shots = Array.from({ length: 8 }, (_, i) => `s${i}.png`);
+  const { names, images } = await collect({
+    max: 8, readme: [...shots.slice(0, 7), 'brand-logo.png'].map((n) => `![x](${n})`).join(''), files: ['a/google-logo.png'].map((path) => ({ path, size: 9 })),
+    routes: { ...Object.fromEntries(shots.map((n) => [`${RAW}/${n}`, png(1200, 800, n)])), [`${RAW}/brand-logo.png`]: png(300, 300), [`${RAW}/a/google-logo.png`]: png(512, 512) },
+  });
+  assert.deepEqual(names, [...shots.slice(0, 7), 'brand-logo.png']);
+  const service = { ...images[7], name: 'google-logo.png', url: 'u:google' };
+  assert.equal(pickRoles([service, images[7]]).image, images[7].url);
+  assert.equal(pickRoles([service, images[0]]).image, images[0].url);
 });
 
 test('never more than eight images', async () => {
