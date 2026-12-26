@@ -35,10 +35,14 @@
   <!-- Shared enums + agent config schema (plain JS global; before data.jsx for experience date migration) -->
   <script src="shared-schema.js"></script>
 
+  <!-- Admin logic without React, also tested with node --test -->
+  <script src="admin/draft-merge.js"></script>
+  <script src="admin/review-logic.js"></script>
+
   <!-- Site data (seeds the dashboard with current content) -->
   <script type="text/babel" data-presets="env,react" src="data.jsx"></script>
 
-  <!-- Admin app (order matters: store → md → ui → crop → editors → bot → agent → app) -->
+  <!-- Admin app (order matters: store → md → ui → crop → editors → review → bot → agent → app) -->
   <script type="text/babel" data-presets="env,react" src="admin/store.jsx"></script>
   <script src="md.jsx"></script>
   <script type="text/babel" data-presets="env,react" src="admin/ui.jsx"></script>
@@ -48,6 +52,7 @@
   <script type="text/babel" data-presets="env,react" src="admin/crop.jsx"></script>
   <script type="text/babel" data-presets="env,react" src="admin/editors.jsx"></script>
   <script type="text/babel" data-presets="env,react" src="admin/editors-wp.jsx"></script>
+  <script type="text/babel" data-presets="env,react" src="admin/review.jsx"></script>
   <script type="text/babel" data-presets="env,react" src="admin/provider-card.jsx"></script>
   <script type="text/babel" data-presets="env,react" src="admin/bot.jsx"></script>
   <script type="text/babel" data-presets="env,react" src="admin/agent.jsx"></script>

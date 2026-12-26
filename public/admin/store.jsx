@@ -1099,7 +1099,8 @@ const Store = {
         : (payload && payload.error ? String(payload.error) : null)
           || (parseErr ? `${path} returned invalid JSON` : null)
           || `HTTP ${r.status} from ${path}${body ? ' — ' + body.slice(0, 400) : ''}`;
-      return { error: err, message: msg, status: r.status };
+      // Details such as `fields` or `resetAt` stay, for the page to act on.
+      return { ...payload, error: err, message: msg, status: r.status };
     };
     if (!r.ok) return structuredErr(data);
     if (parseErr) return structuredErr(null);
@@ -1309,6 +1310,33 @@ const Store = {
     } catch (e) { return []; }
   },
 
+  /* ---------- Automation (Review page) ---------- */
+  automation(action, payload) {
+    return this._agentFetch('/automation', { ...payload, action });
+  },
+  _reviewItem(doc) {
+    const { createdAt, updatedAt, decidedAt, ...item } = doc.data();
+    return { ...item, id: doc.id, listedAt: fsTsToIso(decidedAt || createdAt) };
+  },
+  // -> the item as the server has it now, or null
+  async fsLoadReviewItem(id) {
+    if (!this.fsReady()) return null;
+    try {
+      const snap = await window.fb.db.doc('review_items/' + id).get();
+      return snap.exists ? this._reviewItem(snap) : null;
+    } catch (e) { console.warn('[store] review item', e && e.message); return null; }
+  },
+  // Calls back with the items that have this status, newest first, or null when they
+  // cannot be read. Returns an unsubscribe fn.
+  listenReviewItems(status, cb) {
+    if (!this.fsReady()) return () => {};
+    return window.fb.db.collection('review_items').where('status', '==', status).onSnapshot(
+      (snap) => cb(snap.docs.map((doc) => this._reviewItem(doc))
+        .sort((a, b) => String(b.listedAt).localeCompare(String(a.listedAt)))),
+      (e) => { console.warn('[store] review listen', e && e.message); cb(null); }
+    );
+  },
+
   /* ---------- Live draft listener (U14) ----------
      Subscribe to content/draft so the agent's server-side writes appear in the
      open admin tab. Returns an unsubscribe fn. The callback gets
@@ -1367,11 +1395,16 @@ function useContent() {
   //  pendingRemoteRef — a remote change that arrived while a field was focused; it
   //    is adopted once focus leaves (so we never stomp the value under the cursor).
   //  serverDraftUpdatedAtMsRef — last known Firestore content/draft updatedAt (precondition).
+  //  savedRef — the draft as Firestore has it, as far as we know. What differs from it in
+  //    contentRef is an edit that still has to be saved.
+  //  sendingJsonRef — JSON of the save under way, so its echo is not taken for a remote change.
   const agentBusyRef = React.useRef(false);
   const syncedRef = React.useRef(false);
   const lastJsonRef = React.useRef('');
   const pendingRemoteRef = React.useRef(null);
   const serverDraftUpdatedAtMsRef = React.useRef(0);
+  const savedRef = React.useRef(null); // { content, json }
+  const sendingJsonRef = React.useRef('');
   /* Debounced fsSaveDraft can still be in flight when Publish runs; bumping
      draftSaveGenRef invalidates scheduled + completing saves so a stale write
      cannot land on Firestore after ship and revert the draft via the listener. */
@@ -1386,11 +1419,18 @@ function useContent() {
   const savedClearTimer = React.useRef(null);
   const queuedSyncRef = React.useRef(null);
   const scheduleDraftSyncRef = React.useRef(null);
+  const adoptRemoteDraftRef = React.useRef(null);
   const contentRef = React.useRef(content);
   const publishedSnapshotRef = React.useRef(publishedSnapshot);
   const publishedAtRef = React.useRef(publishedAt);
   const draftUpdatedAtRef = React.useRef(draftUpdatedAt);
   React.useEffect(() => { contentRef.current = content; }, [content]);
+  // contentRef must hold an edit at once: a save can start before React renders it.
+  const applyContent = React.useCallback((next) => { contentRef.current = next; setContent(next); }, []);
+  const noteSaved = React.useCallback((saved, updatedAtMs) => {
+    savedRef.current = { content: saved, json: contentStateJson(saved) };
+    if (updatedAtMs > 0) serverDraftUpdatedAtMsRef.current = updatedAtMs;
+  }, []);
   React.useEffect(() => { publishedSnapshotRef.current = publishedSnapshot; }, [publishedSnapshot]);
   React.useEffect(() => { publishedAtRef.current = publishedAt; }, [publishedAt]);
   React.useEffect(() => { draftUpdatedAtRef.current = draftUpdatedAt; }, [draftUpdatedAt]);
@@ -1440,47 +1480,56 @@ function useContent() {
     });
     return promise;
   }, [bumpDraftSyncStatus, syncDraftSavingFlag]);
+  // The draft was changed somewhere else first. adoptRemoteDraft joins those changes with
+  // ours and schedules a save of the result. Resolves to false when that was not possible.
   const handleSaveConflict = React.useCallback(async () => {
     const remoteDoc = await Store.fsLoadDraftDoc();
-    if (!remoteDoc || !remoteDoc.content) return;
-    const merged = mergeContentSnapshot(remoteDoc.content);
-    const json = contentStateJson(merged);
-    lastJsonRef.current = json;
-    if (typeof remoteDoc.updatedAtMs === 'number' && remoteDoc.updatedAtMs > 0) {
-      serverDraftUpdatedAtMsRef.current = remoteDoc.updatedAtMs;
-    }
-    Store.saveDraft(merged);
-    setContent(merged);
-    setRemoteDraftNotice((n) => n + 1);
+    if (!remoteDoc || !remoteDoc.content) return false;
+    adoptRemoteDraftRef.current(remoteDoc.content, { updatedAtMs: remoteDoc.updatedAtMs, notify: true });
+    return true;
   }, []);
+  // Resolves to { ok, reason }.
   const runDraftSave = React.useCallback((canonical, saveGen) => {
     const gen = typeof saveGen === 'number' ? saveGen : draftSaveGenRef.current;
+    const earlier = draftSaveInFlightRef.current;
     return trackDraftSave((async () => {
-      if (gen !== draftSaveGenRef.current) return;
+      const cancelled = { ok: false, reason: 'cancelled' };
+      // One at a time: a save needs the server time that the one before it leaves behind.
+      const before = earlier && await earlier.catch(() => null);
+      if (before && before.reason === 'conflict') return before; // a save of the joined draft is scheduled
+      if (gen !== draftSaveGenRef.current) return cancelled;
       if (!syncedRef.current || pendingRemoteRef.current) {
         queuedSyncRef.current = canonical;
         bumpDraftSyncStatus('pending');
-        return;
+        return { ok: false, reason: 'waiting' };
       }
       const prior = serverDraftUpdatedAtMsRef.current || 0;
+      const json = contentStateJson(canonical);
+      sendingJsonRef.current = json;
       const result = await Store.fsSaveDraft(canonical, prior);
-      if (gen !== draftSaveGenRef.current) return;
       if (!result || !result.ok) {
-        if (result && result.reason === 'stale-precondition') {
-          await handleSaveConflict();
-          bumpDraftSyncStatus('error');
-        } else {
-          bumpDraftSyncStatus('error');
+        sendingJsonRef.current = '';
+        if (gen !== draftSaveGenRef.current) return cancelled;
+        if (result && result.reason === 'stale-precondition' && await handleSaveConflict()) {
+          return { ok: false, reason: 'conflict' };
         }
-        return;
+        bumpDraftSyncStatus('error');
+        return { ok: false, reason: 'failed' };
       }
       const fresh = await Store.fsLoadDraftDoc();
-      if (gen !== draftSaveGenRef.current) return;
-      if (fresh && fresh.updatedAtMs) serverDraftUpdatedAtMsRef.current = fresh.updatedAtMs;
+      // From here on savedRef knows it. Kept longer, an undo that brings this content back
+      // would look like an echo.
+      sendingJsonRef.current = '';
+      // Someone else may have written since. Their time must not be taken for ours, or the
+      // next save would write over their change.
+      const isOurs = fresh && contentStateJson(fresh.content) === json;
+      if (isOurs || serverDraftUpdatedAtMsRef.current === prior) noteSaved(canonical, isOurs ? fresh.updatedAtMs : 0);
+      if (gen !== draftSaveGenRef.current) return cancelled;
       bumpDraftSyncStatus('saved');
       tryFlushQueuedSync();
+      return { ok: true };
     })());
-  }, [trackDraftSave, handleSaveConflict, bumpDraftSyncStatus, tryFlushQueuedSync]);
+  }, [trackDraftSave, handleSaveConflict, bumpDraftSyncStatus, tryFlushQueuedSync, noteSaved]);
   const cancelPendingDraftSync = React.useCallback(() => {
     if (draftTimer.current) {
       clearTimeout(draftTimer.current);
@@ -1516,9 +1565,9 @@ function useContent() {
       if (remoteDoc && remoteDoc.content) {
         const merged = mergeContentSnapshot(remoteDoc.content);
         Store.saveDraft(merged);
-        setContent(merged);
+        applyContent(merged);
         lastJsonRef.current = contentStateJson(merged);
-        if (remoteDoc.updatedAtMs) serverDraftUpdatedAtMsRef.current = remoteDoc.updatedAtMs;
+        noteSaved(merged, remoteDoc.updatedAtMs);
         if (pub && draftMatchesPublished(merged, pub)) {
           setPublishedSnapshot(pub);
           setDirty(false);
@@ -1543,7 +1592,7 @@ function useContent() {
       tryFlushQueuedSync();
     });
     return () => unsub();
-  }, [runDraftSave, touchDraftUpdatedAt, tryFlushQueuedSync]);
+  }, [runDraftSave, touchDraftUpdatedAt, tryFlushQueuedSync, applyContent, noteSaved]);
 
   const draftDiffersFromPublished = React.useMemo(() => {
     if (!publishedSnapshot) return false;
@@ -1608,32 +1657,91 @@ function useContent() {
   // U14 — adopt the agent's server-side draft writes into the open editor, and
   // keep the dedicated Agent page + floating dock in sync, WITHOUT stomping the
   // field the owner is actively editing.
+  // Edits that are not saved yet are kept on top of the remote draft and saved after it.
+  // `opts.replace` drops them instead.
   const adoptRemoteDraft = React.useCallback((remote, opts = {}) => {
     if (!remote) return;
-    const merged = mergeContentSnapshot(remote);
-    const json = contentStateJson(merged);
-    if (json === lastJsonRef.current) return; // our own echo
+    const updatedAtMs = opts.updatedAtMs > 0 ? opts.updatedAtMs : 0;
+    if (updatedAtMs && updatedAtMs < serverDraftUpdatedAtMsRef.current) return; // older than what we hold
+    const waiting = pendingRemoteRef.current;
+    if (waiting && updatedAtMs >= waiting.updatedAtMs) pendingRemoteRef.current = null;
+    const theirs = mergeContentSnapshot(remote);
+    const ours = mergeContentSnapshot(contentRef.current);
+    const base = savedRef.current;
+    noteSaved(theirs, updatedAtMs);
+
     // Firestore echoes / key-only diffs must not replace the editor when the
     // remote payload already matches the live published baseline.
     const pub = publishedSnapshotRef.current;
-    if (pub && draftMatchesPublished(merged, pub)) {
-      lastJsonRef.current = json;
-      if (typeof opts.updatedAtMs === 'number' && opts.updatedAtMs > 0) {
-        serverDraftUpdatedAtMsRef.current = opts.updatedAtMs;
-      }
+    if (pub && draftMatchesPublished(theirs, pub) && draftMatchesPublished(ours, theirs)) {
+      lastJsonRef.current = savedRef.current.json;
       return;
     }
+    const next = opts.replace || !base
+      ? theirs
+      : mergeContentSnapshot(window.DRAFT_MERGE.mergeDraftEdits(base.content, ours, theirs));
+    const json = contentStateJson(next);
     lastJsonRef.current = json;
-    if (typeof opts.updatedAtMs === 'number' && opts.updatedAtMs > 0) {
-      serverDraftUpdatedAtMsRef.current = opts.updatedAtMs;
-      const iso = new Date(opts.updatedAtMs).toISOString();
-      Store.write(LS.draftUpdatedAt, iso);
-      setDraftUpdatedAt(iso);
+    if (json !== contentStateJson(ours)) {
+      if (updatedAtMs) {
+        const iso = new Date(updatedAtMs).toISOString();
+        Store.write(LS.draftUpdatedAt, iso);
+        setDraftUpdatedAt(iso);
+      }
+      Store.saveDraft(next);
+      applyContent(next);
+      if (opts.notify) setRemoteDraftNotice((n) => n + 1);
     }
-    Store.saveDraft(merged);
-    setContent(merged);
-    if (opts.notify) setRemoteDraftNotice((n) => n + 1);
-  }, []);
+    // Whatever waited to be saved was based on the older draft.
+    queuedSyncRef.current = null;
+    if (draftTimer.current) { clearTimeout(draftTimer.current); draftTimer.current = null; }
+    if (json !== savedRef.current.json) scheduleDraftSyncRef.current(next);
+    else if (draftSyncStatusRef.current === 'pending') bumpDraftSyncStatus('idle');
+  }, [applyContent, noteSaved, bumpDraftSyncStatus]);
+  adoptRemoteDraftRef.current = adoptRemoteDraft;
+
+  /* Saves every pending edit now. Call it right before the server changes the draft, and
+     call setAgentBusy(true) as soon as it resolves: later edits then wait for the result.
+     Pausing autosave alone would queue the old draft and write it over that change.
+     -> { ok, message } */
+  const flushDraftNow = React.useCallback(async () => {
+    const failures = {
+      conflict: 'Your draft was changed somewhere else, so both versions were joined. Check it, then try again.',
+      waiting: 'A newer version of your draft is loading. Try again in a moment.',
+      cancelled: 'Your draft was replaced while it was being saved. Check it, then try again.',
+      failed: 'Your latest edits could not be saved, so nothing else was changed. Check your connection, then try again.',
+    };
+    const stop = (message) => ({ ok: false, message });
+    const blocker = () => {
+      if (publishInFlightRef.current) return 'Your site is being published. Try again when that is done.';
+      if (agentBusyRef.current) return 'The draft is being changed right now. Try again in a moment.';
+      if (!Store.fsReady() || !syncedRef.current) return 'Your draft has not loaded yet. Try again in a moment.';
+      return pendingRemoteRef.current ? failures.waiting : null;
+    };
+    // Each round saves what was typed during the round before it.
+    for (let round = 0; round < 6; round += 1) {
+      const running = draftSaveInFlightRef.current;
+      const earlier = running && await running.catch(() => null);
+      if (earlier && earlier.reason === 'conflict') return stop(failures.conflict);
+      const reason = blocker();
+      if (reason) return stop(reason);
+      if (draftSaveInFlightRef.current) continue;
+
+      if (draftTimer.current) { clearTimeout(draftTimer.current); draftTimer.current = null; }
+      queuedSyncRef.current = null; // contentRef holds the same or newer
+      const canonical = mergeContentSnapshot(contentRef.current);
+      const json = contentStateJson(canonical);
+      if (savedRef.current && json === savedRef.current.json) {
+        syncDraftSavingFlag();
+        if (draftSyncStatusRef.current === 'pending') bumpDraftSyncStatus('idle');
+        return { ok: true, message: '' };
+      }
+      lastJsonRef.current = json;
+      const result = await runDraftSave(canonical, draftSaveGenRef.current);
+      if (!result.ok) return stop(failures[result.reason]);
+    }
+    return stop('Your draft is still being edited. Try again when you are done.');
+  }, [runDraftSave, syncDraftSavingFlag, bumpDraftSyncStatus]);
 
   React.useEffect(() => {
     Store._draftAdopter = adoptRemoteDraft;
@@ -1647,9 +1755,11 @@ function useContent() {
       if (unsub) { unsub(); unsub = null; }
       if (!u) return;
       unsub = Store.fsDraftListen(({ content: remote, updatedAtMs }) => {
-        if (!remote) return;
+        if (!remote || (updatedAtMs && updatedAtMs < serverDraftUpdatedAtMsRef.current)) return;
         const json = contentStateJson(remote);
-        if (json !== lastJsonRef.current) {
+        // Our own save. By now lastJsonRef may hold what was typed after it.
+        const isEcho = [lastJsonRef.current, sendingJsonRef.current, savedRef.current && savedRef.current.json].includes(json);
+        if (!isEcho) {
           const guarded = Date.now() < publishCooldownUntilRef.current;
           if (guarded) {
             const pub = publishedSnapshotRef.current;
@@ -1661,10 +1771,11 @@ function useContent() {
             return;
           }
         }
-        if (json === lastJsonRef.current) {
+        if (isEcho) {
           const pub = publishedSnapshotRef.current;
           const pubAt = publishedAtRef.current;
-          if (updatedAtMs) serverDraftUpdatedAtMsRef.current = updatedAtMs;
+          // Without a time it is a local write that the server has not confirmed.
+          if (updatedAtMs) noteSaved(mergeContentSnapshot(remote), updatedAtMs);
           if (pub && pubAt && draftMatchesPublished(remote, pub) && draftUpdatedAtRef.current !== pubAt) {
             touchDraftUpdatedAt(pubAt);
           }
@@ -1678,7 +1789,8 @@ function useContent() {
           if (queuedSyncRef.current) bumpDraftSyncStatus('pending');
           return;
         }
-        adoptRemoteDraft(remote, { updatedAtMs, notify: true });
+        // While busy, the change is one that was asked for here.
+        adoptRemoteDraft(remote, { updatedAtMs, notify: !agentBusyRef.current });
       });
     });
     // Flush a deferred remote change once the owner stops editing.
@@ -1690,41 +1802,38 @@ function useContent() {
       }
     }, 1200);
     return () => { if (unsub) unsub(); unsubAuth(); clearInterval(flush); };
-  }, [adoptRemoteDraft, bumpDraftSyncStatus, syncDraftSavingFlag, tryFlushQueuedSync]);
+  }, [adoptRemoteDraft, bumpDraftSyncStatus, syncDraftSavingFlag, tryFlushQueuedSync, noteSaved]);
 
   const setAt = React.useCallback((path, value) => {
-    let computed;
-    setContent((prev) => {
-      const keys = Array.isArray(path) ? path : String(path).split('.');
-      // Path-only immutable update: only the spine to the edited leaf is copied;
-      // sibling branches keep their identity. Avoids deep-cloning the whole tree
-      // on every keystroke (huge for autosave perf) and prevents a stray
-      // non-serializable value anywhere else in state from breaking edits.
-      const copyIn = (node, depth) => {
-        if (depth === keys.length) return value;
-        const k = keys[depth];
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') return node;
-        const child = node && typeof node === 'object' && !Array.isArray(node) ? Reflect.get(node, k) : undefined;
-        const base = node && typeof node === 'object' && !Array.isArray(node) ? { ...node } : {};
-        Reflect.set(base, k, copyIn(child, depth + 1));
-        return base;
-      };
-      const next = copyIn(prev, 0);
-      Store.saveDraft(next);
-      computed = next;
-      return next;
-    });
+    const keys = Array.isArray(path) ? path : String(path).split('.');
+    // Path-only immutable update: only the spine to the edited leaf is copied;
+    // sibling branches keep their identity. Avoids deep-cloning the whole tree
+    // on every keystroke (huge for autosave perf) and prevents a stray
+    // non-serializable value anywhere else in state from breaking edits.
+    const copyIn = (node, depth) => {
+      if (depth === keys.length) return value;
+      const k = keys[depth];
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return node;
+      const child = node && typeof node === 'object' && !Array.isArray(node) ? Reflect.get(node, k) : undefined;
+      const base = node && typeof node === 'object' && !Array.isArray(node) ? { ...node } : {};
+      Reflect.set(base, k, copyIn(child, depth + 1));
+      return base;
+    };
+    const next = copyIn(contentRef.current, 0);
+    Store.saveDraft(next);
+    applyContent(next);
     setDirty(true);
     touchDraftUpdatedAt();
-    if (computed) scheduleDraftSync(computed);
-  }, [scheduleDraftSync, touchDraftUpdatedAt]);
+    scheduleDraftSync(next);
+  }, [scheduleDraftSync, touchDraftUpdatedAt, applyContent]);
 
   const replace = React.useCallback((next) => {
-    setContent(next); Store.saveDraft(next); setDirty(true); touchDraftUpdatedAt(); scheduleDraftSync(next);
-  }, [scheduleDraftSync, touchDraftUpdatedAt]);
+    applyContent(next); Store.saveDraft(next); setDirty(true); touchDraftUpdatedAt(); scheduleDraftSync(next);
+  }, [scheduleDraftSync, touchDraftUpdatedAt, applyContent]);
 
   const publish = React.useCallback(async () => {
-    if (publishInFlightRef.current) return false;
+    // Publishing writes the whole draft, so it would undo what the server is changing now.
+    if (publishInFlightRef.current || agentBusyRef.current) return false;
     publishInFlightRef.current = true;
     publishCooldownUntilRef.current = Date.now() + PUBLISH_LISTENER_GUARD_MS;
     setPublishing(true);
@@ -1747,7 +1856,7 @@ function useContent() {
                 'Draft was updated on another device. Load the remote draft before publishing?'
               );
               if (reload) {
-                adoptRemoteDraft(remoteDoc.content, { updatedAtMs: remoteDoc.updatedAtMs, notify: true });
+                adoptRemoteDraft(remoteDoc.content, { updatedAtMs: remoteDoc.updatedAtMs, notify: true, replace: true });
                 return false;
               }
             }
@@ -1902,7 +2011,7 @@ function useContent() {
     content, setAt, replace, publish, reset, discardDraft, syncDraftFromPublished, previewDraft,
     dirty, hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, draftUpdatedAt,
     publishedSnapshot, publishedAt, setDirty, synced, remoteDraftNotice,
-    saveLLMConfig, agentBusy, setAgentBusy, adoptRemoteDraft,
+    saveLLMConfig, agentBusy, setAgentBusy, adoptRemoteDraft, flushDraftNow,
     publishing, draftSaving, draftSyncStatus, canPublish, revertToPublishedVersion, revertDraftFromArchive,
   };
 }
@@ -2124,6 +2233,6 @@ function deleteCustomVibeSlot(cosmetics, slotId) {
 
 window.ADMIN_STORE = {
   Store, buildDefaultContent, useContent, useAnalytics, useVersionHistory, LLM_PROVIDERS, LS,
-  contentFingerprint, draftMatchesPublished, mergeDraftApiKeys, canonicalPublishedFromDraft, fsTsToIso, MAX_PUBLISHED_VERSIONS,
+  contentFingerprint, contentForCompare, draftMatchesPublished, mergeDraftApiKeys, canonicalPublishedFromDraft, fsTsToIso, MAX_PUBLISHED_VERSIONS,
   CUSTOM_VIBE_UI, snapshotCosForCompare, cosmeticsSnapshotsEqual, getCustomVibeUiState, getCustomVibeDisplayId, deleteCustomVibeSlot,
 };

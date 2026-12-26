@@ -576,6 +576,7 @@ const NAV = [
       { id: 'appearance', label: 'Appearance', icon: 'palette' },
     ]
   },
+  { group: 'AUTOMATION', items: [{ id: 'review', label: 'Review', icon: 'check' }] },
   {
     group: 'ASSISTANT', items: [
       { id: 'agent', label: 'Agent', icon: 'chip' },
@@ -585,13 +586,13 @@ const NAV = [
   { group: 'SYSTEM', items: [{ id: 'sync', label: 'Sync & deploy', icon: 'sync' }] },
 ];
 
-const TITLES = { overview: 'Overview', analytics: 'Analytics', hero: 'Hero & intro', about: 'About', expertise: 'Expertise', work: 'Work history', projects: 'Projects', cards: 'Education & awards', contact: 'Contact', media: 'CV & media', appearance: 'Appearance', agent: 'Agent', bot: 'AmritBot', sync: 'Sync & deploy' };
+const TITLES = { overview: 'Overview', analytics: 'Analytics', hero: 'Hero & intro', about: 'About', expertise: 'Expertise', work: 'Work history', projects: 'Projects', cards: 'Education & awards', contact: 'Contact', media: 'CV & media', appearance: 'Appearance', review: 'Review', agent: 'Agent', bot: 'AmritBot', sync: 'Sync & deploy' };
 
 // Draft sync status in the sidebar/topbar — same slot as inbox triage (pending → saving → saved/error).
 function DraftSavingIndicator({ status, placement = 'sidebar' }) {
   if (!status || status === 'idle') return null;
   const spinning = status === 'pending' || status === 'saving';
-  const label = spinning ? 'Saving…' : status === 'saved' ? 'Saved' : status === 'error' ? 'Save conflict — refreshed' : '';
+  const label = spinning ? 'Saving…' : status === 'saved' ? 'Saved' : status === 'error' ? 'Draft not saved' : '';
   return (
     <div className={'inboxrun inboxrun--status inboxrun--' + placement + (status === 'saved' ? ' inboxrun--ok' : '') + (status === 'error' ? ' inboxrun--err' : '')} role="status" aria-live="polite">
       {spinning && <span className="inboxrun__spin" />}
@@ -602,7 +603,7 @@ function DraftSavingIndicator({ status, placement = 'sidebar' }) {
   );
 }
 
-function Sidebar({ route, go, content, draftSyncStatus, onLogout, open, onClose, adminTheme, setAdminTheme, adminAccent, setAdminAccent }) {
+function Sidebar({ route, go, content, reviewCount, draftSyncStatus, onLogout, open, onClose, adminTheme, setAdminTheme, adminAccent, setAdminAccent }) {
   const { AdminIcon } = window.ADMIN_UI;
   return (
     <aside className={'side' + (open ? ' side--open' : '')}>
@@ -617,7 +618,7 @@ function Sidebar({ route, go, content, draftSyncStatus, onLogout, open, onClose,
           <div key={g.group}>
             <div className="side__group">{g.group}</div>
             {g.items.map((it) => {
-              let cnt = null;
+              let cnt = (it.id === 'review' && reviewCount) || null;
               if (it.count) {
                 const arr = it.count.split('.').reduce((o, k) => (o != null && k !== '__proto__' && k !== 'constructor' && k !== 'prototype' ? Reflect.get(o, k) : undefined), content);
                 cnt = Array.isArray(arr) ? arr.length : null;
@@ -759,8 +760,9 @@ function AdminApp() {
     content, setAt, replace, publish, discardDraft, syncDraftFromPublished, previewDraft,
     hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, publishedSnapshot,
     publishedAt, draftUpdatedAt, saveLLMConfig, setAgentBusy, publishing, draftSyncStatus,
-    canPublish, remoteDraftNotice, synced, revertToPublishedVersion, revertDraftFromArchive,
+    canPublish, remoteDraftNotice, synced, flushDraftNow, adoptRemoteDraft, revertToPublishedVersion, revertDraftFromArchive,
   } = window.ADMIN_STORE.useContent();
+  const pendingReview = window.ADMIN_REVIEW.useReviewItems('pending', !!user);
   const { draftArchive, publishedVersions } = window.ADMIN_STORE.useVersionHistory(synced);
   useAEffect(() => {
     if (!remoteDraftNotice) return;
@@ -868,6 +870,7 @@ function AdminApp() {
       case 'contact': return <E.ContactEditor content={content} setAt={setAt} />;
       case 'media': return <E.MediaEditor content={content} setAt={setAt} analytics={analytics} />;
       case 'appearance': return <E.AppearanceEditor content={content} setAt={setAt} />;
+      case 'review': return <window.ADMIN_REVIEW.ReviewPage content={content} publishedSnapshot={publishedSnapshot} publishedAt={publishedAt} synced={synced} pending={pendingReview} flushDraftNow={flushDraftNow} setAgentBusy={setAgentBusy} adoptRemoteDraft={adoptRemoteDraft} />;
       case 'bot': return <BOT.BotAdmin content={content} setAt={setAt} saveLLMConfig={saveLLMConfig} />;
       case 'agent': return <window.ADMIN_AGENT.AgentPage route={route} go={go} openPreview={openPreview} setAgentBusy={setAgentBusy} publish={publish} canPublish={canPublish} publishing={publishing} />;
       case 'sync': return (
@@ -894,7 +897,7 @@ function AdminApp() {
   return (
     <div className="shell">
       <div className="nav-scrim" data-open={navOpen} onClick={() => setNavOpen(false)} />
-      <Sidebar route={route} go={go} content={content} draftSyncStatus={draftSyncStatus} onLogout={signOut} open={navOpen} onClose={() => setNavOpen(false)}
+      <Sidebar route={route} go={go} content={content} reviewCount={(pendingReview.items || []).length} draftSyncStatus={draftSyncStatus} onLogout={signOut} open={navOpen} onClose={() => setNavOpen(false)}
         adminTheme={adminTheme} setAdminTheme={setAdminTheme} adminAccent={adminAccent} setAdminAccent={setAdminAccent} />
       <div className="main">
         <div className="topbar">

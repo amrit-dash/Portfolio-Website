@@ -1,0 +1,232 @@
+/* What the Review page works out without React or Firebase.
+   Plain script: the browser gets window.REVIEW_LOGIC, tests use require(). */
+'use strict';
+
+(function () {
+  const { isSame } = typeof module !== 'undefined' && module.exports ? require('./draft-merge') : window.DRAFT_MERGE;
+
+  const LABELS = {
+    title: 'title', cat: 'category', type: 'type', image: 'thumbnail', gallery: 'gallery image', desc: 'description',
+    tags: 'tags', skills: 'skills', links: 'links', roleLine: 'your role', acceptFields: 'the ticked fields',
+  };
+  const FIELDS = ['title', 'cat', 'type', 'image', 'gallery', 'desc', 'tags', 'skills', 'links'];
+  const REQUIRED = ['title', 'desc', 'image'];
+
+  const list = (fields) => fields.map((field) => LABELS[field] || field).join(', ');
+  const isBlank = (value) => value == null || (Array.isArray(value) ? !value.length : !String(value).trim());
+  const isSameShown = (a, b) => (isBlank(a) && isBlank(b)) || isSame(a, b);
+  const isHttpLink = (href) => /^https?:\/\//i.test(String(href || '').trim());
+
+  /* ---------- the form of one item ---------- */
+
+  const valuesOf = ({ proposal, roleLine, acceptFields }) => ({
+    ...Object.fromEntries(FIELDS.map((field) => [field, proposal[field]])),
+    roleLine: roleLine || '',
+    acceptFields: acceptFields || [],
+  });
+
+  // A link row that is still empty is not an edit yet.
+  const isEmptyRow = ({ label, href }) => !label && !href;
+  const clean = (field, value) => (field === 'links' && Array.isArray(value)
+    ? value.filter((row) => !isEmptyRow(row)).map((row) => ({ ...row, label: String(row.label || '').trim(), href: String(row.href || '').trim() }))
+    : value);
+
+  function isGoodLink({ label, href }) {
+    if (!String(label || '').trim() || !isHttpLink(href)) return false;
+    try { return !!new URL(href.trim()).host; } catch (e) { return false; }
+  }
+  const badLinks = (links) => (links || []).flatMap((row, i) => (isEmptyRow(row) || isGoodLink(row) ? [] : [i]));
+
+  /* Holds what the owner types into one item and saves it. `send(payload)` calls saveItem.
+     `base` is what the server has, so only what differs from it is sent. An answer never
+     replaces what was typed after the request. */
+  function createItemForm({ item, send, onChange = () => {}, delay = 800, later = (run, ms) => setTimeout(run, ms), cancel = (id) => clearTimeout(id) }) {
+    let base = valuesOf(item);
+    let typed = base;
+    let refused = {}; // values the server did not accept, by field
+    let running = null;
+    let timer = null;
+    let error = '';
+    let isStopped = false;
+    let earlier = []; // what our saves stored; the listener can report them late
+
+    const isEqual = (field, a, b) => isSame(clean(field, a), clean(field, b));
+    const isEdited = (field) => !isEqual(field, typed[field], base[field]);
+    const isBad = (field) => (field === 'links' && badLinks(typed.links).length > 0)
+      || (field === 'type' && isBlank(typed.type))
+      || (Object.hasOwn(refused, field) && isSame(refused[field], typed[field]));
+    const edited = () => Object.keys(typed).filter(isEdited);
+    const bad = () => edited().filter(isBad);
+
+    // Takes over what the server has, except for fields with an edit it does not know.
+    // `sent` are the values it was just sent.
+    function rebase(server, sent = {}) {
+      const next = { ...typed };
+      for (const field of Object.keys(server)) {
+        const isKnown = !isEdited(field) || (Object.hasOwn(sent, field) && isEqual(field, typed[field], sent[field]));
+        if (isKnown && !isEqual(field, typed[field], server[field])) next[field] = server[field];
+      }
+      base = { ...base, ...server };
+      typed = next;
+    }
+
+    async function save(sent) {
+      const { roleLine, acceptFields, ...proposal } = Object.fromEntries(Object.entries(sent).map(([field, value]) => [field, clean(field, value)]));
+      const result = await send({
+        ...(Object.keys(proposal).length ? { proposal } : {}),
+        ...(roleLine === undefined ? {} : { roleLine }),
+        ...(acceptFields === undefined ? {} : { acceptFields }),
+      });
+      if (!result.error) {
+        error = '';
+        const { proposal: stored } = result;
+        rebase({ ...sent, ...(stored ? valuesOf({ ...base, ...sent, proposal: stored }) : {}) }, sent);
+        earlier = [...earlier, base].slice(-10);
+        return { ok: true };
+      }
+      const wrong = (result.error === 'invalid-fields' && result.fields || []).filter((field) => Object.hasOwn(sent, field));
+      if (wrong.length) { // the server saved nothing, so the others are sent again without these
+        wrong.forEach((field) => { refused[field] = sent[field]; });
+        return { ok: true };
+      }
+      error = explain(result);
+      return { ok: false, message: error };
+    }
+
+    async function flush() {
+      if (timer) { cancel(timer); timer = null; }
+      for (;;) {
+        if (running) { await running; continue; }
+        const ready = edited().filter((field) => !isBad(field));
+        if (isStopped || !ready.length) break;
+        running = save(Object.fromEntries(ready.map((field) => [field, typed[field]])));
+        onChange();
+        const result = await running;
+        running = null;
+        onChange();
+        if (!result.ok) return result;
+      }
+      return bad().length && !isStopped ? { ok: false, message: `Not saved yet: ${list(bad())}. Correct it first.` } : { ok: true };
+    }
+
+    return {
+      get values() { return typed; },
+      get badFields() { return bad(); },
+      get error() { return error; },
+      get status() { return running ? 'saving' : error ? 'failed' : bad().length ? 'bad' : edited().length ? 'waiting' : 'saved'; },
+      edit(changes) {
+        typed = { ...typed, ...changes };
+        if (timer) cancel(timer);
+        timer = later(() => { timer = null; flush(); }, delay);
+        onChange();
+      },
+      // Saves everything now. -> { ok, message }
+      flush,
+      // The item as the listener reports it.
+      receive(next) {
+        const values = valuesOf(next);
+        if (isSame(values, base) || earlier.some((saved) => isSame(saved, values))) return;
+        rebase(values);
+        onChange();
+      },
+      // After the server changed the item: its version counts, whole.
+      replace(next) {
+        if (timer) { cancel(timer); timer = null; }
+        base = valuesOf(next);
+        typed = base;
+        refused = {};
+        error = '';
+        earlier = [];
+        onChange();
+      },
+      // The item is decided, so there is nothing left to save.
+      stop() {
+        if (timer) { cancel(timer); timer = null; }
+        isStopped = true;
+      },
+    };
+  }
+
+  /* ---------- what is shown ---------- */
+
+  // The fields an update would change. `hasMoved`: edited on the site since it was drafted.
+  function updateRows({ values, live, current }) {
+    return FIELDS
+      .filter((field) => !isSameShown(live[field], clean(field, values[field])))
+      .map((field) => ({
+        field, label: LABELS[field], old: live[field], next: clean(field, values[field]), hasMoved: !!current && !isSameShown(live[field], current[field]),
+      }));
+  }
+
+  // Why the item cannot be approved as it stands, or ''.
+  function approveBlocker({ item, values, live }) {
+    const missing = (fields) => {
+      const empty = fields.filter((field) => isBlank(values[field]));
+      return empty.length ? `Add this first: ${list(empty)}.` : '';
+    };
+    if (item.kind !== 'update') return missing(REQUIRED);
+    if (!live) return 'The project this would update is not in your draft.';
+    const ticked = updateRows({ values, live }).map(({ field }) => field).filter((field) => values.acceptFields.includes(field));
+    return ticked.length ? missing(REQUIRED.filter((field) => ticked.includes(field))) : 'Tick at least one change.';
+  }
+
+  const projectsOf = (content) => ((content && content.projects) || []).filter(Boolean);
+
+  // Changed sections and projects that publishing would send besides this project.
+  // Both contents have to be in the same shape: see contentForCompare in store.jsx.
+  function countOtherChanges({ draft, published, projectId }) {
+    const [mine, live] = [draft || {}, published || {}];
+    const sections = [...new Set([...Object.keys(mine), ...Object.keys(live)])]
+      .filter((key) => key !== 'projects' && !isSame(mine[key], live[key]));
+    const byId = (content) => new Map(projectsOf(content).filter(({ id }) => id !== projectId).map((project) => [project.id, project]));
+    const [here, there] = [byId(mine), byId(live)];
+    const projects = [...new Set([...here.keys(), ...there.keys()])].filter((id) => !isSame(here.get(id), there.get(id)));
+    const order = (one, other) => [...one.keys()].filter((id) => other.has(id));
+    const isReordered = !isSame(order(here, there), order(there, here));
+    return sections.length + projects.length + (isReordered ? 1 : 0);
+  }
+
+  /* ---------- messages ---------- */
+
+  const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const SENTENCES = {
+    'changed-since': ({ fields = [] }) => `The project was edited after this was proposed: ${list(fields)}. What you see under "Now" is up to date again. Check it, then approve.`,
+    'target-missing': () => 'The project this would update is not in your draft any more. Make this a new project, or reject it.',
+    'already-project': () => 'This repository is on the site already. Edit it under Projects, or reject this item.',
+    'draft-missing': () => 'There is no saved draft of your site. Reload this page to save one, then try again.',
+    'github-unavailable': () => 'GitHub did not answer, so nothing was changed. Try again in a few minutes.',
+    'github-rate-limit': ({ resetAt }) => `GitHub does not take more requests for now. Try again ${resetAt ? `after ${time(resetAt)}` : 'in an hour'}.`,
+    'github-not-found': () => 'GitHub does not show this repository any more. It may be private, renamed or deleted.',
+    'missing-fields': ({ fields = [] }) => `Add this first: ${list(fields)}.`,
+    'invalid-fields': ({ fields = [] }) => `This cannot be saved as it is: ${list(fields)}.`,
+    'review-item-not-found': () => 'This item does not exist any more.',
+    'review-item-pending': () => 'This item is in Pending already.',
+    'review-item-approved': () => 'This item was approved already.',
+    'review-item-rejected': () => 'This item was rejected already.',
+    unreachable: () => 'The server did not answer. Check your connection and this list, then try again.',
+    cap: () => 'Today\'s limit for AI calls is reached, so nothing was drafted. Try again tomorrow.',
+  };
+  // One plain sentence for an error answer, or for an outcome that did nothing.
+  function explain(result) {
+    const sentence = SENTENCES[result.error || result.outcome];
+    return sentence ? sentence(result) : result.message || 'Something went wrong. Try again.';
+  }
+
+  // What an undo did, for the owner to read.
+  function describeUndo({ removed, restored, kept, published }, title) {
+    const isNew = removed;
+    return [
+      isNew ? `"${title}" is out of your draft and back in Pending.` : `The changes to "${title}" are undone, and the item is back in Pending.`,
+      !isNew && !restored.length && !kept.length ? 'Its project was not in your draft any more.' : '',
+      kept.length ? `Not undone, because you edited it after approving: ${list(kept)}.` : '',
+      published && isNew ? 'Visitors still see it until you publish. You cannot approve it again before that.' : '',
+      published && !isNew ? 'Visitors still see the changes until you publish.' : '',
+    ].filter(Boolean).join(' ');
+  }
+
+  const api = {
+    LABELS, FIELDS, list, isBlank, isHttpLink, badLinks, createItemForm, updateRows, approveBlocker, countOtherChanges, explain, describeUndo,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (typeof window !== 'undefined') window.REVIEW_LOGIC = api;
+})();

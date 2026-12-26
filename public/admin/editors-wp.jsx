@@ -141,46 +141,48 @@ function WorkEditor({ content, setAt }) {
 }
 
 /* ============ PROJECTS ============ */
-function ProjectBody({ p, expertise, onChange }) {
+// `marks` and `badLinks` are for the Review page: fields to check, and link rows that are not valid.
+function ProjectBody({ p, expertise, onChange, marks = [], badLinks = [] }) {
   const { Field, Input, TagInput, AdminIcon } = window.ADMIN_UI;
   const { ImageSlot } = window.ADMIN_CROP;
   const { TARGETS } = window.ADMIN_EDITORS;
   const set = (key, val) => onChange({ ...p, [key]: val });
   const skills = p.skills || [];
   const toggleSkill = (icon) => set('skills', skills.includes(icon) ? skills.filter((s) => s !== icon) : [...skills, icon]);
+  const mark = (key, hint) => (marks.includes(key) ? { className: 'field--check', hint: 'check this' } : { hint });
   const setLink = (i, key, val) => set('links', p.links.map((l, j) => j === i ? { ...l, [key]: val } : l));
 
   return (
     <>
       <div className="row">
-        <Field label="Title"><Input value={p.title} onChange={(v) => set('title', v)} /></Field>
-        <Field label="Category"><Input value={p.cat} onChange={(v) => set('cat', v)} /></Field>
-        <Field label="Type" hint=".ext badge"><Input value={p.type} onChange={(v) => set('type', v)} /></Field>
+        <Field label="Title" {...mark('title')}><Input aria-label="Title" value={p.title} onChange={(v) => set('title', v)} /></Field>
+        <Field label="Category" {...mark('cat')}><Input aria-label="Category" value={p.cat} onChange={(v) => set('cat', v)} /></Field>
+        <Field label="Type" {...mark('type', '.ext badge')}><Input aria-label="Type" value={p.type} onChange={(v) => set('type', v)} /></Field>
       </div>
-      <Field label="Description" hint="✨ to refine"><window.ADMIN_REFINER.RefineField label="Project description" context="The project description shown in the portfolio project folder modal — what it is, what was built, and the outcome." rows={3} value={p.desc} onChange={(v) => set('desc', v)} /></Field>
+      <Field label="Description" {...mark('desc', '✨ to refine')}><window.ADMIN_REFINER.RefineField label="Project description" context="The project description shown in the portfolio project folder modal — what it is, what was built, and the outcome." rows={3} value={p.desc} onChange={(v) => set('desc', v)} /></Field>
       <div className="grid2">
         <ImageSlot label="Folder / thumbnail image" value={p.image} target={TARGETS.projThumb} outputType="image/webp" storageKey={'projects/' + (p.id || 'p') + '-thumb'}
           hint="Shown on the project desktop" onChange={(url) => set('image', url)} />
         <ImageSlot label="Gallery image (modal)" value={p.gallery} target={TARGETS.projGallery} outputType="image/webp" storageKey={'projects/' + (p.id || 'p') + '-gallery'}
           hint="Large image inside the open modal" onChange={(url) => set('gallery', url)} />
       </div>
-      <Field label="Tags" hint="drag pills to reorder"><TagInput reorderable value={p.tags || []} onChange={(v) => set('tags', v)} placeholder="Add tag + Enter" /></Field>
-      <Field label="Filter skills" hint="which expertise modules surface this project">
+      <Field label="Tags" {...mark('tags', 'drag pills to reorder')}><TagInput reorderable value={p.tags || []} onChange={(v) => set('tags', v)} placeholder="Add tag + Enter" /></Field>
+      <Field label="Filter skills" {...mark('skills', 'which expertise modules surface this project')}>
         <div className="tags" style={{ minHeight: 0, gap: 6 }}>
           {expertise.map((e) => (
-            <span key={e.icon} className="subtab" data-on={skills.includes(e.icon)} onClick={() => toggleSkill(e.icon)} style={{ cursor: 'pointer' }}>
+            <button type="button" key={e.icon} className="subtab" data-on={skills.includes(e.icon)} aria-pressed={skills.includes(e.icon)} onClick={() => toggleSkill(e.icon)}>
               {skills.includes(e.icon) && <AdminIcon name="check" size={11} />}{e.title}
-            </span>
+            </button>
           ))}
         </div>
       </Field>
-      <Field label="Links">
+      <Field label="Links" {...mark('links')}>
         {(p.links || []).map((l, i) => (
           <div className="row" key={i} style={{ marginBottom: 8 }}>
-            <Input value={l.label} placeholder="Label (e.g. Live Site)" onChange={(v) => setLink(i, 'label', v)} />
-            <Input value={l.href} placeholder="https://" onChange={(v) => setLink(i, 'href', v)} />
+            <Input value={l.label} aria-label={`Link ${i + 1} label`} aria-invalid={badLinks.includes(i) || undefined} placeholder="Label (e.g. Live Site)" onChange={(v) => setLink(i, 'label', v)} />
+            <Input value={l.href} aria-label={`Link ${i + 1} address`} aria-invalid={badLinks.includes(i) || undefined} placeholder="https://" onChange={(v) => setLink(i, 'href', v)} />
             <div style={{ flex: '0 0 auto', display: 'flex', alignItems: 'center' }}>
-              <span className="iconbtn iconbtn--danger" onClick={() => set('links', p.links.filter((_, j) => j !== i))}><AdminIcon name="trash" size={14} /></span>
+              <button type="button" className="iconbtn iconbtn--danger" aria-label={`Remove link ${i + 1}`} onClick={() => set('links', p.links.filter((_, j) => j !== i))}><AdminIcon name="trash" size={14} /></button>
             </div>
           </div>
         ))}
@@ -219,4 +221,4 @@ function ProjectsEditor({ content, setAt }) {
   );
 }
 
-window.ADMIN_EDITORS_WP = { WorkEditor, ProjectsEditor };
+window.ADMIN_EDITORS_WP = { WorkEditor, ProjectsEditor, ProjectBody };
