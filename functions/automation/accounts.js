@@ -1,0 +1,208 @@
+// Connected GitHub accounts. Tokens live only in server_secrets/github_<login>;
+// github_accounts/<login> is what the admin may read. No Firebase imports.
+//
+// server_secrets/github_<login>:
+//   { kind: 'token', accessToken, refreshToken|null, expiresAt|null, refreshLease: { id, until }|null }
+// server_secrets/github_device_<uuid>: { kind: 'device', deviceCode, expiresAt }
+
+const crypto = require('node:crypto');
+const {
+  createGithubClient, startDeviceFlow, pollDeviceFlow, refreshToken, githubError, assertLogin,
+} = require('./github-client');
+
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+// Longer than one refresh request can take, so a lease only outlives a crash.
+const LEASE_MS = 60 * 1000;
+const LEASE_POLL_MS = 250;
+const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+function createAccounts({ db, fetchImpl, now }) {
+  const secrets = db.collection('server_secrets');
+  const secretRef = (login) => secrets.doc(`github_${login.toLowerCase()}`);
+  const accountRef = (login) => db.collection('github_accounts').doc(login.toLowerCase());
+  // A UUID is longer than any login can be, so this never names a token record.
+  const deviceRef = (id) => secrets.doc(`github_device_${id}`);
+  const clientId = () => process.env.GITHUB_OAUTH_CLIENT_ID || '';
+  const msLeft = (timestamp) => timestamp.toMillis() - now().getTime();
+  const after = (ms) => new Date(now().getTime() + ms);
+  const tokenFields = (t) => ({
+    kind: 'token',
+    accessToken: t.accessToken,
+    refreshToken: t.refreshToken,
+    expiresAt: t.expiresIn ? after(t.expiresIn * 1000) : null,
+    refreshLease: null,
+  });
+  const publicClient = () => createGithubClient({ fetchImpl });
+  const signInAgain = () => githubError('github-auth', 'This GitHub account needs to be signed in again.');
+
+  // Removes sign-ins that were started and never finished.
+  async function cleanupDeviceSignIns() {
+    const { docs } = await secrets.where('kind', '==', 'device').get();
+    await Promise.all(docs.filter((d) => msLeft(d.data().expiresAt) <= 0).map((d) => d.ref.delete()));
+  }
+
+  async function connectStart() {
+    if (!clientId()) return { error: 'github-not-configured' };
+    await cleanupDeviceSignIns();
+    const flow = await startDeviceFlow({ fetchImpl, clientId: clientId() });
+    const id = crypto.randomUUID();
+    await deviceRef(id).set({ kind: 'device', deviceCode: flow.deviceCode, expiresAt: after(flow.expiresIn * 1000) });
+    return { id, userCode: flow.userCode, verificationUri: flow.verificationUri, interval: flow.interval };
+  }
+
+  // -> { state: 'pending'|'expired'|'denied' } | { state: 'slow-down', interval } | { state: 'done', account }
+  async function connectPoll({ id }) {
+    if (typeof id !== 'string' || !UUID.test(id)) return { state: 'expired' };
+    const ref = deviceRef(id);
+    const snap = await ref.get();
+    if (!snap.exists) return { state: 'expired' };
+    const { deviceCode, expiresAt } = snap.data();
+    if (msLeft(expiresAt) <= 0) {
+      await ref.delete();
+      return { state: 'expired' };
+    }
+    const { tokens, ...result } = await pollDeviceFlow({ fetchImpl, clientId: clientId(), deviceCode });
+    if (result.state === 'pending' || result.state === 'slow-down') return result;
+    // The device code is used up whatever happens next.
+    await ref.delete();
+    if (result.state !== 'done') return result;
+
+    const viewer = await createGithubClient({ fetchImpl, token: tokens.accessToken }).getViewer();
+    if (!viewer.scopes) {
+      throw githubError('github-auth', 'GitHub did not say which permissions this sign-in has, so it was not saved.');
+    }
+    if (viewer.scopes.length) {
+      throw githubError('github-auth', 'This sign-in has more permission than public read access, so it was not saved. Revoke the app in your GitHub settings and sign in again.');
+    }
+    const login = assertLogin(viewer.login);
+    const account = { login, avatarUrl: viewer.avatarUrl, kind: 'signed-in', status: 'ok' };
+    const batch = db.batch();
+    batch.set(secretRef(login), tokenFields(tokens));
+    batch.set(accountRef(login), account);
+    await batch.commit();
+    return { state: 'done', account };
+  }
+
+  async function watchAccount({ login }) {
+    const found = await publicClient().getAccount(typeof login === 'string' ? login.trim() : login);
+    if (!found || !['User', 'Organization'].includes(found.type)) {
+      throw githubError('github-not-found', 'No GitHub user or organisation has that name.');
+    }
+    const ref = accountRef(assertLogin(found.login));
+    const account = { login: found.login, avatarUrl: found.avatarUrl, kind: 'watched', status: 'ok' };
+    return db.runTransaction(async (tx) => {
+      const existing = (await tx.get(ref)).data();
+      if (existing && existing.kind === 'signed-in') return existing;
+      tx.set(ref, account);
+      return account;
+    });
+  }
+
+  async function disconnect({ login }) {
+    assertLogin(login);
+    const batch = db.batch();
+    batch.delete(secretRef(login));
+    batch.delete(accountRef(login));
+    await batch.commit();
+  }
+
+  // Decides, in one transaction, what a caller may do with the stored token:
+  // use it, refresh it (holding the lease), wait for whoever is, or sign in again.
+  function claimToken(login, leaseId) {
+    return db.runTransaction(async (tx) => {
+      const [accountSnap, secretSnap] = await tx.getAll(accountRef(login), secretRef(login));
+      if (!accountSnap.exists) throw githubError('github-not-found', 'This GitHub account is not connected.');
+      if (accountSnap.data().kind === 'watched') return { use: null };
+      const secret = secretSnap.data();
+      if (!secret) return { signIn: true };
+      const { accessToken, refreshToken: current, expiresAt, refreshLease } = secret;
+      if (!expiresAt || msLeft(expiresAt) >= REFRESH_MARGIN_MS) return { use: accessToken };
+      if (!current) {
+        if (msLeft(expiresAt) > 0) return { use: accessToken };
+        tx.delete(secretRef(login));
+        tx.update(accountRef(login), { status: 'reconnect' });
+        return { signIn: true };
+      }
+      if (refreshLease && msLeft(refreshLease.until) > 0) return { wait: true };
+      tx.update(secretRef(login), { refreshLease: { id: leaseId, until: after(LEASE_MS) } });
+      return { refresh: current };
+    });
+  }
+
+  // Saves the new pair unless the account was disconnected or signed in again
+  // meanwhile. It does not check the lease: the old pair is dead either way.
+  function saveRefreshed(login, used, tokens) {
+    return db.runTransaction(async (tx) => {
+      const secret = (await tx.get(secretRef(login))).data();
+      if (secret && secret.refreshToken === used) tx.set(secretRef(login), tokenFields(tokens));
+    });
+  }
+
+  // Gives up the lease; when GitHub refused the token, also asks for a new sign-in.
+  function endRefresh(login, leaseId, refused) {
+    return db.runTransaction(async (tx) => {
+      const secret = (await tx.get(secretRef(login))).data();
+      if (!secret || !secret.refreshLease || secret.refreshLease.id !== leaseId) return;
+      if (refused) {
+        tx.delete(secretRef(login));
+        tx.update(accountRef(login), { status: 'reconnect' });
+      } else {
+        tx.update(secretRef(login), { refreshLease: null });
+      }
+    });
+  }
+
+  // A client for a connected account, refreshing its token first when it is
+  // about to end. Watched accounts get an unsigned client.
+  async function clientFor(login) {
+    assertLogin(login);
+    const leaseId = crypto.randomUUID();
+    const attempts = (2 * LEASE_MS) / LEASE_POLL_MS;
+    for (let i = 0; i < attempts; i += 1) {
+      const claim = await claimToken(login, leaseId);
+      if (claim.signIn) throw signInAgain();
+      if (claim.wait) {
+        await sleep(LEASE_POLL_MS);
+      } else if (claim.refresh) {
+        let tokens;
+        try {
+          if (!clientId()) throw githubError('github-not-configured', 'The GitHub OAuth App client ID is not set.');
+          tokens = await refreshToken({ fetchImpl, clientId: clientId(), refreshToken: claim.refresh });
+        } catch (e) {
+          await endRefresh(login, leaseId, e.code === 'github-auth');
+          throw e;
+        }
+        // The next pass reads back whatever is stored now.
+        await saveRefreshed(login, claim.refresh, tokens);
+      } else {
+        return createGithubClient({ fetchImpl, token: claim.use });
+      }
+    }
+    throw githubError('github-unavailable', 'The GitHub sign-in is still being refreshed. Try again shortly.');
+  }
+
+  return {
+    connectStart, connectPoll, watchAccount, disconnect, clientFor, publicClient, cleanupDeviceSignIns,
+  };
+}
+
+const actions = {
+  async githubConnectStart(body, deps) {
+    const result = await createAccounts(deps).connectStart();
+    return { status: result.error ? 400 : 200, body: result };
+  },
+  async githubConnectPoll(body, deps) {
+    return { status: 200, body: await createAccounts(deps).connectPoll({ id: body.id }) };
+  },
+  async githubWatch(body, deps) {
+    return { status: 200, body: { account: await createAccounts(deps).watchAccount({ login: body.login }) } };
+  },
+  async githubDisconnect(body, deps) {
+    await createAccounts(deps).disconnect({ login: body.login });
+    return { status: 200, body: { ok: true } };
+  },
+};
+
+module.exports = { createAccounts, actions };

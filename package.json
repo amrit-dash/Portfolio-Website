@@ -13,7 +13,7 @@
     "test:inbox-triage": "node scripts/inbox-triage-test.cjs",
     "test:capability-probes": "node scripts/capability-probes-test.cjs",
     "test:automation": "node --test \"tests/automation/!(*.emu).test.cjs\"",
-    "test:automation:emu": "firebase emulators:exec --only firestore --project demo-amritos \"node --test tests/automation/*.emu.test.cjs\"",
+    "test:automation:emu": "firebase emulators:exec --only firestore --project demo-amritos \"node --test --test-concurrency=1 tests/automation/*.emu.test.cjs\"",
     "deploy:site": "bash scripts/deploy-site.sh",
     "deploy:admin": "bash scripts/deploy-admin.sh",
     "deploy:backend": "bash scripts/deploy-backend.sh",

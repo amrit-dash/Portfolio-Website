@@ -2,7 +2,17 @@
 // through `deps`, so tests can require this without credentials.
 
 // name -> async (body, deps) => ({ status, body })
-const ACTIONS = {};
+const ACTIONS = { ...require('./accounts').actions };
+
+// Expected failures, told apart by `error.code`. Never 401 or 403: those would
+// read as a problem with the owner's own admin sign-in.
+const ERROR_STATUS = {
+  'github-not-configured': 400,
+  'github-not-found': 404,
+  'github-rate-limit': 429,
+  'github-auth': 502,
+  'github-unavailable': 502,
+};
 
 // Token shapes that could be quoted inside a thrown error message. Group 1, where
 // present, is the label that stays readable.
@@ -33,6 +43,11 @@ function createAutomationHandler(deps) {
       return await ACTIONS[action](body, deps);
     } catch (e) {
       const message = redact((e && e.message) || 'internal error');
+      if (e && Object.hasOwn(ERROR_STATUS, e.code)) {
+        deps.alog('WARNING', 'automation', { ok: false, action, summary: `${action} failed: ${message}` });
+        const resetAt = e.resetAt ? { resetAt: e.resetAt.toISOString() } : {};
+        return { status: ERROR_STATUS[e.code], body: { error: e.code, message, ...resetAt } };
+      }
       deps.alog('ERROR', 'automation', { ok: false, action, summary: `${action} failed: ${message}` });
       return { status: 500, body: { error: 'internal', message } };
     }
