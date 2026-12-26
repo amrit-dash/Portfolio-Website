@@ -1,0 +1,298 @@
+// Finds a repository's screenshots and logo, copies them into Storage, deletes them.
+// README text comes from strangers, so every address is checked against GitHub's own
+// image hosts before each request, redirects included. No GitHub token is sent.
+
+const crypto = require('crypto');
+const { imageSize } = require('image-size');
+const { sniffImage } = require('../agent/multimodal');
+
+const PREFIX = 'public/review/';
+const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_REDIRECTS = 3;
+const MAX_ATTEMPTS = 20; // addresses tried per source (README, folders)
+const TIMEOUT_MS = 15000; // one download, redirects and body included
+const MAX_README = 300000; // characters searched for images
+
+const RAW_HOST = 'raw.githubusercontent.com';
+const IMAGE_HOSTS = new Set([
+  RAW_HOST,
+  'user-images.githubusercontent.com',
+  'private-user-images.githubusercontent.com',
+  'camo.githubusercontent.com',
+]);
+// Where github.com/user-attachments/assets/... redirects (checked 2026-12-26).
+const ATTACHMENT_BUCKET = 'github-production-user-asset-6210df.s3.amazonaws.com';
+
+/* ---------- README links ---------- */
+
+// Every repeat is bounded, so a hostile README cannot make these run for long.
+const ALT = String.raw`((?:[^\[\]]|\[[^\[\]]{0,200}\]){0,500})`;
+const TARGET = String.raw`(?:<([^<>\n]{1,2000})>|((?:[^\s()<>\\]|\\.|\([^\s()]{0,200}\)){1,2000}))`;
+const IMAGE = new RegExp(
+  String.raw`!\[${ALT}\](?:\(\s{0,20}${TARGET}|\[([^\[\]]{0,200})\])?`
+  + String.raw`|<img\b((?:"[^"]{0,2000}"|'[^']{0,2000}'|[^>"']){0,4000})>`, 'gi',
+);
+const DEFINITION = /^ {0,3}\[([^[\]]{1,200})\]:\s{0,20}(?:<([^<>\n]{1,2000})>|(\S{1,2000}))/gm;
+const SRC = /(?:^|["'\s])src\s{0,20}=\s{0,20}(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i;
+
+function withoutCode(text) {
+  let fence = null;
+  const lines = text.split('\n').filter((line) => {
+    const [, mark = '', rest = ''] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) || [];
+    if (fence) {
+      if (mark[0] === fence[0] && mark.length >= fence.length && !rest.trim()) fence = null;
+      return false;
+    }
+    if (mark && !(mark[0] === '`' && rest.includes('`'))) fence = mark;
+    return !fence;
+  });
+  return lines.join('\n').replace(/`{1,2}[^`\n]+`{1,2}/g, ' ');
+}
+
+function withoutComments(text) {
+  return text.split('<!--').map((part, i) => {
+    if (i === 0) return part;
+    const end = part.indexOf('-->');
+    return end < 0 ? '' : part.slice(end + 3);
+  }).join(' ');
+}
+
+const labelKey = (label) => label.trim().replace(/\s+/g, ' ').toLowerCase();
+const unescape = (target) => target.replace(/\\([!-/:-@[-`{-~])/g, '$1');
+
+function imageTargets(readme) {
+  const text = withoutComments(withoutCode(readme));
+  const definitions = new Map();
+  for (const [, label, angled, plain] of text.matchAll(DEFINITION)) {
+    const key = labelKey(label);
+    if (!definitions.has(key)) definitions.set(key, unescape(angled || plain));
+  }
+  return [...text.matchAll(IMAGE)].map(([, alt, angled, plain, label, attributes]) => {
+    if (attributes !== undefined) {
+      const src = SRC.exec(attributes);
+      return src && (src[1] ?? src[2] ?? src[3]);
+    }
+    const target = angled || plain;
+    return target ? unescape(target) : definitions.get(labelKey(label || alt));
+  }).filter(Boolean).map((target) => target.trim().replace(/&amp;/gi, '&'));
+}
+
+function decode(text) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
+const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
+const rawUrl = (fullName, ref, path) => `https://${RAW_HOST}/${fullName}/${encodePath(ref)}/${encodePath(path)}`;
+
+// -> path from the repository root, or null when it would leave the repository.
+function resolvePath(target, readmePath) {
+  const path = decode(target.replace(/[?#].*$/s, ''));
+  if (!path) return null;
+  const parts = path.startsWith('/') ? [] : readmePath.split('/').slice(0, -1);
+  for (const part of path.split('/')) {
+    if (part === '..') {
+      if (!parts.length) return null;
+      parts.pop();
+    } else if (part && part !== '.') parts.push(part);
+  }
+  return parts.join('/') || null;
+}
+
+function isBadge({ hostname, pathname }) {
+  return hostname === 'img.shields.io' || hostname === 'badge.fury.io'
+    || (hostname === 'github.com' && /^\/[^/]+\/[^/]+\/(actions\/)?workflows\//.test(pathname));
+}
+
+function toImageUrl(target, { readmePath, fullName, ref }) {
+  let address = target;
+  if (!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) {
+    const path = resolvePath(target, readmePath);
+    if (!path) return null;
+    address = rawUrl(fullName, ref, path);
+  }
+  let url;
+  try { url = new URL(address, 'https://github.com'); } catch { return null; }
+  if (!/^https?:$/.test(url.protocol) || isBadge(url)) return null;
+  // Also covers /badge.svg on any host.
+  if (/\.svg$/i.test(decode(url.pathname))) return null;
+  const file = url.hostname === 'github.com' && /^\/([^/]+\/[^/]+)\/(?:blob|raw)\/(.+)$/.exec(url.pathname);
+  return file ? `https://${RAW_HOST}/${file[1]}/${file[2]}` : url.href;
+}
+
+function readmeImageUrls({ text, readmePath, fullName, ref }) {
+  const found = imageTargets(String(text || '').slice(0, MAX_README))
+    .map((target) => toImageUrl(target, { readmePath, fullName, ref }));
+  return [...new Set(found.filter(Boolean))];
+}
+
+/* ---------- folders ---------- */
+
+const FOLDERS = ['screenshots', 'images', 'docs', 'assets', 'media'];
+const IGNORED = new Set([
+  'node_modules', 'bower_components', 'vendor', 'vendored', 'third_party', 'third-party', 'external', 'pods',
+  'site-packages', 'venv', '.venv', 'dist', 'build', 'out', 'target', 'coverage', '.next', '.nuxt', '.git',
+  'test', 'tests', '__tests__', 'spec', 'testdata', '__snapshots__', 'fixtures', '__fixtures__',
+]);
+
+function folderImagePaths(files) {
+  const ranked = [];
+  for (const { path, size } of files) {
+    const folders = path.toLowerCase().split('/');
+    const name = folders.pop();
+    if (!/\.(png|jpe?g|gif|webp)$/.test(name) || size > MAX_BYTES) continue;
+    if (folders.some((folder) => IGNORED.has(folder))) continue;
+    // A name with "screenshot" ranks 0 in any folder; the folders above follow from 1.
+    const rank = name.includes('screenshot') ? 0 : FOLDERS.findIndex((folder) => folders.includes(folder)) + 1;
+    if (rank > 0 || name.includes('screenshot')) ranked.push({ path, rank });
+  }
+  return ranked.sort((a, b) => a.rank - b.rank).map(({ path }) => path);
+}
+
+/* ---------- roles ---------- */
+
+// -> addresses for a project's `image` and `gallery`; '' where nothing fits.
+function pickRoles(images) {
+  const gallery = images.find(({ width, height }) => width >= 400 && width > height);
+  const logo = images.find(({ name, width, height }) => /logo|icon/i.test(name)
+    && Math.max(width, height) <= 1.25 * Math.min(width, height));
+  return { image: (logo || gallery || { url: '' }).url, gallery: gallery ? gallery.url : '' };
+}
+
+/* ---------- download ---------- */
+
+// Paths are matched whole and without `%`, so an encoded `..` or `/` never passes.
+const isAttachment = (url) => url.hostname === 'github.com' && /^\/user-attachments\/assets\/[\w-]+$/.test(url.pathname);
+
+// `from` is the address that redirected here, if any.
+function isAllowed(url, from) {
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
+  if (url.hostname === ATTACHMENT_BUCKET) return !!from && isAttachment(from);
+  return IMAGE_HOSTS.has(url.hostname) || isAttachment(url);
+}
+
+async function readBody(res) {
+  if (Number(res.headers.get('content-length')) > MAX_BYTES) throw new Error('too large');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body) { // leaving the loop early cancels the download
+    size += chunk.length;
+    if (size > MAX_BYTES) throw new Error('too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function download(fetchImpl, address, timeoutMs) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let url = new URL(address);
+  let from = null;
+  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
+    if (!isAllowed(url, from)) throw new Error('address not allowed');
+    const res = await fetchImpl(url.href, {
+      redirect: 'manual', signal, headers: { Accept: 'image/*', 'User-Agent': 'portfolio-automation' },
+    });
+    try {
+      if (res.status === 200) return await readBody(res);
+      const location = [301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location');
+      if (!location) throw new Error(`status ${res.status}`);
+      from = url;
+      url = new URL(location, url);
+    } finally {
+      // Frees the connection when the body was not read to its end.
+      if (res.body && !res.bodyUsed) await res.body.cancel().catch(() => {});
+    }
+  }
+  throw new Error('too many redirects');
+}
+
+// -> { mime, ext, width, height }, or throws when this is not a usable image.
+function inspect(buffer) {
+  const kind = sniffImage(buffer);
+  if (!kind) throw new Error('not an image');
+  const { type, width, height, orientation } = imageSize(buffer);
+  if (type !== kind.ext || !(width > 0 && height > 0)) throw new Error('not a usable image');
+  // From 5 up the photo is stored on its side, and browsers turn it.
+  return orientation >= 5 ? { ...kind, width: height, height: width } : { ...kind, width, height };
+}
+
+/* ---------- storage ---------- */
+
+const storageUrl = (bucket, path) => `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media`;
+
+function logFailure(what, error) {
+  console.warn(`[automation/images] ${what} failed`, (error && error.code) || '');
+}
+
+async function store(bucket, itemId, buffer, { mime, ext }) {
+  const path = `${PREFIX}${itemId}/${crypto.randomBytes(12).toString('hex')}.${ext}`;
+  await bucket.file(path).save(buffer, {
+    contentType: mime,
+    resumable: false,
+    metadata: { cacheControl: 'public, max-age=31536000' },
+  });
+  return { url: storageUrl(bucket, path), path };
+}
+
+// README images, or folder images when the README gives none. Images that cannot be
+// used are skipped. `files` is what client.listFiles returned; leave it out and the
+// list is fetched only if needed.
+async function collectImages({
+  client, repo, readme, files, itemId, max = 6, fetchImpl, bucket, timeoutMs = TIMEOUT_MS,
+}) {
+  if (typeof itemId !== 'string' || !/^[\w-]+$/.test(itemId)) throw new Error('not a valid item ID');
+  const { fullName, defaultBranch: ref } = repo;
+  const seen = new Set(); // content hashes
+
+  async function collectFrom(addresses, source) {
+    const images = [];
+    const deadline = Date.now() + 3 * timeoutMs;
+    const candidates = addresses.filter((address) => isAllowed(new URL(address))).slice(0, MAX_ATTEMPTS);
+    for (const address of candidates) {
+      if (images.length >= max || Date.now() >= deadline) break;
+      let buffer;
+      let info;
+      try {
+        buffer = await download(fetchImpl, address, timeoutMs);
+        info = inspect(buffer);
+      } catch {
+        continue; // a dead link or something that is not an image is expected
+      }
+      const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+      if (seen.has(hash)) continue;
+      seen.add(hash);
+      try {
+        const stored = await store(bucket, itemId, buffer, info);
+        const name = decode(new URL(address).pathname).split('/').pop();
+        images.push({ ...stored, name, width: info.width, height: info.height, source });
+      } catch (error) {
+        logFailure('saving an image', error);
+      }
+    }
+    return images;
+  }
+
+  const fromReadme = readme
+    ? await collectFrom(readmeImageUrls({ text: readme.text, readmePath: readme.path, fullName, ref }), 'readme')
+    : [];
+  if (fromReadme.length) return fromReadme;
+  const listed = files || await client.listFiles(fullName, ref);
+  return collectFrom(folderImagePaths(listed).map((path) => rawUrl(fullName, ref, path)), 'folder');
+}
+
+// Deletes review copies whose address is not in `keepUrls`. Failures are logged, not thrown.
+async function deleteImages({ bucket, images, keepUrls }) {
+  const keep = new Set(keepUrls || []);
+  const paths = (images || [])
+    .filter((image) => image && typeof image.path === 'string' && /^public\/review\/[\w-]+\/[\w-]+\.\w+$/.test(image.path))
+    .filter(({ url, path }) => !keep.has(url) && !keep.has(storageUrl(bucket, path)))
+    .map(({ path }) => path);
+  await Promise.all(paths.map(async (path) => {
+    try {
+      await bucket.file(path).delete({ ignoreNotFound: true });
+    } catch (error) {
+      logFailure('deleting an image', error);
+    }
+  }));
+}
+
+module.exports = { readmeImageUrls, folderImagePaths, pickRoles, collectImages, deleteImages };

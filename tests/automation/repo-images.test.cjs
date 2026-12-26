@@ -1,0 +1,435 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  readmeImageUrls, folderImagePaths, pickRoles, collectImages, deleteImages,
+} = require('../../functions/automation/repo-images');
+
+const RAW = 'https://raw.githubusercontent.com/octo/demo/main';
+const ATTACHMENT = 'https://github.com/user-attachments/assets/fe853809-ba8b-400b-83ab-a9a0da25be8a';
+const S3 = 'https://github-production-user-asset-6210df.s3.amazonaws.com';
+const REPO = { fullName: 'octo/demo', defaultBranch: 'main' };
+const urls = (text, over) => readmeImageUrls({ text, readmePath: 'README.md', fullName: 'octo/demo', ref: 'main', ...over });
+
+/* ---------- fakes ---------- */
+
+// `extra` makes otherwise identical images different files.
+function png(width = 800, height = 500, extra = '') {
+  const b = Buffer.alloc(33);
+  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(b);
+  b.writeUInt32BE(width, 16);
+  b.writeUInt32BE(height, 20);
+  return Buffer.concat([b, Buffer.from(extra)]);
+}
+
+function jpeg(width, height, orientation) {
+  // APP1 block holding one little-endian EXIF entry: the orientation, at byte 28.
+  const exif = Buffer.from('ffe1002245786966000049492a0008000000010012010300010000000000000000000000', 'hex');
+  exif.writeUInt16LE(orientation, 28);
+  const frame = Buffer.from('ffc0001108000000000301220002110103110100000000000000', 'hex');
+  frame.writeUInt16BE(height, 5);
+  frame.writeUInt16BE(width, 7);
+  return Buffer.concat([Buffer.from('ffd8', 'hex'), exif, frame]);
+}
+
+const redirect = (location) => () => new Response('', { status: 302, headers: location ? { location } : {} });
+
+// `routes` maps a URL without its query to a body, a status or a function of (url, init).
+function web(routes) {
+  const calls = [];
+  const fetchImpl = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    const route = routes[url.split('?')[0]];
+    if (typeof route === 'function') return route(url, init);
+    if (Buffer.isBuffer(route) || typeof route === 'string') return new Response(route);
+    return new Response('nope', { status: route || 404 });
+  };
+  return { fetchImpl, calls, asked: () => calls.map((c) => c.url) };
+}
+
+function fakeBucket({ failSave = () => false, failDelete = () => false } = {}) {
+  const saved = [];
+  const deleted = [];
+  return {
+    name: 'demo.appspot.com',
+    saved,
+    deleted,
+    file: (path) => ({
+      save: async (buffer, options) => {
+        if (failSave(saved.length)) throw new Error('save');
+        saved.push({ path, buffer, options });
+      },
+      delete: async () => {
+        if (failDelete(path)) throw new Error('delete');
+        deleted.push(path);
+      },
+    }),
+  };
+}
+
+async function collect({ readme = '', routes = {}, files = [], bucket = fakeBucket(), ...rest }) {
+  const net = web(routes);
+  const images = await collectImages({
+    repo: REPO, itemId: 'repo_42', max: 6, bucket, files, fetchImpl: net.fetchImpl,
+    readme: readme === null ? null : { path: 'README.md', text: readme },
+    ...rest,
+  });
+  return { images, bucket, ...net, names: images.map((i) => i.name) };
+}
+
+async function quietly(t, run) {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const result = await run();
+  return { result, warnings: warn.mock.calls.map((c) => c.arguments.join(' ')) };
+}
+
+/* ---------- README links ---------- */
+
+test('finds inline, reference and HTML images in document order', () => {
+  const text = [
+    '# Demo',
+    '<p align="center"><img width="200" alt="a > b" data-src="no.png" SRC=\'one.png\' /></p>',
+    '![two](two.png "Title")',
+    '![Three][shot]',
+    '[![four [x]](<four and more.png>)](https://example.com)',
+    '![five][]',
+    '![six]',
+    '![missing][nowhere]',
+    '<img src=seven.png>',
+    '![eight](shots/a_(1).png)',
+    '![again](two.png)',
+    '',
+    '[shot]: three.png "Title"',
+    '[FIVE]: <five.png>',
+    '[six]: six.png',
+  ].join('\n');
+  assert.deepEqual(urls(text), [
+    'one.png', 'two.png', 'three.png', 'four%20and%20more.png', 'five.png', 'six.png', 'seven.png', 'shots/a_(1).png',
+  ].map((p) => `${RAW}/${p}`));
+});
+
+test('ignores images inside code and HTML comments', () => {
+  const text = '```md\n![a](a.png)\n```\n~~~\n![b](b.png)\n~~~\n`![c](c.png)`\n<!-- ![d](d.png)\n<img src="e.png"> -->\n![ok](ok.png)';
+  assert.deepEqual(urls(text), [`${RAW}/ok.png`]);
+});
+
+test('resolves paths against the README folder and the branch', () => {
+  const at = (path, over) => urls(`![x](${path})`, { readmePath: 'docs/README.md', ...over })[0];
+  assert.equal(at('a.png'), `${RAW}/docs/a.png`);
+  assert.equal(at('./img/a.png?raw=true#x'), `${RAW}/docs/img/a.png`);
+  assert.equal(at('../a.png'), `${RAW}/a.png`);
+  assert.equal(at('/media/a.png'), `${RAW}/media/a.png`);
+  assert.equal(at('my%20shot%23.png'), `${RAW}/docs/my%20shot%23.png`);
+  assert.equal(at('100%.png'), `${RAW}/docs/100%25.png`);
+  assert.equal(at('a.png', { ref: 'feature/x#1' }), 'https://raw.githubusercontent.com/octo/demo/feature/x%231/docs/a.png');
+});
+
+test('a path cannot leave the repository, however it is written', () => {
+  for (const path of ['../../a.png', '/../a.png', '%2e%2e/%2e%2e/a.png', '..%2f..%2f..%2fother/repo/main/a.png']) {
+    assert.deepEqual(urls(`![x](${path})`, { readmePath: 'docs/README.md' }), [], path);
+  }
+});
+
+test('GitHub file page links become raw links', () => {
+  assert.deepEqual(urls([
+    '![a](https://github.com/octo/demo/blob/main/docs/a.png?raw=true)',
+    '![b](https://github.com/octo/other/raw/v1/b.png)',
+    '![c](https://github.com/octo/demo/blob/main/workflows/c.png)',
+  ].join('\n')), [
+    `${RAW}/docs/a.png`,
+    'https://raw.githubusercontent.com/octo/other/v1/b.png',
+    `${RAW}/workflows/c.png`,
+  ]);
+});
+
+test('drops badges, SVGs and anything that is not a web address', () => {
+  assert.deepEqual(urls([
+    '![a](https://img.shields.io/npm/v/x.png)',
+    '![b](https://badge.fury.io/js/x.png)',
+    '![c](https://example.com/badge.svg)',
+    '![d](https://github.com/octo/demo/workflows/CI/badge.png)',
+    '![e](https://github.com/octo/demo/actions/workflows/ci.yml/badge.svg?branch=main)',
+    '![f](logo.svg)', '![g](logo.SVG?raw=true)', '![h](logo%2Esvg)',
+    '![i](data:image/png;base64,AAAA)', '![j](javascript:alert(1))', '![k](#top)', '![l](https://)', '<img src="">',
+    `<img src="${ATTACHMENT}">`,
+    '<img src="https://private-user-images.githubusercontent.com/1/a.png?jwt=x&amp;b=1">',
+  ].join('\n')), [ATTACHMENT, 'https://private-user-images.githubusercontent.com/1/a.png?jwt=x&b=1']);
+  assert.deepEqual(urls(''), []);
+  assert.deepEqual(urls(undefined), []);
+});
+
+test('a hostile README is read in reasonable time', () => {
+  const size = 1_000_000;
+  const started = Date.now();
+  for (const piece of ['![', '![[a]', '![a](', '<img ', '<img "', '<img src', '<!--', '`', '[a]:\n', '![a](((', '![a](\\']) {
+    urls(piece.repeat(size / piece.length));
+  }
+  assert.ok(Date.now() - started < 10000, `${Date.now() - started} ms`);
+});
+
+/* ---------- folders ---------- */
+
+test('folder images: screenshots by name first, then by folder', () => {
+  const paths = [
+    'media/m.png', 'assets/z.webp', 'docs/d.gif', 'web/images/i.jpeg', 'Screenshots/s.JPG',
+    'src/App-Screenshot.png', 'docs/screenshot-2.png', 'src/other.png', 'docs/readme.md', 'images/logo.svg', 'images',
+  ];
+  assert.deepEqual(folderImagePaths(paths.map((path) => ({ path, size: 1 }))), [
+    'src/App-Screenshot.png', 'docs/screenshot-2.png', 'Screenshots/s.JPG', 'web/images/i.jpeg',
+    'docs/d.gif', 'assets/z.webp', 'media/m.png',
+  ]);
+});
+
+test('folder images: vendored, build and test folders are ignored at any depth', () => {
+  const skipped = ['node_modules', 'test', 'tests', '__tests__', 'fixtures', 'vendor', 'dist', 'build', 'Pods', '.next', 'target'];
+  assert.deepEqual(folderImagePaths(skipped.flatMap((d) => [
+    { path: `${d}/images/screenshot.png`, size: 1 }, { path: `docs/${d}/a.png`, size: 1 },
+  ])), []);
+  assert.deepEqual(folderImagePaths([{ path: 'docs/test.png', size: 1 }]), ['docs/test.png']);
+  assert.deepEqual(folderImagePaths([{ path: 'docs/huge.png', size: 9 * 1024 * 1024 }]), []);
+});
+
+/* ---------- roles ---------- */
+
+test('pickRoles chooses a landscape gallery image and a logo thumbnail', () => {
+  const image = (name, width, height) => ({ url: `u:${name}`, name, width, height });
+  const phone = image('phone.png', 500, 1000);
+  const small = image('small.png', 399, 200);
+  const wide = image('wide.png', 400, 300);
+  const later = image('later.png', 1200, 800);
+  const logo = image('App-Logo.png', 128, 120);
+  const banner = image('logo-banner.png', 1200, 300);
+  assert.deepEqual(pickRoles([phone, small, wide, later, logo]), { image: 'u:App-Logo.png', gallery: 'u:wide.png' });
+  assert.deepEqual(pickRoles([small, later]), { image: 'u:later.png', gallery: 'u:later.png' });
+  assert.deepEqual(pickRoles([banner]), { image: 'u:logo-banner.png', gallery: 'u:logo-banner.png' });
+  assert.deepEqual(pickRoles([image('icon.png', 64, 64)]), { image: 'u:icon.png', gallery: '' });
+  assert.deepEqual(pickRoles([small, phone]), { image: '', gallery: '' });
+  assert.deepEqual(pickRoles([]), { image: '', gallery: '' });
+});
+
+/* ---------- collecting ---------- */
+
+test('stores a README image and describes it', async () => {
+  const { images, bucket, calls } = await collect({
+    readme: '![x](shots/my%20shot.png)', routes: { [`${RAW}/shots/my%20shot.png`]: png(800, 500) },
+  });
+  const [{ path, url, ...rest }] = images;
+  assert.match(path, /^public\/review\/repo_42\/[0-9a-f]{20,}\.png$/);
+  assert.equal(url, `https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/${encodeURIComponent(path)}?alt=media`);
+  assert.deepEqual(rest, { name: 'my shot.png', width: 800, height: 500, source: 'readme' });
+  assert.equal(bucket.saved[0].path, path);
+  assert.deepEqual(bucket.saved[0].buffer, png(800, 500));
+  assert.equal(bucket.saved[0].options.contentType, 'image/png');
+  assert.equal(bucket.saved[0].options.metadata.cacheControl, 'public, max-age=31536000');
+  assert.equal(calls[0].init.redirect, 'manual');
+  assert.ok(calls[0].init.signal instanceof AbortSignal);
+  const headers = new Headers(calls[0].init.headers);
+  assert.equal(headers.get('authorization'), null);
+  assert.equal(headers.get('cookie'), null);
+});
+
+test('fetches only from GitHub image hosts, over plain https', async () => {
+  const allowed = [
+    `${RAW}/a.png`, 'https://user-images.githubusercontent.com/1/b.png',
+    'https://private-user-images.githubusercontent.com/1/c.png', 'https://camo.githubusercontent.com/abc/d', ATTACHMENT,
+  ];
+  const refused = [
+    'https://example.com/a.png', 'http://raw.githubusercontent.com/octo/demo/main/a.png',
+    'https://raw.githubusercontent.com:8443/a.png', 'https://user:pw@raw.githubusercontent.com/a.png',
+    'https://user@raw.githubusercontent.com/a.png', 'https://raw.githubusercontent.com./a.png',
+    'https://raw.githubusercontent.com.evil.test/a.png', 'https://raw.githubusercontent.com@evil.test/a.png',
+    'https://evil.raw.githubusercontent.com/a.png', '//169.254.169.254/a.png', 'https://169.254.169.254/a.png',
+    'https://[::1]/a.png', 'https://localhost/a.png', 'https://api.github.com/user',
+    'https://github.com/login', 'https://github.com/user-attachments/../logout', 'https://github.com/user-attachments/files/1/a.png',
+    'https://github.com/user-attachments/assets/%2e%2e/%2e%2e/logout', 'https://github.com/user-attachments/assets/..%2f..%2flogout',
+    'https://github.com/user-attachments/assets/a/b', 'https://github.com/x/..%2fuser-attachments/assets/a',
+    `${S3}/1/a.png`, 'https://s3.amazonaws.com/a.png',
+  ];
+  const { asked } = await collect({ readme: [...refused, ...allowed].map((u) => `<img src="${u}">`).join('\n') });
+  assert.deepEqual(asked(), allowed);
+});
+
+test('an attachment may redirect to the GitHub attachment bucket and nowhere else in S3', async () => {
+  const good = await collect({
+    readme: `![x](${ATTACHMENT})`,
+    routes: { [ATTACHMENT]: redirect(`${S3}/1/a.png?X-Amz-Signature=s`), [`${S3}/1/a.png`]: png() },
+  });
+  assert.equal(good.images.length, 1);
+  assert.equal(good.images[0].name, 'fe853809-ba8b-400b-83ab-a9a0da25be8a');
+  assert.ok(!JSON.stringify(good.images).includes('X-Amz'));
+
+  for (const target of ['https://evil.s3.amazonaws.com/a.png', 'https://s3.amazonaws.com/github-production-user-asset-6210df/a.png', `${S3}:444/a.png`, S3.replace('https', 'http')]) {
+    const bad = await collect({ readme: `![x](${ATTACHMENT})`, routes: { [ATTACHMENT]: redirect(target) } });
+    assert.deepEqual(bad.asked(), [ATTACHMENT], target);
+    assert.deepEqual(bad.images, []);
+  }
+  // Only a redirect that starts at an attachment address counts.
+  const viaRaw = await collect({ readme: '![x](a.png)', routes: { [`${RAW}/a.png`]: redirect(`${S3}/1/a.png`) } });
+  assert.deepEqual(viaRaw.asked(), [`${RAW}/a.png`]);
+});
+
+test('every redirect is checked, and only three are followed', async () => {
+  for (const target of ['http://169.254.169.254/latest/meta-data', 'https://169.254.169.254/', '//evil.test/a.png', 'http://[bad', 'file:///etc/passwd', '']) {
+    const { asked, images } = await collect({ readme: '![x](a.png)', routes: { [`${RAW}/a.png`]: redirect(target) } });
+    assert.deepEqual(asked(), [`${RAW}/a.png`], target);
+    assert.deepEqual(images, []);
+  }
+  const chain = (hops) => Object.fromEntries([
+    ...Array.from({ length: hops }, (_, i) => [`${RAW}/${i}.png`, redirect(`${i + 1}.png`)]),
+    [`${RAW}/${hops}.png`, png()],
+  ]);
+  assert.equal((await collect({ readme: '![x](0.png)', routes: chain(3) })).images.length, 1);
+  const tooMany = await collect({ readme: '![x](0.png)', routes: chain(4) });
+  assert.equal(tooMany.images.length, 0);
+  assert.equal(tooMany.calls.length, 4);
+});
+
+test('skips what cannot be used and keeps the rest', async () => {
+  let pulled = 0;
+  let cancelled = false;
+  const endless = () => new Response(new ReadableStream({
+    pull(c) { pulled += 1; c.enqueue(pulled === 1 ? png(800, 500) : new Uint8Array(1024 * 1024)); },
+    cancel() { cancelled = true; },
+  }));
+  const names = ['missing', 'endless', 'declared', 'html', 'svg', 'pdf', 'broken', 'empty', 'zero', 'throws', 'good'];
+  const { images, bucket } = await collect({
+    readme: names.map((n) => `![x](${n}.png)`).join('\n'),
+    routes: {
+      [`${RAW}/endless.png`]: endless,
+      [`${RAW}/declared.png`]: () => new Response(png(), { headers: { 'content-length': String(9 * 1024 * 1024) } }),
+      [`${RAW}/html.png`]: '<html>not an image at all</html>',
+      [`${RAW}/svg.png`]: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500"/>',
+      [`${RAW}/pdf.png`]: '%PDF-1.7 and some more bytes',
+      [`${RAW}/broken.png`]: png().subarray(0, 14),
+      [`${RAW}/empty.png`]: '',
+      [`${RAW}/zero.png`]: png(0, 500),
+      [`${RAW}/throws.png`]: () => { throw new Error('socket'); },
+      [`${RAW}/good.png`]: png(),
+    },
+  });
+  assert.deepEqual(images.map((i) => i.name), ['good.png']);
+  assert.equal(bucket.saved.length, 1);
+  assert.ok(cancelled);
+  assert.ok(pulled <= 11, `read ${pulled} MB`);
+});
+
+test('one time limit covers the whole download, body included', async () => {
+  const stalls = (url, { signal }) => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(png());
+      signal.addEventListener('abort', () => c.error(signal.reason));
+    },
+  }));
+  const { names } = await collect({
+    readme: '![x](slow.png)![x](good.png)', timeoutMs: 50,
+    routes: { [`${RAW}/slow.png`]: stalls, [`${RAW}/good.png`]: png() },
+  });
+  assert.deepEqual(names, ['good.png']);
+});
+
+test('a README full of stalled links does not use up the run', async () => {
+  const stalls = (url, { signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason));
+  });
+  const names = Array.from({ length: 20 }, (_, i) => `${i}.png`);
+  const { calls } = await collect({
+    readme: names.map((n) => `![x](${n})`).join(''), timeoutMs: 50,
+    routes: Object.fromEntries(names.map((n) => [`${RAW}/${n}`, stalls])),
+  });
+  assert.ok(calls.length <= 4, `${calls.length} requests`);
+});
+
+test('width and height follow the orientation stored in a photo', async () => {
+  const { images } = await collect({
+    readme: '![x](a.jpg)![x](b.jpg)',
+    routes: { [`${RAW}/a.jpg`]: jpeg(800, 500, 6), [`${RAW}/b.jpg`]: jpeg(800, 500, 1) },
+  });
+  assert.deepEqual(images.map((i) => [i.width, i.height]), [[500, 800], [800, 500]]);
+  assert.match(images[0].path, /\.jpg$/);
+});
+
+test('the same file is stored once', async () => {
+  const { names, calls } = await collect({
+    readme: `![x](a.png)![x](./a.png)![x](${RAW}/a.png?raw=true)![x](copy.png)![x](b.png)`,
+    routes: { [`${RAW}/a.png`]: png(), [`${RAW}/copy.png`]: png(), [`${RAW}/b.png`]: png(800, 500, 'b') },
+  });
+  assert.deepEqual(names, ['a.png', 'b.png']);
+  assert.ok(calls.length <= 4);
+});
+
+test('stops at max images and gives up after a run of dead links', async () => {
+  const many = Array.from({ length: 300 }, (_, i) => `![x](${i}.png)`).join('\n');
+  const live = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${RAW}/${i}.png`, png(800, 500, String(i))]));
+  const capped = await collect({ readme: many, routes: live, max: 2 });
+  assert.deepEqual(capped.names, ['0.png', '1.png']);
+  assert.equal(capped.calls.length, 2);
+
+  const dead = await collect({ readme: many });
+  assert.equal(dead.calls.length, 20);
+  // Dead README links leave the folder images their own attempts.
+  const fallback = await collect({ readme: many, files: [{ path: 'docs/a.png', size: 9 }], routes: { [`${RAW}/docs/a.png`]: png() } });
+  assert.deepEqual(fallback.names, ['a.png']);
+});
+
+test('folder images are used only when the README gives none', async () => {
+  const files = [{ path: 'docs/my shot#1.png', size: 9 }];
+  const routes = { [`${RAW}/docs/my%20shot%231.png`]: png(), [`${RAW}/a.png`]: png(640, 480) };
+  const readmeWins = await collect({ readme: '![x](a.png)', files, routes });
+  assert.deepEqual(readmeWins.images.map((i) => [i.name, i.source]), [['a.png', 'readme']]);
+  for (const readme of [null, '# No images', '![x](dead.png)']) {
+    const { images } = await collect({ readme, files, routes });
+    assert.deepEqual(images.map((i) => [i.name, i.source]), [['my shot#1.png', 'folder']]);
+  }
+});
+
+test('lists the files itself only when it needs them and was not given them', async () => {
+  const asked = [];
+  const client = { listFiles: async (...args) => { asked.push(args); return [{ path: 'docs/b.png', size: 9 }]; } };
+  const routes = { [`${RAW}/docs/b.png`]: png(), [`${RAW}/a.png`]: png() };
+  await collect({ readme: '![x](a.png)', files: null, client, routes });
+  assert.deepEqual(asked, []);
+  const { names } = await collect({ readme: null, files: null, client, routes });
+  assert.deepEqual(names, ['b.png']);
+  assert.deepEqual(asked, [['octo/demo', 'main']]);
+});
+
+test('a failed save skips that image and is logged', async (t) => {
+  const { result, warnings } = await quietly(t, () => collect({
+    readme: '![x](a.png)![x](b.png)', bucket: { ...fakeBucket(), ...failFirstSave() },
+    routes: { [`${RAW}/a.png`]: png(800, 500, 'a'), [`${RAW}/b.png`]: png(800, 500, 'b') },
+  }));
+  assert.deepEqual(result.names, ['b.png']);
+  assert.equal(warnings.length, 1);
+});
+
+function failFirstSave() {
+  let calls = 0;
+  return { file: () => ({ save: async () => { calls += 1; if (calls === 1) throw new Error('save'); } }) };
+}
+
+test('an item ID that would change the storage path is refused', async () => {
+  for (const itemId of ['../x', 'a/b', '', undefined, '..']) {
+    await assert.rejects(collect({ readme: '![x](a.png)', routes: { [`${RAW}/a.png`]: png() }, itemId }), /item ID/);
+  }
+});
+
+/* ---------- deleting ---------- */
+
+test('deletes only unlisted review images, and one failure stops nothing', async (t) => {
+  const bucket = fakeBucket({ failDelete: (p) => p.endsWith('bad.png') });
+  const image = (path, url = `https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/${encodeURIComponent(path)}?alt=media`) => ({ path, url });
+  const keep = image('public/review/repo_42/keep.png');
+  const { warnings } = await quietly(t, () => deleteImages({
+    bucket,
+    images: [
+      image('public/review/repo_42/bad.png'), keep, image('public/review/repo_42/gone.png'),
+      image('public/review/repo_42/keep.png', 'https://example.com/other-address'),
+      image('public/cv.pdf'), image('public/review/../cv.pdf'), image('/public/review/a.png'), image('public/review/'),
+      { url: 'x' }, { path: 7 }, null,
+    ],
+    keepUrls: [keep.url, null],
+  }));
+  assert.deepEqual(bucket.deleted, ['public/review/repo_42/gone.png']);
+  assert.equal(warnings.length, 1);
+  await deleteImages({ bucket, images: undefined, keepUrls: undefined });
+});
