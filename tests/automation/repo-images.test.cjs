@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {
   readmeImageUrls, folderImagePaths, pickRoles, collectImages, deleteImages,
 } = require('../../functions/automation/repo-images');
+const { draftProject } = require('../../functions/automation/drafter');
 
 const RAW = 'https://raw.githubusercontent.com/octo/demo/main';
 const ATTACHMENT = 'https://github.com/user-attachments/assets/fe853809-ba8b-400b-83ab-a9a0da25be8a';
@@ -229,13 +230,76 @@ test('folder images: one file for each set of icon sizes, favicons and icon fold
     'screenshot-1.png', 'screenshot-2.png',
   ]);
   assert.deepEqual(logos, [
-    'web/logo.png', 'public/icon-1024x1024.png', 'src/ui/icon.png', 'src/ui/search-icon.png', 'ios/AppIcon.appiconset/Icon-App-60x60@2x.png',
-    'public/favicon-32x32.png', 'assets/icons/home-icon.png',
+    'web/logo.png', 'public/icon-1024x1024.png', 'src/ui/icon.png', 'src/ui/search-icon.png', 'public/favicon-32x32.png',
+    'ios/AppIcon.appiconset/Icon-App-60x60@2x.png', 'assets/icons/home-icon.png',
   ]);
   assert.deepEqual(shots, ['screenshot-1.png', 'screenshot-2.png']);
   // Without a size in one of the names, the larger file wins.
   const pair = (size) => listed([{ path: 'public/logo192.png', size: 20 }, { path: 'public/logo.png', size }]).logos;
   assert.deepEqual([pair(90), pair(5)], [['public/logo.png'], ['public/logo192.png']]);
+});
+
+const DENSITIES = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi'];
+
+test('folder images: sizes and densities in folder names make one set', () => {
+  assert.deepEqual(listed(DENSITIES.map((d) => `app/src/main/res/mipmap-${d}/app_icon.png`)).logos, ['app/src/main/res/mipmap-xxxhdpi/app_icon.png']);
+  assert.deepEqual(listed(['16x16', '48x48', '512x512', '256x256'].map((d) => `data/hicolor/${d}/app-icon.png`)).logos, ['data/hicolor/512x512/app-icon.png']);
+  assert.deepEqual(listed(['16', '180', '1024', '512'].map((n) => `App/Assets.xcassets/AppIcon.appiconset/${n}.png`)).logos, ['App/Assets.xcassets/AppIcon.appiconset/1024.png']);
+});
+
+test('folder images: a large app icon comes before interface icons, launcher layers are skipped', () => {
+  assert.deepEqual(listed(['public/icons/close-icon.png', 'src/search-icon.png', 'public/icons/icon-48x48.png', 'public/icons/icon-512x512.png']).logos, [
+    'public/icons/icon-512x512.png', 'src/search-icon.png', 'public/icons/close-icon.png',
+  ]);
+  const res = 'app/src/main/res/mipmap-xxxhdpi';
+  assert.deepEqual(listed([
+    `${res}/ic_launcher_round.webp`, `${res}/ic_launcher.webp`, `${res}/ic_launcher_foreground.webp`, `${res}/ic_launcher_background.png`,
+    'app/src/main/ic_launcher-playstore.png',
+  ]).logos, ['app/src/main/ic_launcher-playstore.png', `${res}/ic_launcher.webp`, `${res}/ic_launcher_round.webp`]);
+});
+
+const IOS = 'ios/Runner/Assets.xcassets';
+const RES = 'android/app/src/main/res';
+const FLUTTER = [
+  ...DENSITIES.map((d) => `${RES}/mipmap-${d}/ic_launcher.png`),
+  ...['20x20@1x', '20x20@2x', '60x60@3x', '83.5x83.5@2x', '1024x1024@1x'].map((n) => `${IOS}/AppIcon.appiconset/Icon-App-${n}.png`),
+  ...['', '@2x', '@3x'].map((n) => `${IOS}/LaunchImage.imageset/LaunchImage${n}.png`),
+  ...[16, 128, 1024].map((n) => `macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_${n}.png`),
+  'web/favicon.png', 'web/icons/Icon-192.png', 'web/icons/Icon-512.png', 'web/icons/Icon-maskable-192.png', 'web/icons/Icon-maskable-512.png',
+];
+// [what, files, first logo, first screenshot]
+const PROJECTS = [
+  ['Flutter app', [...FLUTTER, 'assets/images/onboarding.png', 'assets/images/logo.png', 'assets/icons/home_icon.png'],
+    'assets/images/logo.png', 'assets/images/onboarding.png'],
+  ['Flutter app without its own logo file', FLUTTER, 'web/icons/Icon-512.png', undefined],
+  ['Flutter app with a source icon', [...FLUTTER, 'assets/icon/icon.png', 'assets/icon/menu.png'], 'assets/icon/icon.png', 'assets/icon/menu.png'],
+  ['Next.js app', ['app/icon.png', 'app/apple-icon.png', 'app/opengraph-image.png', 'public/images/team.jpg', 'public/search-icon.png', 'public/favicon-32x32.png'],
+    'app/icon.png', 'app/opengraph-image.png'],
+  ['Next.js app with a favicon generator set', ['public/favicon-16x16.png', 'public/android-chrome-192x192.png', 'public/android-chrome-512x512.png', 'public/apple-touch-icon.png', 'public/screenshots/home.png'],
+    'public/android-chrome-512x512.png', 'public/screenshots/home.png'],
+  ['Android app', [
+    ...DENSITIES.flatMap((d) => ['ic_launcher', 'ic_launcher_round', 'ic_launcher_foreground'].map((n) => `app/src/main/res/mipmap-${d}/${n}.webp`)),
+    ...DENSITIES.map((d) => `app/src/main/res/drawable-${d}/ic_search_icon.png`),
+    'app/src/main/ic_launcher-playstore.png', 'fastlane/metadata/android/en-US/images/featureGraphic.png',
+    'fastlane/metadata/android/en-US/images/phoneScreenshots/1.png',
+  ], 'app/src/main/ic_launcher-playstore.png', 'fastlane/metadata/android/en-US/images/phoneScreenshots/1.png'],
+  ['Android app without a Play Store icon', [
+    ...DENSITIES.map((d) => `app/src/main/res/drawable-${d}/ic_menu_icon.png`), ...DENSITIES.map((d) => `app/src/main/res/mipmap-${d}/ic_launcher.png`),
+  ], 'app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', undefined],
+  ['monorepo', [
+    'apps/docs/public/favicon.png', 'apps/web/public/icons/menu-icon.png', 'apps/web/public/logo.png', 'apps/web/public/og-image.png',
+    'packages/ui/src/assets/check-icon.png', 'packages/ui/src/assets/pattern.png',
+  ], 'apps/web/public/logo.png', 'apps/web/public/og-image.png'],
+  ['HTML site', ['img/bg.jpg', 'img/logo.png', 'img/icons/mail.png', 'favicon-32x32.png'], 'img/logo.png', 'img/bg.jpg'],
+];
+
+test('folder images: the first logo and screenshot of typical projects', () => {
+  for (const [what, files, logo, shot] of PROJECTS) {
+    for (const order of [files, [...files].reverse()]) {
+      const { logos, shots } = listed(order);
+      assert.deepEqual([logos[0], shots[0]], [logo, shot], what);
+    }
+  }
 });
 
 test('folder images: icon folders come last', () => {
@@ -260,7 +324,7 @@ test('pickRoles chooses a landscape gallery image and a logo thumbnail', () => {
   const small = image('small.png', 399, 200);
   const wide = image('wide.png', 400, 300);
   const later = image('later.png', 1200, 800);
-  const logo = image('App-Logo.png', 128, 120);
+  const logo = image('App-Logo.png', 150, 128);
   const banner = image('logo-banner.png', 1200, 300);
   assert.deepEqual(pickRoles([phone, small, wide, later, logo]), { image: 'u:App-Logo.png', gallery: 'u:wide.png' });
   assert.deepEqual(pickRoles([small, later]), { image: 'u:later.png', gallery: 'u:later.png' });
@@ -275,6 +339,15 @@ test('pickRoles chooses a landscape gallery image and a logo thumbnail', () => {
   assert.deepEqual(pickRoles([tiny, small, image('dot.png', 9, 9)]), { image: 'u:small.png', gallery: '' });
   assert.deepEqual(pickRoles([small, logo]), { image: 'u:App-Logo.png', gallery: '' });
   assert.deepEqual(pickRoles([]), { image: '', gallery: '' });
+  // A favicon or an interface icon is not a logo.
+  const favicon = image('favicon.png', 32, 32);
+  const search = image('search-icon.png', 24, 24);
+  assert.deepEqual(pickRoles([favicon, search, later]), { image: 'u:later.png', gallery: 'u:later.png' });
+  assert.deepEqual(pickRoles([image('icon.png', 127, 127), later]).image, 'u:later.png');
+  assert.deepEqual(pickRoles([search, favicon]), { image: 'u:favicon.png', gallery: '' });
+  // The size as the only name, as in an iOS icon set.
+  assert.equal(pickRoles([later, image('1024.png', 1024, 1024)]).image, 'u:1024.png');
+  assert.equal(pickRoles([later, image('1024.png', 900, 900)]).image, 'u:later.png');
 });
 
 /* ---------- collecting ---------- */
@@ -463,7 +536,7 @@ test('a logo in public/ is found although the README is full of screenshots', as
   const paths = ['public/logo192.png', 'public/logo512.png', ...Array.from({ length: 30 }, (_, i) => `src/ui/a${i}x-icon.png`), 'docs/late.png'];
   const { names, images, asked } = await collect({
     max: undefined, readme: shots.map((n) => `![x](${n})`).join(''), files: paths.map((path) => ({ path, size: 9 })),
-    routes: Object.fromEntries([...shots, ...paths].map((n) => [`${RAW}/${n}`, n.startsWith('s') && !n.includes('/') ? png(1200, 800, n) : png(96, 96, n)])),
+    routes: Object.fromEntries([...shots, ...paths].map((n) => [`${RAW}/${n}`, n.startsWith('s') && !n.includes('/') ? png(1200, 800, n) : png(192, 192, n)])),
   });
   assert.deepEqual(names, [...shots.slice(0, 7), 'logo512.png']);
   assert.equal(images[7].source, 'folder');
@@ -482,6 +555,72 @@ test('icons leave attempts for a screenshot, and a README image is not fetched t
   assert.equal(asked().filter((url) => url.endsWith('/logo.png')).length, 1);
 });
 
+test('an app icon is offered although interface icons are there too', async () => {
+  const small = ['public/icons/close-icon.png', 'src/ui/search-icon.png', 'src/ui/x-icon.png'];
+  const { names, images } = await collect({
+    readme: '![x](shot.png)', files: [...small, 'public/icons/icon-512x512.png'].map((path) => ({ path, size: 9 })),
+    routes: { [`${RAW}/shot.png`]: png(1200, 800), [`${RAW}/public/icons/icon-512x512.png`]: png(512, 512), ...Object.fromEntries(small.map((n) => [`${RAW}/${n}`, png(24, 24, n)])) },
+  });
+  assert.ok(names.includes('icon-512x512.png'));
+  assert.match(pickRoles(images).image, new RegExp(images.find(({ name }) => name === 'icon-512x512.png').path.split('/').pop()));
+});
+
+test('a small icon does not take the place of a screenshot', async () => {
+  const shots = Array.from({ length: 8 }, (_, i) => `s${i}.png`);
+  for (const [icon, side] of [['favicon.png', 32], ['src/search-icon.png', 24]]) {
+    const { names } = await collect({
+      max: 8, readme: shots.map((n) => `![x](${n})`).join(''), files: [{ path: icon, size: 9 }],
+      routes: { ...Object.fromEntries(shots.map((n) => [`${RAW}/${n}`, png(1200, 800, n)])), [`${RAW}/${icon}`]: png(side, side) },
+    });
+    assert.deepEqual(names, shots);
+  }
+});
+
+test('never more than eight images', async () => {
+  const many = Array.from({ length: 12 }, (_, i) => `${i}.png`);
+  const { names } = await collect({
+    max: 50, readme: many.map((n) => `![x](${n})`).join(''), routes: Object.fromEntries(many.map((n) => [`${RAW}/${n}`, png(800, 500, n)])),
+  });
+  assert.deepEqual(names, many.slice(0, 8));
+});
+
+test('the screenshot and the logo are sent first when not everything fits', async () => {
+  const big = (w, h, n) => Buffer.concat([png(w, h, n), Buffer.alloc(3.5 * 1024 * 1024)]);
+  const phones = ['p1.png', 'p2.png', 'p3.png', 'p4.png'];
+  const { candidates } = await collect({
+    max: 8, readme: [...phones, 'wide.png', 'tiny.png'].map((n) => `![x](${n})`).join(''), files: [{ path: 'logo.png', size: 9 }],
+    routes: {
+      ...Object.fromEntries(phones.map((n) => [`${RAW}/${n}`, big(500, 1000, n)])),
+      [`${RAW}/wide.png`]: big(1200, 800, 'the wide one'), [`${RAW}/logo.png`]: big(512, 512, 'the logo here'), [`${RAW}/tiny.png`]: png(90, 90),
+    },
+  });
+  // p1 fits next to those two; the others do not, and the tiny one does.
+  assert.deepEqual(candidates.filter(({ picture }) => picture).map(({ name }) => name).sort(), ['logo.png', 'p1.png', 'tiny.png', 'wide.png']);
+});
+
+test('after a failed save the numbers still mean the pictures the model saw', async (t) => {
+  const saved = new Map();
+  let calls = 0;
+  const bucket = { name: 'demo.appspot.com', file: (path) => ({ save: async (buffer) => {
+    calls += 1;
+    if (calls === 1) throw new Error('save');
+    saved.set(path, buffer);
+  } }) };
+  const { result: { images, candidates } } = await quietly(t, () => collect({
+    readme: '![x](a.png)![x](long.png)![x](b.png)![x](c.png)', bucket,
+    routes: { [`${RAW}/a.png`]: png(800, 500, 'a'), [`${RAW}/long.png`]: png(800, 8001), [`${RAW}/b.png`]: png(800, 500, 'b'), [`${RAW}/c.png`]: png(800, 500, 'c') },
+  }));
+  let sent;
+  const { proposal } = await draftProject({
+    repo: { repoId: 1, name: 'demo', fullName: 'octo/demo', url: 'https://github.com/octo/demo' }, readme: null, languages: [], candidates,
+    generateDraft: async (call) => { sent = call.images; return JSON.stringify({ title: 'T', desc: 'D', image: 2, gallery: 3 }); },
+  });
+  const bytesOf = (url) => saved.get(images.find((image) => image.url === url).path);
+  assert.deepEqual(bytesOf(proposal.image), Buffer.from(sent[1].data, 'base64'));
+  assert.deepEqual(bytesOf(proposal.image), png(800, 500, 'c'));
+  assert.deepEqual([sent.length, bytesOf(proposal.gallery)], [2, png(800, 8001)]);
+});
+
 test('candidates carry the alt text and the pictures that may be sent', async () => {
   const MB = 1024 * 1024;
   const big = (n, mb) => Buffer.concat([png(800, 500, n), Buffer.alloc(mb * MB)]);
@@ -495,8 +634,8 @@ test('candidates carry the alt text and the pictures that may be sent', async ()
     },
   });
   assert.deepEqual(candidates.map(({ alt }) => alt), ['Main *screen*', 'The logo', 'b', 'c', 'd', 'g', 'h', 'l']);
-  // 12 MB together, the smallest first; 4 MB each; no GIF; no side over 8000 pixels.
-  assert.deepEqual(candidates.filter(({ picture }) => picture).map(({ name }) => name), ['logo.png', 'b.png', 'c.png', 'd.png']);
+  // 12 MB together, in order; 4 MB each; no GIF; no side over 8000 pixels.
+  assert.deepEqual(candidates.filter(({ picture }) => picture).map(({ name }) => name), ['a.png', 'logo.png', 'b.png', 'c.png']);
   assert.deepEqual(candidates[1].picture, { mime: 'image/png', data: png(64, 64).toString('base64') });
   assert.deepEqual(images.map(({ url }) => url), candidates.map(({ url }) => url));
   for (const image of images) assert.deepEqual(Object.keys(image).sort(), ['height', 'name', 'path', 'source', 'url', 'width']);

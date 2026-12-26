@@ -4,6 +4,7 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
 const { processRepo, draftFromLink, draftAgain } = require('../../functions/automation/pipeline');
+const { convertToNew } = require('../../functions/automation/review');
 const { createAutomationHandler } = require('../../functions/automation/endpoint');
 const { githubError } = require('../../functions/automation/github-client');
 
@@ -213,6 +214,7 @@ test('an update keeps the images its project has and fills missing ones, never t
   };
   world.answer = async () => JSON.stringify({ ...ANSWER, image: null, gallery: 1 });
   const kept = await drafted({});
+  assert.deepEqual(kept.chosen, { image: '', gallery: kept.images[0].url });
   assert.deepEqual([kept.kind, kept.proposal.image, kept.proposal.gallery, kept.unsure, kept.flags], ['update', 'i', 'g', ['cat'], []]);
   world.answer = async () => JSON.stringify({ ...ANSWER, image: 1, gallery: 1 });
   for (const change of [null, { projectId: 'mine', changeKey: 'abc' }]) {
@@ -221,6 +223,19 @@ test('an update keeps the images its project has and fills missing ones, never t
     assert.ok(!filled.acceptFields.includes('image') && !filled.acceptFields.includes('gallery'));
   }
   assert.deepEqual((await drafted({}, { projectId: 'mine', changeKey: 'abc' })).images, []);
+});
+
+test('an update that is turned into a new project shows its own pictures', async () => {
+  await site({ draft: [project({ id: 'mine', title: 'Demo', image: 'theirs.png', gallery: 'theirs-wide.png' })] });
+  world.files = [{ path: 'logo.png', size: 9 }];
+  world.images[`${RAW}/logo.png`] = png(512, 512);
+  world.answer = async () => JSON.stringify({ ...ANSWER, image: 2, gallery: 1 });
+  await run();
+  const { proposal, images: [shot, logo] } = await item();
+  assert.deepEqual([proposal.image, proposal.gallery], ['theirs.png', 'theirs-wide.png']);
+  await convertToNew(deps(), { id: 'repo_42', client });
+  const saved = await item();
+  assert.deepEqual([saved.kind, saved.proposal.image, saved.proposal.gallery, saved.flags], ['new', logo.url, shot.url, []]);
 });
 
 /* ---------- simultaneous calls and failures ---------- */

@@ -17,6 +17,7 @@ const MAX_HELD = 64 * 1024 * 1024; // bytes kept in memory before storing
 const TIMEOUT_MS = 15000; // one download, redirects and body included
 const TOTAL_MS = 60000; // all downloads for one repository
 const WIDE = 400; // pixels; anything narrower is only good as a thumbnail
+const LOGO_SIDE = 128; // pixels; anything smaller is a favicon or an interface icon
 const MAX_README = 300000; // characters searched for images
 
 // What is sent to the model. With base64 on top, 12 MB fits in the smallest documented
@@ -174,40 +175,74 @@ const readmeImageUrls = (readme) => readmeImages(readme).map(({ address }) => ad
 
 /* ---------- folders ---------- */
 
-const FOLDERS = ['screenshots', 'images', 'docs', 'assets', 'media'];
+const FOLDERS = ['screenshots', 'images', 'docs', 'assets', 'media']; // `img` counts as images
 const IGNORED = new Set([
   'node_modules', 'bower_components', 'vendor', 'vendored', 'third_party', 'third-party', 'external', 'pods',
   'site-packages', 'venv', '.venv', 'dist', 'build', 'out', 'target', 'coverage', '.next', '.nuxt', '.git',
   'test', 'tests', '__tests__', 'spec', 'testdata', '__snapshots__', 'fixtures', '__fixtures__',
 ]);
 
-const LOGO_NAME = /logo|icon/i;
-const SHOT_NAME = /banner|cover|og-image|social-preview|hero|thumbnail/;
+const LOGO_NAME = /logo|icon|launcher|android-chrome/i;
+const SHOT_NAME = /banner|cover|og-image|opengraph|social-preview|hero|thumbnail/;
+const LAUNCHER_LAYER = /[-_](?:foreground|background|monochrome)\b/;
+const MAIN_ICON = /^(?:app[-_]?)?icon$/;
 
 // The lowest rank is tried first. Icon folders come last: they can hold more files than
 // there are attempts. undefined when neither the name nor a folder says anything.
 function shotRank(name, folders, inIconFolder) {
   const isShot = name.includes('screenshot');
   const folder = FOLDERS.findIndex((one) => folders.includes(one));
-  if (!isShot && folder < 0 && !SHOT_NAME.test(name)) return undefined;
+  const inShots = folders.some((one) => one.includes('screenshot'));
+  if (!isShot && !inShots && folder < 0 && !SHOT_NAME.test(name)) return undefined;
   if (inIconFolder) return 9;
   if (isShot) return 0;
-  if (folder === 0) return 1;
+  if (inShots) return 1;
   return SHOT_NAME.test(name) ? 2 : 2 + folder;
 }
 
-// Keeps the largest of files that differ only in the size in their name, such as
-// icon-192.png and icon-512.png.
+const SQUARE = /(\d+(?:\.\d+)?)x\d+(?:\.\d+)?(?:@(\d)x?)?/; // 512x512, 83.5x83.5@2x
+const DENSITY = /-(ldpi|mdpi|hdpi|xhdpi|xxhdpi|xxxhdpi)\b/;
+const SCALE = { ldpi: 0.75, mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
+
+// The width that a path promises, or 0 when it says nothing.
+function promisedWidth(path) {
+  const name = path.split('/').pop();
+  const square = SQUARE.exec(name) || SQUARE.exec(path);
+  if (square) return square[1] * (square[2] || 1);
+  const [number] = (name.match(/\d+/g) || []).map(Number).filter((n) => n >= 16 && n <= 1024).sort((a, b) => b - a);
+  if (number) return number;
+  if (name.includes('playstore')) return 512; // the sizes Android and Apple ask for
+  if (name.includes('apple-touch')) return 180;
+  const density = DENSITY.exec(path);
+  return density ? SCALE[density[1]] * (/mipmap|launcher/.test(path) ? 48 : 24) : 0;
+}
+
+// The same for all sizes of one icon, whether the size is in the name or in a folder.
+const setKey = (path) => path.split('/').map((part, i, parts) => (i === parts.length - 1
+  ? part.replace(/[-_@.]?\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)?x?/g, '')
+  : part.replace(/\d+x\d+(?:@\d+x?)?/g, '').replace(DENSITY, ''))).join('/');
+
 function largestOfEachSet(logos) {
   const sets = new Map();
   for (const logo of logos) {
-    const key = logo.path.toLowerCase().replace(/[^/]+$/, (name) => name.replace(/[-_@]?\d+(?:x\d+)?x?/g, ''));
+    const key = setKey(logo.path.toLowerCase());
     const best = sets.get(key);
-    // Without a size in both names, the larger file is the better guess.
+    // Without a width for both, the larger file is the better guess.
     const by = best && best.pixels && logo.pixels && best.pixels !== logo.pixels ? 'pixels' : 'size';
     if (!best || logo[by] > best[by]) sets.set(key, logo);
   }
   return [...sets.values()];
+}
+
+// `path` is in lower case. The lowest rank is tried first.
+function logoRank(path, pixels, inIconFolder) {
+  const name = path.split('/').pop();
+  const isSmall = pixels > 0 && pixels < LOGO_SIDE;
+  if (name.includes('logo') && !inIconFolder && !isSmall) return 0;
+  if (pixels >= LOGO_SIDE || (MAIN_ICON.test(name.split('.')[0]) && !isSmall)) return 1;
+  if (name.includes('favicon')) return 3;
+  if (isSmall) return 4;
+  return inIconFolder ? 5 : 2;
 }
 
 // -> { logos, shots }: paths of images that could be a logo and of the others, best first
@@ -215,15 +250,17 @@ function folderImagePaths(files) {
   const logos = [];
   const shots = [];
   for (const { path, size } of files) {
-    const folders = path.toLowerCase().split('/');
+    const lower = path.toLowerCase();
+    const folders = lower.split('/').map((folder) => (folder === 'img' ? 'images' : folder));
     const name = folders.pop();
     if (!/\.(png|jpe?g|gif|webp)$/.test(name) || size > MAX_BYTES) continue;
     if (folders.some((folder) => IGNORED.has(folder))) continue;
     const inIconFolder = folders.some((folder) => folder === 'icon' || folder === 'icons');
-    if (LOGO_NAME.test(name) && !name.includes('screenshot') && !SHOT_NAME.test(name)) {
-      const rank = inIconFolder ? 3 : name.includes('favicon') ? 2 : name.includes('logo') ? 0 : 1;
-      const pixels = Math.max(0, ...(name.match(/\d+/g) || []).map(Number));
-      logos.push({ path, size, rank, pixels, depth: folders.length });
+    const isAppIcon = folders.some((folder) => folder.endsWith('.appiconset')); // of any name, such as 1024.png
+    if (isAppIcon || (LOGO_NAME.test(name) && !name.includes('screenshot') && !SHOT_NAME.test(name))) {
+      if (LAUNCHER_LAYER.test(name)) continue;
+      const pixels = promisedWidth(lower);
+      logos.push({ path, size, pixels, rank: logoRank(lower, pixels, inIconFolder), depth: folders.length });
     } else {
       const rank = shotRank(name, folders, inIconFolder);
       if (rank !== undefined) shots.push({ path, rank });
@@ -231,15 +268,21 @@ function folderImagePaths(files) {
   }
   const paths = (list) => list.map(({ path }) => path);
   return {
-    // The project's own logo is mostly near the root, with a short name.
-    logos: paths(largestOfEachSet(logos).sort((a, b) => a.rank - b.rank || a.depth - b.depth || a.path.length - b.path.length)),
+    // The project's own logo is mostly near the root, with a short name. Among app icons
+    // at the same depth, one without a size is mostly the original, then the largest is best.
+    logos: paths(largestOfEachSet(logos).sort((a, b) => a.rank - b.rank || a.depth - b.depth
+      || (a.rank === 1 ? (b.pixels || Infinity) - (a.pixels || Infinity) || 0 : 0) || a.path.length - b.path.length)),
     shots: paths(shots.sort((a, b) => a.rank - b.rank)),
   };
 }
 
 /* ---------- roles ---------- */
 
-const isLogo = ({ name, width, height }) => LOGO_NAME.test(name) && Math.max(width, height) <= 1.25 * Math.min(width, height);
+// iOS icon sets can use the size as the only name.
+const isNamedBySize = (name, width) => /^\d{3,4}\.\w+$/.test(name) && parseInt(name, 10) === width;
+
+const isLogo = ({ name, width, height }) => (LOGO_NAME.test(name) || isNamedBySize(name, width))
+  && Math.min(width, height) >= LOGO_SIDE && Math.max(width, height) <= 1.25 * Math.min(width, height);
 
 // -> addresses for a project's `image` and `gallery`; '' where nothing fits.
 function pickRoles(images) {
@@ -342,28 +385,34 @@ async function listFiles(client, fullName, ref) {
   }
 }
 
-// -> the images that are sent to the model, the smallest first until the total is reached
+// -> the images that are sent to the model. The first wide screenshot and the first logo
+// are sure of room, then the others follow in order.
 function sendable(images) {
+  const usable = images.filter(({ ext, width, height, buffer }) => ext !== 'gif'
+    && buffer.length <= MAX_SENT_EACH && Math.max(width, height) <= MAX_SENT_SIDE);
+  const screenshot = usable.find((image) => image.width >= WIDE && image.width > image.height && !isLogo(image));
+  const first = [screenshot, usable.find(isLogo)].filter(Boolean);
   let total = 0;
-  return new Set([...images].sort((a, b) => a.buffer.length - b.buffer.length).filter(({ ext, width, height, buffer }) => {
-    if (ext === 'gif' || buffer.length > MAX_SENT_EACH || Math.max(width, height) > MAX_SENT_SIDE) return false;
+  return new Set([...new Set([...first, ...usable])].filter(({ buffer }) => {
+    if (total + buffer.length > MAX_SENT) return false;
     total += buffer.length;
-    return total <= MAX_SENT;
+    return true;
   }));
 }
 
-// At most `max` images: README images first, then a place for a logo from the folders, then
-// other folder images. Images that cannot be used are skipped. `files` is what
+// At most `max` images, and never more than MAX_IMAGES: README images first, then a place
+// for a logo from the folders, then other folder images. Images that cannot be used are skipped. `files` is what
 // client.listFiles returned; leave it out and the list is fetched. Nothing is fetched after
 // `deadline` (milliseconds since 1970); what was found by then is stored and returned.
 // -> { images, candidates }: `images` is for the review item. `candidates` are the same
 // images for the model, with `alt` (README text or '') and `picture`: { mime, data } in
 // base64, or null when the image is not to be sent.
 async function collectImages({
-  client, repo, readme, files, itemId, max = MAX_IMAGES, fetchImpl, bucket,
+  client, repo, readme, files, itemId, max: wanted = MAX_IMAGES, fetchImpl, bucket,
   timeoutMs = TIMEOUT_MS, maxHeldBytes = MAX_HELD, deadline = Date.now() + TOTAL_MS,
 }) {
   if (typeof itemId !== 'string' || !/^[\w-]+$/.test(itemId)) throw new Error('not a valid item ID');
+  const max = Math.min(wanted, MAX_IMAGES);
   const endsAt = Math.floor(deadline); // AbortSignal.timeout refuses fractions
   const { fullName, defaultBranch: ref } = repo;
   const seen = new Set(); // content hashes
@@ -373,9 +422,9 @@ async function collectImages({
   const isMinor = ({ width }) => width < WIDE;
 
   // Downloads until `wide` images that are not minor are found, plus at most `max` minor
-  // ones, and no more than `total` together.
+  // ones, or `wantedLogos` logos.
   async function find(listed, source, {
-    wide = max, total = Infinity, attempts = MAX_ATTEMPTS, heldLimit = maxHeldBytes, stopAfter = 3 * timeoutMs,
+    wide = max, wantedLogos = Infinity, attempts = MAX_ATTEMPTS, heldLimit = maxHeldBytes, stopAfter = 3 * timeoutMs,
   } = {}) {
     let minor = 0;
     const found = [];
@@ -383,7 +432,7 @@ async function collectImages({
     const stopAt = Math.min(endsAt, Date.now() + stopAfter);
     const usable = listed.filter(({ address }) => !tried.has(address) && isAllowed(new URL(address))).slice(0, attempts);
     for (const { address, alt } of usable) {
-      if (found.length - minor >= wide || found.length >= total || Date.now() >= stopAt) break;
+      if (found.length - minor >= wide || found.filter(isLogo).length >= wantedLogos || Date.now() >= stopAt) break;
       tried.add(address);
       try {
         const buffer = await download(fetchImpl, address, Math.min(timeoutMs, stopAt - Date.now() + 1));
@@ -413,14 +462,14 @@ async function collectImages({
   if (Date.now() < endsAt) {
     const { logos: logoPaths, shots } = folderImagePaths(files || await listFiles(client, fullName, ref));
     const addresses = (paths) => paths.map((path) => ({ address: rawUrl(fullName, ref, path), alt: '' })).filter(({ address }) => address);
-    logos = await find(addresses(logoPaths), 'folder', { total: MAX_LOGOS, attempts: LOGO_ATTEMPTS, stopAfter: timeoutMs });
+    logos = await find(addresses(logoPaths), 'folder', { wantedLogos: MAX_LOGOS, attempts: LOGO_ATTEMPTS, stopAfter: timeoutMs });
     const wide = max - found.filter((image) => !isMinor(image)).length;
     found.push(...logos, ...await find(addresses(shots), 'folder', { wide, attempts: MAX_ATTEMPTS - LOGO_ATTEMPTS }));
   }
 
-  // One logo is sure of a place, unless `max` is 1. Of the other places, images that
-  // are not minor are sure of half, or as many as they can fill.
-  const logo = max > 1 && ([...logos, ...found].find(isLogo) || logos[0]);
+  // One logo is sure of a place, unless `max` is 1; a wordmark counts when there is no other.
+  // Of the other places, images that are not minor are sure of half, or as many as they can fill.
+  const logo = max > 1 && ([...logos, ...found].find(isLogo) || logos.find(({ width }) => width >= LOGO_SIDE));
   const others = found.filter((image) => image !== logo);
   const places = logo ? max - 1 : max;
   let minorLeft = places - Math.min(others.filter((image) => !isMinor(image)).length, Math.ceil(places / 2));

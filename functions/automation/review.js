@@ -8,6 +8,7 @@ const { deepClone, firestoreSafeValue } = require('../agent/content-ops');
 const { githubNamesIn } = require('./repo-identity');
 const { repoLinks, mergeLinkEdits, slugify } = require('./drafter');
 const { createLedger } = require('./ledger');
+const { pickRoles } = require('./repo-images');
 const { FIELDS, applyEdits, readAcceptFields, readRoleLine } = require('./proposal-fields');
 const {
   draftAgain, loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient,
@@ -304,6 +305,13 @@ function saveItem(deps, { id, proposal: edits, acceptFields, roleLine }) {
   });
 }
 
+// The proposal of an update shows the pictures of its target. A new project gets those
+// chosen from its own repository, except where the owner picked another of those already.
+function ownPictures({ proposal, images, chosen = pickRoles(images) }) {
+  const pick = (slot) => (images.some(({ url }) => url === proposal[slot]) ? proposal[slot] : chosen[slot]);
+  return { image: pick('image'), gallery: pick('gallery') };
+}
+
 // "Not the same, make it a new project." -> { outcome: 'converted', itemId }
 async function convertToNew(deps, { id, client = publicClient(deps) }) {
   const item = (await findItemRef(deps, id).get()).data();
@@ -314,16 +322,18 @@ async function convertToNew(deps, { id, client = publicClient(deps) }) {
   const confirmed = await confirmLinks(deps, { item, client });
 
   return decide(deps, { id, status: 'pending' }, (found) => {
-    const { tx, ref, item: { kind, proposal, repo } } = found;
-    if (kind === 'new') return result; // converted by another call meanwhile
+    const { tx, ref, item: latest } = found;
+    if (latest.kind === 'new') return result; // converted by another call meanwhile
     requireNotOnSite({ ...found, confirmed });
+    // The links were joined with those of the project it is not.
+    const proposal = { ...latest.proposal, ...ownPictures(latest), links: repoLinks(latest.repo) };
     tx.update(ref, {
       kind: 'new',
       targetProjectId: null,
       current: null,
       acceptFields: [],
-      // The links were joined with those of the project it is not.
-      proposal: { ...proposal, links: repoLinks(repo) },
+      proposal,
+      flags: withImageFlag(latest.flags, proposal),
       updatedAt: deps.now(),
     });
     return result;

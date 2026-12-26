@@ -640,6 +640,36 @@ test('an update can become a new project with only its own links', async () => {
   assert.deepEqual((await projects()).map((p) => p.id), ['demo-app', 'p1', 'mine']);
 });
 
+test('a converted item loses the pictures of the project it is not', async () => {
+  const theirs = { image: target().image, gallery: target().gallery };
+  const a = imageOf('repo_42', 'aaa').url;
+  const b = imageOf('repo_42', 'bbb').url;
+  const cases = [
+    [{ chosen: { image: b, gallery: a } }, {}, b, a, []],
+    [{ chosen: { image: '', gallery: a } }, {}, '', a, ['needs-images']],
+    [{ chosen: { image: b, gallery: '' }, flags: ['needs-images', 'draft-failed'] }, {}, b, '', ['draft-failed']],
+    [{}, {}, a, a, []], // drafted before `chosen` existed
+    [{ images: [] }, {}, '', '', ['needs-images']],
+    [{ chosen: { image: b, gallery: b } }, { image: a }, a, b, []], // the owner picked one already
+    // The target got other pictures since, and `current` was brought up to date.
+    [{ chosen: { image: b, gallery: a }, current: target({ image: 'assets/new.png', gallery: 'assets/new.png' }) }, {}, b, a, []],
+  ];
+  for (const [over, picked, image, gallery, flags] of cases) {
+    const id = await seedUpdate({ ...over, proposal: { ...theirs, ...picked } });
+    await ok('convertToNew', { id });
+    const saved = await item();
+    assert.deepEqual([saved.proposal.image, saved.proposal.gallery, saved.flags], [image, gallery, flags]);
+  }
+});
+
+test('the choice of the model cannot be saved from outside', async () => {
+  const id = await seedUpdate({ chosen: { image: '', gallery: '' } });
+  const evil = { image: 'https://evil.example.com/x.png', gallery: '' };
+  await fails('saveItem', { id, proposal: { chosen: evil } }, 'invalid-fields', 400, { fields: ['chosen'] });
+  await ok('saveItem', { id, chosen: evil, proposal: { title: 'New' } });
+  assert.deepEqual([(await item()).chosen, (await item()).proposal.chosen], [{ image: '', gallery: '' }, undefined]);
+});
+
 test('an update of a project without an ID can become a new project', async () => {
   const id = await seedUpdate({ targetProjectId: null });
   await ok('convertToNew', { id });

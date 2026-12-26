@@ -193,7 +193,7 @@ const candidate = (name, width, height, over = {}) => ({
 // pickRoles would take icon.png and wide.png.
 const CANDIDATES = [
   candidate('wide.png', 1200, 800), candidate('huge.png', 1600, 900, { picture: null }),
-  candidate('icon.png', 64, 64), candidate('other.png', 1000, 700, { alt: 'Main screen' }),
+  candidate('icon.png', 128, 128), candidate('other.png', 1000, 700, { alt: 'Main screen' }),
 ];
 const choose = (over, more = {}) => draft({ candidates: CANDIDATES, ...more }, JSON.stringify({ ...GOOD, ...over }));
 const slots = ({ result: { proposal, unsure } }) => [proposal.image, proposal.gallery, unsure];

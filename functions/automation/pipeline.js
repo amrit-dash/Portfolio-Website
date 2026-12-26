@@ -127,6 +127,8 @@ async function draftClaimed(deps, {
       existing: changeKey ? target : null, generateDraft: deps.generateDraft,
     });
     const { proposal, failed } = drafted;
+    // For convertToNew: what fits the repository when it is not the project it would update.
+    const chosen = target && !changeKey ? { chosen: { image: proposal.image, gallery: proposal.gallery } } : {};
     const unsure = target ? keepPictures(drafted, target) : drafted.unsure;
     // Accepting the links must not drop the ones the project already has.
     if (target && !changeKey) proposal.links = mergeLinks(target.links, proposal.links);
@@ -140,6 +142,7 @@ async function draftClaimed(deps, {
       repo,
       relationship,
       proposal,
+      ...chosen,
       targetProjectId: target ? target.id ?? null : null,
       current: target,
       acceptFields: target ? acceptFields || suggested : [],
