@@ -4,6 +4,7 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
 const { createAutomationHandler } = require('../../functions/automation/endpoint');
+const { changeKeyOf } = require('../../functions/automation/project-changes');
 const { rawRepo } = require('./fake-github.cjs');
 
 const functionsRequire = createRequire(require.resolve('../../functions/index.js'));
@@ -456,6 +457,57 @@ test('a change to a linked project is approved without asking about other links'
   await ok('undoApproval', { id });
   assert.equal((await projects())[0].desc, 'Old text.');
   assert.deepEqual([(await ledger()).status, (await ledger()).decidedChangeKeys], ['linked', []]);
+});
+
+const BEFORE = { description: 'Own words', homepage: 'https://old.example.com', releaseTag: 'v1' };
+const AFTER = { ...BEFORE, homepage: 'https://demo.example.com' };
+const LATER = { ...AFTER, releaseTag: 'v3' };
+// An item drafted from `after`. Its key is another one, as after drafting it again.
+async function seedState({ before = BEFORE, after = AFTER } = {}) {
+  const id = await seedChange({ change: { fields: ['homepage'], before, after } });
+  await db.doc('github_repos/42').update({ baseline: before });
+  return id;
+}
+const memory = async () => { const { baseline, decidedChangeKeys } = await ledger(); return { baseline, decidedChangeKeys }; };
+
+test('approving a change moves the baseline to the state it was drafted from, and undoing moves it back', async () => {
+  const id = await seedState();
+  world.github['octo/demo'] = rawRepo({ homepage: 'https://even-later.example.com' });
+  for (let i = 0; i < 2; i += 1) {
+    await ok('approveItem', { id });
+    assert.deepEqual(await memory(), { baseline: AFTER, decidedChangeKeys: ['abc123', changeKeyOf(AFTER)] });
+    await ok('undoApproval', { id });
+    assert.deepEqual(await memory(), { baseline: BEFORE, decidedChangeKeys: [] });
+  }
+  assert.equal((await item(id)).applied, null);
+  assert.deepEqual(world.asked, []);
+});
+
+test('undoing an older change leaves the newer baseline', async () => {
+  const id = await seedState();
+  await ok('approveItem', { id });
+  await db.doc('github_repos/42').update({ baseline: LATER, decidedChangeKeys: ['abc123', changeKeyOf(AFTER), changeKeyOf(LATER)] });
+  await ok('undoApproval', { id });
+  assert.deepEqual(await memory(), { baseline: LATER, decidedChangeKeys: [changeKeyOf(LATER)] });
+});
+
+test('rejecting a change keeps the baseline and silences the state it was drafted from', async () => {
+  const id = await seedState();
+  await ok('rejectItems', { ids: [id] });
+  assert.deepEqual(await memory(), { baseline: BEFORE, decidedChangeKeys: ['abc123', changeKeyOf(AFTER)] });
+  world.github['octo/demo'] = rawRepo({ description: BEFORE.description, homepage: LATER.homepage });
+  await ok('restoreItem', { id });
+  assert.deepEqual(await memory(), { baseline: BEFORE, decidedChangeKeys: [] });
+  assert.deepEqual((await item(id)).change.after, { ...AFTER, releaseTag: null });
+});
+
+test('approving a near-duplicate leaves the baseline alone', async () => {
+  const id = await seedUpdate();
+  await db.doc('github_repos/42').update({ baseline: BEFORE });
+  await ok('approveItem', { id });
+  assert.deepEqual([(await memory()).baseline, Object.hasOwn((await item()).applied, 'baseline')], [BEFORE, false]);
+  await ok('undoApproval', { id });
+  assert.deepEqual((await memory()).baseline, BEFORE);
 });
 
 /* ---------- undo ---------- */

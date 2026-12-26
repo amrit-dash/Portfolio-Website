@@ -28,7 +28,7 @@ async function draft(over = {}, answer = JSON.stringify(GOOD)) {
   };
   const result = await draftProject({
     repo: REPO, readme: { path: 'README.md', text: 'README body' }, languages: ['JavaScript', 'CSS'],
-    expertise: EXPERTISE, examples: [], guidance: '', existing: null, generateDraft, ...over,
+    expertise: EXPERTISE, examples: [], guidance: '', generateDraft, ...over,
   });
   return { result, calls, call: calls[0] };
 }
@@ -172,19 +172,6 @@ test('a failed call or an unusable answer falls back to repository facts', async
   assert.equal(bare.result.proposal.desc, '');
 });
 
-test('for an existing project only the description and tags may change', async () => {
-  const existing = { id: 'lh', title: 'My House', cat: 'Old', type: '.ai', image: 'i.png', gallery: 'g.png', desc: 'Old text', tags: ['Old'], skills: ['rag'], links: [{ label: 'Docs', href: 'https://docs.example.com' }], extra: 1 };
-  const { result, call } = await draft({ existing }, JSON.stringify({ ...GOOD, title: undefined, desc: 'New text', tags: ['New'], unsure: ['desc', 'title'] }));
-  assert.ok(outside(call.userText).includes('Old text'));
-  assert.deepEqual(result, {
-    proposal: { ...existing, desc: 'New text', tags: ['New'], links: [existing.links[0], ...LINKS], repoId: 42 },
-    unsure: ['desc'], failed: false,
-  });
-  const failed = await draft({ existing }, 'x');
-  assert.equal(failed.result.failed, true);
-  assert.equal(failed.result.proposal.desc, 'Old text');
-});
-
 /* ---------- choosing pictures ---------- */
 
 const candidate = (name, width, height, over = {}) => ({
@@ -261,13 +248,6 @@ test('file names and alt text stay inside the untrusted block', async () => {
   assert.ok(!outside(call.userText).includes('EVILMARK') && !call.systemPrompt.includes('EVILMARK'));
   assert.equal(call.userText.split('<<<END_REPO_DATA>>>').length, call.userText.split('<<<REPO_DATA>>>').length);
   assert.ok(inside(call.userText).includes('"number":2') && !call.userText.includes('x'.repeat(301)));
-});
-
-test('a project without a picture gets one along with its new description', async () => {
-  const existing = { id: 'lh', title: 'My House', image: '', gallery: '', desc: 'Old text', tags: [], links: [] };
-  const { result, call } = await choose({ image: 2, gallery: 1 }, { existing });
-  assert.deepEqual([result.proposal.title, result.proposal.image, result.proposal.gallery], ['My House', 'u:icon.png', 'u:wide.png']);
-  assert.match(call.systemPrompt, /"gallery": number or null/);
 });
 
 /* ---------- the call index.js makes ---------- */

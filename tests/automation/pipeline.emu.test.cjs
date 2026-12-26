@@ -6,6 +6,7 @@ const { createRequire } = require('node:module');
 const { processRepo, draftFromLink, draftAgain } = require('../../functions/automation/pipeline');
 const { convertToNew } = require('../../functions/automation/review');
 const { createAutomationHandler } = require('../../functions/automation/endpoint');
+const { changeKeyOf } = require('../../functions/automation/project-changes');
 const { githubError } = require('../../functions/automation/github-client');
 
 const functionsRequire = createRequire(require.resolve('../../functions/index.js'));
@@ -74,6 +75,10 @@ const client = {
     return world.readme === null ? null : { path: 'README.md', text: world.readme };
   },
   getLanguages: async () => ['JavaScript'],
+  getLatestReleaseTag: async () => {
+    if (world.release instanceof Error) throw world.release;
+    return world.release || null;
+  },
   listFiles: async () => world.files,
 };
 
@@ -97,6 +102,18 @@ async function site({ draft = [], published = [] }) {
   await db.doc('content/draft').set({ content: { projects: draft, expertise } });
   await db.doc('content/published').set({ content: { projects: published, expertise } });
 }
+
+// A homepage that was added to the repository of the project 'mine'.
+const BEFORE = { description: 'Own words', homepage: '', releaseTag: null };
+const AFTER = { ...BEFORE, homepage: 'https://demo.example.com' };
+const CHANGE = { projectId: 'mine', after: AFTER, names: ['octo/demo'] };
+const CHANGE_ID = `repo_42_${changeKeyOf(AFTER)}`;
+const mine = (over = {}) => linked('octo/demo', { id: 'mine', title: 'Mine', ...over });
+async function seedChange(over = {}) {
+  await site({ draft: [mine()] });
+  await seedLedger({ status: 'linked', itemId: null, baseline: BEFORE, ...over });
+}
+const LIVE = { label: 'Live Site', href: 'https://demo.example.com/' };
 
 const read = async (path) => (await db.doc(path).get()).data();
 const item = (id = 'repo_42') => read(`review_items/${id}`);
@@ -205,24 +222,27 @@ test('a second try without pictures costs one turn of the cap', async () => {
   assert.deepEqual([world.prompts.length, world.capCalls, (await item()).flags], [2, 1, []]);
 });
 
-test('an update keeps the images its project has and fills missing ones, never ticked', async () => {
-  const drafted = async (over, change = null) => {
+test('an update keeps the images its project has; missing ones are filled, never ticked, and not for a change', async () => {
+  const drafted = async (over) => {
     for (const name of ['github_repos', 'review_items']) await db.recursiveDelete(db.collection(name));
     await site({ draft: [project({ id: 'mine', title: 'Demo', ...over })] });
-    await run({ change });
-    return item(change ? 'repo_42_abc' : 'repo_42');
+    await run();
+    return item();
   };
   world.answer = async () => JSON.stringify({ ...ANSWER, image: null, gallery: 1 });
   const kept = await drafted({});
   assert.deepEqual(kept.chosen, { image: '', gallery: kept.images[0].url });
   assert.deepEqual([kept.kind, kept.proposal.image, kept.proposal.gallery, kept.unsure, kept.flags], ['update', 'i', 'g', ['cat'], []]);
   world.answer = async () => JSON.stringify({ ...ANSWER, image: 1, gallery: 1 });
-  for (const change of [null, { projectId: 'mine', changeKey: 'abc' }]) {
-    const filled = await drafted({ image: '', gallery: 'g' }, change);
-    assert.deepEqual([filled.proposal.image, filled.proposal.gallery, filled.flags], [filled.images[0].url, 'g', []]);
-    assert.ok(!filled.acceptFields.includes('image') && !filled.acceptFields.includes('gallery'));
-  }
-  assert.deepEqual((await drafted({}, { projectId: 'mine', changeKey: 'abc' })).images, []);
+  const filled = await drafted({ image: '', gallery: 'g' });
+  assert.deepEqual([filled.proposal.image, filled.proposal.gallery, filled.flags], [filled.images[0].url, 'g', []]);
+  assert.ok(!filled.acceptFields.includes('image') && !filled.acceptFields.includes('gallery'));
+  await db.doc('review_items/repo_42').delete();
+  await site({ draft: [project({ id: 'mine', title: 'Demo', image: '', gallery: '' })] });
+  await seedLedger({ status: 'linked', itemId: null, baseline: BEFORE });
+  await run({ change: CHANGE });
+  const change = await item(CHANGE_ID);
+  assert.deepEqual([change.proposal.image, change.proposal.gallery, change.images], ['', '', []]);
 });
 
 test('an update that is turned into a new project shows its own pictures', async () => {
@@ -381,11 +401,11 @@ test('force leaves an approved update alone while its project is on the site', a
   await db.doc('github_repos/42').update({ status: 'approved' });
   assert.deepEqual(await run({ force: true }), { outcome: 'known', itemId: 'repo_42', projectId: null });
   assert.deepEqual((await item()).applied, approved().applied);
-  const change = { projectId: 'mine', changeKey: 'abc123' };
-  await run({ change });
-  await db.doc('review_items/repo_42_abc123').update(approved());
-  assert.equal((await run({ change, force: true })).outcome, 'known');
-  assert.equal((await item('repo_42_abc123')).status, 'approved');
+  await db.doc('github_repos/42').update({ baseline: BEFORE });
+  await run({ change: CHANGE });
+  await db.doc(`review_items/${CHANGE_ID}`).update(approved());
+  assert.equal((await run({ change: CHANGE, force: true })).outcome, 'known');
+  assert.equal((await item(CHANGE_ID)).status, 'approved');
   await site({});
   assert.equal((await run({ force: true })).outcome, 'created');
 });
@@ -555,23 +575,117 @@ test('a project that is no longer in the draft is not offered for updating', asy
   assert.equal((await item()).kind, 'new');
 });
 
+/* ---------- changes to linked repositories ---------- */
+
 test('a change to a linked repository gets its own item', async () => {
-  const target = linked('octo/demo', { id: 'mine', title: 'Mine', links: [{ label: 'GitHub', href: 'https://github.com/octo/demo' }] });
-  await site({ draft: [target] });
-  await seedLedger({ status: 'linked', itemId: null });
-  const change = { projectId: 'mine', changeKey: 'abc123', changes: ['homepage'] };
-  const changed = repo({ homepage: 'https://demo.example.com' });
-  assert.deepEqual(await run({ repo: changed, change }), { outcome: 'created', itemId: 'repo_42_abc123', projectId: 'mine' });
-  const saved = await item('repo_42_abc123');
-  assert.deepEqual([saved.kind, saved.changeKey, saved.targetProjectId, saved.flags], ['update', 'abc123', 'mine', []]);
-  assert.deepEqual([saved.proposal.title, saved.proposal.image, saved.proposal.desc], ['Mine', 'i', 'A demo of things.']);
-  assert.deepEqual(saved.acceptFields, ['desc', 'tags', 'links']);
-  assert.deepEqual([(await ledger()).status, (await ledger()).itemId], ['linked', null]);
-  assert.equal((await run({ repo: changed, change })).outcome, 'known');
-  await db.doc('review_items/repo_42_abc123').delete();
-  await db.doc('github_repos/42').update({ decidedChangeKeys: ['abc123'] });
-  assert.equal((await run({ repo: changed, change })).outcome, 'known');
+  await seedChange({ names: ['octo/demo', 'octo/old'] });
+  world.readme = new Error('the README is not read');
+  assert.deepEqual(await run({ change: CHANGE }), { outcome: 'created', itemId: CHANGE_ID, projectId: 'mine' });
+  const saved = await item(CHANGE_ID);
+  assert.deepEqual({ ...saved, createdAt: 0, updatedAt: 0 }, {
+    kind: 'update', status: 'pending', repoId: 42, repo: repo(), relationship: 'owner',
+    proposal: { ...mine(), desc: 'A demo of things.', tags: ['JS'], links: [...mine().links, LIVE] },
+    targetProjectId: 'mine', current: mine(), acceptFields: ['desc', 'tags', 'links'], images: [], flags: [], unsure: [], roleLine: '',
+    changeKey: changeKeyOf(AFTER), change: { fields: ['homepage'], before: BEFORE, after: AFTER },
+    workflowId: 'wf', applied: null, createdAt: 0, updatedAt: 0, decidedAt: null,
+  });
+  const { updatedAt, ...entry } = await ledger();
+  assert.deepEqual(entry, { repoId: 42, names: ['octo/demo', 'octo/old'], status: 'linked', itemId: null, baseline: BEFORE, decidedChangeKeys: [] });
+  assert.equal((await run({ change: CHANGE })).outcome, 'known');
+  await db.doc(`review_items/${CHANGE_ID}`).delete();
+  await db.doc('github_repos/42').update({ decidedChangeKeys: [changeKeyOf(AFTER)] });
+  assert.equal((await run({ change: CHANGE })).outcome, 'known');
+  await db.doc('github_repos/42').update({ decidedChangeKeys: [], baseline: AFTER });
+  assert.equal((await run({ change: CHANGE })).outcome, 'known');
+  assert.deepEqual([world.prompts.length, world.capCalls], [1, 1]);
+});
+
+test('a project has one open update, also when two calls propose one at once', async () => {
+  const other = repo({ repoId: 9, fullName: 'octo/second' });
+  await seedChange();
+  await db.doc('github_repos/9').set({ repoId: 9, names: ['octo/second'], status: 'linked', itemId: null, baseline: BEFORE, decidedChangeKeys: [], updatedAt: new Date(T0) });
+  const calls = [run({ change: CHANGE }), run({ repo: other, change: { ...CHANGE, names: ['octo/second'] } })];
+  assert.deepEqual((await Promise.all(calls)).map(({ outcome }) => outcome).sort(), ['created', 'known']);
+  const [open] = (await db.collection('review_items').get()).docs;
+  assert.equal(await count('review_items'), 1);
+  assert.deepEqual([(await ledger()).claim, (await ledger(9)).claim], [undefined, undefined]);
+  const asked = world.prompts.length;
+  const again = { repo: other, change: { ...CHANGE, after: { ...AFTER, releaseTag: 'v2' }, names: [] } };
+  assert.equal((await run(again)).outcome, 'known');
+  assert.equal(world.prompts.length, asked);
+  // An update from a repository of the same name is one as well; a decided one is not open.
+  await open.ref.update({ changeKey: null });
+  assert.equal((await run(again)).outcome, 'known');
+  await open.ref.update({ status: 'rejected' });
+  assert.equal((await run(again)).outcome, 'created');
+});
+
+test('a change that calls for nothing makes no item and is not looked at again', async () => {
+  await seedChange();
+  await site({ draft: [mine({ links: [...mine().links, LIVE] })] });
+  world.answer = async () => JSON.stringify({ desc: 'd', tags: [] });
+  const { updatedAt, ...before } = await ledger();
+  assert.deepEqual(await run({ change: CHANGE }), { outcome: 'known', itemId: null, projectId: 'mine' });
+  const { updatedAt: _, ...after } = await ledger();
+  assert.deepEqual([await count('review_items'), after], [0, { ...before, baseline: AFTER }]);
+  assert.equal((await run({ change: CHANGE })).outcome, 'known');
   assert.equal(world.prompts.length, 1);
+});
+
+test('when the model fails, the text stays and the item says so', async () => {
+  world.answer = async () => { throw new Error('model down'); };
+  await seedChange();
+  await run({ change: CHANGE });
+  let saved = await item(CHANGE_ID);
+  assert.deepEqual([saved.proposal, saved.acceptFields, saved.flags], [{ ...mine(), links: [...mine().links, LIVE] }, ['links'], ['draft-failed']]);
+  // Without a link to change the owner still learns of it, and can draft it again.
+  await db.recursiveDelete(db.collection('review_items'));
+  const release = { ...BEFORE, releaseTag: 'v2' };
+  const id = `repo_42_${changeKeyOf(release)}`;
+  assert.equal((await run({ change: { ...CHANGE, after: release } })).outcome, 'created');
+  saved = await item(id);
+  assert.deepEqual([saved.proposal, saved.acceptFields, saved.flags], [mine(), [], ['draft-failed']]);
+  assert.deepEqual((await ledger()).baseline, BEFORE);
+  world.answer = async () => JSON.stringify(ANSWER);
+  world.release = 'v2';
+  await again(id);
+  saved = await item(id);
+  assert.deepEqual([saved.proposal.desc, saved.acceptFields, saved.flags], ['A demo of things.', ['desc', 'tags'], []]);
+});
+
+test('a project that leaves the draft while its change is drafted gets no item', async () => {
+  await seedChange();
+  world.answer = async () => { await site({}); return JSON.stringify(ANSWER); };
+  assert.equal((await run({ change: CHANGE })).outcome, 'known');
+  assert.deepEqual([await count('review_items'), (await ledger()).baseline, (await ledger()).claim], [0, BEFORE, undefined]);
+  assert.equal((await run({ change: CHANGE })).outcome, 'known');
+  assert.equal(world.prompts.length, 1);
+});
+
+test('at the daily cap a change stays unhandled', async () => {
+  await seedChange();
+  const before = await ledger();
+  world.capOk = false;
+  assert.equal((await run({ change: CHANGE })).outcome, 'cap');
+  assert.deepEqual([await count('review_items'), await ledger()], [0, before]);
+});
+
+test('drafting a change again is about the repository as it is now', async () => {
+  await seedChange({ names: ['octo/demo', 'octo/old'] });
+  await site({ draft: [mine({ links: [{ label: 'Code', href: 'https://github.com/octo/old' }] })] });
+  await run({ change: CHANGE });
+  world.repos['octo/demo'] = repo({ homepage: 'https://later.example.com' });
+  world.release = githubError('github-unavailable', 'x', { status: 500 });
+  const before = [await item(CHANGE_ID), await ledger()];
+  await assert.rejects(again(CHANGE_ID), { code: 'github-unavailable' });
+  assert.deepEqual([await item(CHANGE_ID), await ledger()], before);
+  world.release = 'v3';
+  assert.equal((await again(CHANGE_ID)).outcome, 'drafted');
+  const saved = await item(CHANGE_ID);
+  const later = { ...BEFORE, homepage: 'https://later.example.com', releaseTag: 'v3' };
+  assert.deepEqual(saved.change, { fields: ['homepage', 'releaseTag'], before: BEFORE, after: later });
+  assert.deepEqual(saved.proposal.links, [{ label: 'Code', href: 'https://github.com/octo/demo' }, { label: 'Live Site', href: 'https://later.example.com/' }]);
+  assert.equal(saved.changeKey, changeKeyOf(AFTER));
 });
 
 /* ---------- links ---------- */
@@ -668,15 +782,15 @@ test('drafting again keeps an update an update', async () => {
 });
 
 test('drafting a rejected change again leaves the repository status alone', async () => {
-  await site({ draft: [linked('octo/demo', { id: 'mine' })] });
-  await seedLedger({ status: 'linked', itemId: null });
-  await run({ change: { projectId: 'mine', changeKey: 'abc123', changes: ['homepage'] } });
-  await db.doc('review_items/repo_42_abc123').update({ status: 'rejected' });
-  await db.doc('github_repos/42').update({ decidedChangeKeys: ['abc123', 'other'] });
-  assert.equal((await again('repo_42_abc123')).outcome, 'drafted');
-  assert.equal((await item('repo_42_abc123')).status, 'pending');
+  await seedChange();
+  await run({ change: CHANGE });
+  await db.doc(`review_items/${CHANGE_ID}`).update({ status: 'rejected' });
+  await db.doc('github_repos/42').update({ decidedChangeKeys: [changeKeyOf(AFTER), 'other'] });
+  world.repos['octo/demo'] = repo({ homepage: AFTER.homepage });
+  assert.equal((await again(CHANGE_ID)).outcome, 'drafted');
+  assert.equal((await item(CHANGE_ID)).status, 'pending');
   const entry = await ledger();
-  assert.deepEqual([entry.status, entry.decidedChangeKeys], ['linked', ['other']]);
+  assert.deepEqual([entry.status, entry.decidedChangeKeys, entry.baseline], ['linked', ['other'], BEFORE]);
 });
 
 test('drafting again refuses approved, missing and vanished ones and changes nothing', async () => {

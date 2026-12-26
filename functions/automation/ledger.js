@@ -5,9 +5,12 @@
 // holds only a claim: that repository counts as never seen.
 // A project link that leads nowhere is remembered as github_repos/missing_<owner>~<name>
 // with status 'missing' and no repoId, so it is not looked up on every run.
+// `baseline` is the state (see project-changes.js) the repository's project was last brought
+// in line with. `decidedChangeKeys` are the changes that were approved or rejected.
 
 const crypto = require('node:crypto');
 const { githubNamesIn } = require('./repo-identity');
+const { isSameState, keysOf } = require('./project-changes');
 
 const CLAIM_MS = 10 * 60 * 1000; // longer than a function call can last
 const RECHECK_MS = 7 * 24 * 3600 * 1000; // a missing repository may become public again
@@ -51,6 +54,17 @@ function createLedger({ db, now }) {
       const entry = data.status ? data : { ...blank(repo.repoId, 'linked'), ...data };
       tx.set(ref, { ...entry, names: union(entry.names, name, lower(repo.fullName)), updatedAt: now() });
       tx.delete(missingRef(name));
+    });
+  }
+
+  // Notes the first state seen of a repository that belongs to a project.
+  function startBaseline({ repo, names, baseline }) {
+    return db.runTransaction(async (tx) => {
+      const ref = entryRef(repo.repoId);
+      const data = (await tx.get(ref)).data() || {};
+      if (data.baseline) return;
+      const entry = data.status ? data : { ...blank(repo.repoId, 'linked'), ...data };
+      tx.set(ref, { ...entry, names: union(entry.names, names, lower(repo.fullName)), baseline, updatedAt: now() });
     });
   }
 
@@ -116,16 +130,25 @@ function createLedger({ db, now }) {
   }
 
   // Inside a transaction: records that an item now waits in Review. Ends the claim.
-  function writeProposed(tx, { entry, repo, itemId, changeKey }) {
-    const isChange = !!changeKey;
+  // `previous` is the item it replaces, if any.
+  function writeProposed(tx, { entry, repo, itemId, item, previous, names = [] }) {
+    const isChange = !!item.changeKey;
+    const open = [...keysOf(item), ...keysOf(previous || {})];
     tx.set(entryRef(repo.repoId), {
       ...entry,
-      names: union(entry.names, lower(repo.fullName)),
+      names: union(entry.names, names, lower(repo.fullName)),
       // A change is about a project on the site, so what is known of the repository stays.
       status: isChange ? entry.status || 'linked' : 'proposed',
       itemId: isChange ? entry.itemId : itemId,
-      decidedChangeKeys: entry.decidedChangeKeys.filter((key) => key !== changeKey),
+      decidedChangeKeys: entry.decidedChangeKeys.filter((key) => !open.includes(key)),
       updatedAt: now(),
+    });
+  }
+
+  // Inside a transaction: records that the project needs no edit for this state. Ends the claim.
+  function writeHandled(tx, { entry, repo, names, baseline }) {
+    tx.set(entryRef(repo.repoId), {
+      ...entry, status: entry.status || 'linked', names: union(entry.names, names, lower(repo.fullName)), baseline, updatedAt: now(),
     });
   }
 
@@ -139,18 +162,24 @@ function createLedger({ db, now }) {
   // Inside a transaction: records the new status of an item, 'proposed' when it waits again.
   // `entry` is from readForDecision; a claim on it stays.
   function writeDecision(tx, { entry, item, itemId, status }) {
-    const { changeKey, repo } = item;
-    const others = entry.decidedChangeKeys.filter((key) => key !== changeKey);
+    const { changeKey, change, repo } = item;
+    const keys = keysOf(item);
+    const others = entry.decidedChangeKeys.filter((key) => !keys.includes(key));
     // A change is about a project on the site, so what is known of the repository stays.
     const decided = changeKey
-      ? { status: entry.status || 'linked', decidedChangeKeys: status === 'proposed' ? others : [...others, changeKey] }
+      ? { status: entry.status || 'linked', decidedChangeKeys: status === 'proposed' ? others : [...others, ...keys] }
       : { status, itemId };
+    if (change && status === 'approved') decided.baseline = change.after;
+    // Undone. A baseline that moved on since then stays.
+    if (change && status === 'proposed' && isSameState(entry.baseline, change.after)) decided.baseline = item.applied.baseline;
     tx.set(entryRef(item.repoId), {
       ...entry, ...decided, names: union(entry.names, lower(repo.fullName)), updatedAt: now(),
     });
   }
 
-  return { getEntry, resolveLinks, claim, release, readClaimed, writeProposed, readForDecision, writeDecision };
+  return {
+    getEntry, startBaseline, resolveLinks, claim, release, readClaimed, writeProposed, writeHandled, readForDecision, writeDecision,
+  };
 }
 
 module.exports = { createLedger, isPermanent };

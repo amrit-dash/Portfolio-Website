@@ -51,6 +51,12 @@ function siteKey(text) {
   return hostOf(url) + url.pathname.replace(/\/+$/, '') + page;
 }
 
+// The same for two spellings of one address: scheme, "www." and a last slash do not count.
+function addressKey(text) {
+  const url = toUrl(text);
+  return url && hostOf(url) + url.pathname.replace(/\/+$/, '') + url.search + url.hash;
+}
+
 // `names`: every full name this repository has had. An exact match on any
 // project wins over a probable one.
 function matchRepo({ repo, projects, names }) {
@@ -81,4 +87,4 @@ function matchRepo({ repo, projects, names }) {
   return { match: 'none', projectId: null, reason: null };
 }
 
-module.exports = { parseRepoUrl, githubNamesIn, normaliseName, matchRepo };
+module.exports = { toUrl, addressKey, parseRepoUrl, githubNamesIn, normaliseName, matchRepo };

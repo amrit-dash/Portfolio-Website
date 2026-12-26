@@ -58,6 +58,8 @@ function slugify(...texts) {
 
 /* ---------- links ---------- */
 
+const LIVE_LABEL = 'Live Site';
+
 function webAddress(text) {
   if (!/^\s*https?:\/\//i.test(text || '')) return null;
   try {
@@ -72,11 +74,13 @@ function repoLinks(repo) {
   const links = [{ label: 'GitHub', href: repo.url }];
   const homepage = webAddress(repo.homepage);
   const isRepo = homepage && (parseRepoUrl(homepage) || '').toLowerCase() === repo.fullName.toLowerCase();
-  if (homepage && !isRepo) links.push({ label: 'Live Site', href: homepage });
+  if (homepage && !isRepo) links.push({ label: LIVE_LABEL, href: homepage });
   return links;
 }
 
-const linkKey = (link) => String((link && link.href) || '').trim().replace(/\/+$/, '').toLowerCase();
+const hrefKey = (href) => String(href || '').trim().replace(/\/+$/, '').toLowerCase();
+const isSameHref = (a, b) => hrefKey(a) === hrefKey(b);
+const linkKey = (link) => hrefKey(link && link.href);
 
 // The links a project already has, then those of `added` it does not have.
 function mergeLinks(existing, added) {
@@ -137,22 +141,6 @@ function validateDraft({ raw, repo, expertise }) {
   };
 }
 
-// For a project that is already on the site: only the description and tags can change.
-function validateUpdate({ raw, repo, existing }) {
-  const answer = parseObject(raw);
-  const desc = answer && cleanDraft(answer.desc, MAX.desc);
-  if (!desc) return null;
-  const tags = cleanTags(answer.tags);
-  return {
-    proposal: { ...unchanged(repo, existing), desc, tags: tags.length ? tags : listOf(existing.tags) },
-    unsure: namesIn(answer.unsure, ['desc', 'tags']),
-  };
-}
-
-const unchanged = (repo, existing) => ({
-  ...existing, links: mergeLinks(existing.links, repoLinks(repo)), repoId: repo.repoId,
-});
-
 /* ---------- pictures ---------- */
 
 // Those that are sent come first, so a candidate's number is also its place among the
@@ -195,8 +183,7 @@ const PICTURE_RULES = [
 // 'live-house' -> 'Live House'
 const titleFromName = (name) => clean(name.replace(/[-_.]+/g, ' ').replace(/(^| )(\p{Ll})/gu, (m) => m.toUpperCase()), MAX.title) || name;
 
-function factsOnly({ repo, languages, existing }) {
-  if (existing) return unchanged(repo, existing);
+function factsOnly({ repo, languages }) {
   return newProposal(repo, {
     title: titleFromName(repo.name),
     cat: clean(repo.language, MAX.cat),
@@ -215,11 +202,9 @@ const describe = (project) => {
 };
 
 // `candidates` are numbered in this order. `isAttached`: the ones with a picture are sent.
-function buildPrompt({ repo, readme, languages, expertise, examples, guidance, existing, candidates, isAttached }) {
+function buildPrompt({ repo, readme, languages, expertise, examples, guidance, candidates, isAttached }) {
   const pictures = candidates.length ? '"image": number or null, "gallery": number or null, ' : '';
-  const shape = existing
-    ? `{ "desc": string, "tags": string[], ${pictures}"unsure": string[] }`
-    : `{ "title": string, "cat": string, "type": string, "desc": string, "tags": string[], "skills": string[], ${pictures}"unsure": string[] }`;
+  const shape = `{ "title": string, "cat": string, "type": string, "desc": string, "tags": string[], "skills": string[], ${pictures}"unsure": string[] }`;
   const skills = listOf(expertise).filter((entry) => entry && entry.icon)
     .map(({ icon, title = '', sub = '' }) => `${icon}: ${title} (${sub})`);
   const systemPrompt = [
@@ -229,12 +214,8 @@ function buildPrompt({ repo, readme, languages, expertise, examples, guidance, e
     'Use only facts in the repository text. Never invent users, numbers, clients or outcomes.',
     'List any field you are unsure of in "unsure".',
     `"desc": 2 to 4 plain sentences, at most ${MAX.desc} characters, no web addresses, no Markdown. "tags": at most ${MAX.tags} technologies or topics.`,
-    ...(existing ? [
-      'The project is already on the website. Update its description and tags to match the repository. Keep what is still true.',
-    ] : [
-      `"title": the product name, at most ${MAX.title} characters. "cat": a short category such as "Next.js · SaaS App". "type": a dot and a short lowercase word such as ".app", ".ai" or ".tool".`,
-      `"skills": only IDs from this list, the part before the colon:\n${skills.join('\n')}`,
-    ]),
+    `"title": the product name, at most ${MAX.title} characters. "cat": a short category such as "Next.js · SaaS App". "type": a dot and a short lowercase word such as ".app", ".ai" or ".tool".`,
+    `"skills": only IDs from this list, the part before the colon:\n${skills.join('\n')}`,
     ...(candidates.length ? PICTURE_RULES : []),
     ...(guidance ? [`Extra guidance from the site owner: ${clean(guidance, MAX.guidance)}`] : []),
   ].join('\n');
@@ -246,7 +227,6 @@ function buildPrompt({ repo, readme, languages, expertise, examples, guidance, e
   const styled = listOf(examples).filter(Boolean).slice(0, 3);
   const userText = [
     ...(styled.length ? [`Existing projects, as style examples only:\n${styled.map(describe).join('\n')}`] : []),
-    ...(existing ? [`The project as it is now:\n${describe(existing)}`] : []),
     `Repository facts:\n${wrapRepoText(JSON.stringify(facts, null, 1))}`,
     `README:\n${wrapRepoText(readme && readme.text)}`,
     ...(candidates.length ? [describePictures(candidates, isAttached)] : []),
@@ -269,22 +249,22 @@ async function askModel(generateDraft, facts) {
 }
 
 // Never throws because of the model: with `failed` true the proposal holds repository
-// facts only. `existing` is the project on the site when this is an update to it.
+// facts only.
 // `candidates` are from collectImages; with any, the proposal's `image` and `gallery` are
 // chosen from them. `image` is unsure when the model found none of them fitting.
 async function draftProject({
-  repo, readme, languages, expertise, examples, guidance, existing, candidates = [], generateDraft,
+  repo, readme, languages, expertise, examples, guidance, candidates = [], generateDraft,
 }) {
   const pictures = numbered(candidates);
   let raw = null;
   let result = null;
   try {
-    raw = await askModel(generateDraft, { repo, readme, languages, expertise, examples, guidance, existing, candidates: pictures });
-    result = existing ? validateUpdate({ raw, repo, existing }) : validateDraft({ raw, repo, expertise });
+    raw = await askModel(generateDraft, { repo, readme, languages, expertise, examples, guidance, candidates: pictures });
+    result = validateDraft({ raw, repo, expertise });
   } catch {
     // Dropped: a provider error can quote the prompt. createGenerateDraft logs the reason.
   }
-  const { proposal, unsure } = result || { proposal: factsOnly({ repo, languages, existing }), unsure: [] };
+  const { proposal, unsure } = result || { proposal: factsOnly({ repo, languages }), unsure: [] };
   if (pictures.length) {
     Object.assign(proposal, choosePictures({ raw: result && raw, candidates: pictures }));
     if (!proposal.image) unsure.push('image');
@@ -340,4 +320,6 @@ function createGenerateDraft({
 
 module.exports = {
   wrapRepoText, validateDraft, draftProject, createGenerateDraft, repoLinks, mergeLinks, mergeLinkEdits, slugify,
+  // for project-changes.js
+  webAddress, parseObject, namesIn, clean, cleanDraft, isSameHref, LIVE_LABEL,
 };

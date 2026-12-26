@@ -173,6 +173,7 @@ async function approveItem(deps, { id, client = publicClient(deps) }) {
     // Turned into a new project meanwhile: then its former target counts as well.
     if (found.item.targetProjectId !== exceptId) throw reviewError('review-busy', 'This item has just been changed. Try again.');
     if (!item.changeKey) requireNotOnSite({ ...found, confirmed, exceptId });
+    const { baseline } = found.entry;
     const { projects, applied, changed, target } = found.item.kind === 'update' ? updateProject(found) : addProject(found);
     if (changed) {
       found.tx.update(found.ref, { ...compareWith(found.item, target), updatedAt: deps.now() });
@@ -180,7 +181,8 @@ async function approveItem(deps, { id, client = publicClient(deps) }) {
     }
     writeProjects(deps, found, projects);
     // The images that were not chosen stay, because undoing brings the item back.
-    writeStatus(deps, found, { status: 'approved', applied });
+    // Approving a change moves the baseline of its repository; undoing needs the old one.
+    writeStatus(deps, found, { status: 'approved', applied: found.item.change ? { ...applied, baseline } : applied });
     return { outcome: 'approved', itemId: id, projectId: applied.projectId };
   });
   // Thrown out here, because inside it would cancel the refreshed item.

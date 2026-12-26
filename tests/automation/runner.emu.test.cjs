@@ -7,6 +7,7 @@ const { runWorkflow, runDue } = require('../../functions/automation/runner');
 const { saveWorkflow } = require('../../functions/automation/workflow-store');
 const { TEMPLATES } = require('../../functions/automation/workflow-schema');
 const { createAutomationHandler } = require('../../functions/automation/endpoint');
+const { changeKeyOf } = require('../../functions/automation/project-changes');
 const { rawRepo } = require('./fake-github.cjs');
 
 const functionsRequire = createRequire(require.resolve('../../functions/index.js'));
@@ -33,7 +34,7 @@ beforeEach(async () => {
   logs = [];
   process.env.GITHUB_OAUTH_CLIENT_ID = 'cid';
   // lists: account -> affiliation (or 'public' for a watched one) -> raw repositories or a status
-  world = { lists: {}, commits: {}, repos: {}, refused: new Set(), asked: [], prompts: [], capLeft: 1000, onDraft: null, status: null, images: {} };
+  world = { lists: {}, commits: {}, repos: {}, releases: {}, refused: new Set(), asked: [], prompts: [], capLeft: 1000, onDraft: null, status: null, images: {} };
   for (const name of COLLECTIONS) await db.recursiveDelete(db.collection(name));
   await db.doc('content/draft').set({ content: { projects: [], expertise: [] } });
 });
@@ -67,6 +68,10 @@ async function fetchImpl(input, init = {}) {
   }
   if (rest === 'commits') return Response.json((world.commits[`${owner}/${name}`] || []).includes(url.searchParams.get('author')) ? [{}] : []);
   if (rest === 'languages') return Response.json({ CSS: 1 });
+  if (rest === 'releases') {
+    const release = world.releases[`${owner}/${name}`] || 404;
+    return typeof release === 'number' ? answer(release) : Response.json({ tag_name: release, body: 'README WORDS' });
+  }
   if (rest === 'git') return Response.json({ tree: world.tree || [] });
   if (rest) return answer(404);
   const found = world.repos[`${owner}/${name}`] || 404;
@@ -750,14 +755,6 @@ test('an invalid stored workflow gives a failed run', async () => {
   assert.ok((await read(`workflows/${id}`)).nextRunAt.toMillis() > T0);
 });
 
-test('project changes are not available yet', async () => {
-  await account('octo');
-  await call('prepareWorkflows');
-  const res = await call('runWorkflow', { id: 'keep-projects-current' });
-  assert.deepEqual([res.status, res.body.ok, res.body.summary], [200, false, 'This kind of workflow is not available yet.']);
-  assert.equal((await read('workflows/keep-projects-current')).lastRun.ok, false);
-});
-
 test('an unexpected error ends the run, with no detail', async () => {
   await account('octo');
   await workflow();
@@ -772,6 +769,276 @@ test('an unexpected error ends the run, with no detail', async () => {
   assert.ok(logs.some(([level, , { summary }]) => level === 'ERROR' && summary.includes('TypeError')));
   assert.ok(!JSON.stringify([result, logs]).includes('README'));
   assert.equal((await read('workflows/wf')).leaseUntil, null);
+});
+
+/* ---------- keeping projects current ---------- */
+
+// Project n links to repository n, which has a homepage and a release.
+const linkTo = (n) => ({ label: 'GitHub', href: `https://github.com/octo/r${n}` });
+const project = (n, over = {}) => ({
+  id: `p${n}`, title: `Project ${n}`, cat: 'Web', type: '.app', image: 'i', gallery: 'g', desc: `Text ${n}.`, tags: ['CSS'], skills: [],
+  links: [linkTo(n), { label: 'Try it', href: `https://h${n}.example.com` }], ...over,
+});
+const setProjects = (projects) => db.doc('content/draft').set({ content: { projects, expertise: [] } });
+const setRepo = (n, over = {}) => { world.repos[`octo/r${n}`] = raw(n, { homepage: `https://h${n}.example.com`, ...over }); };
+const allIds = (count) => Array.from({ length: count }, (_, i) => i + 1);
+// `count` projects whose repositories were seen before, unless `isNew`.
+async function current(count, { isNew = false, ...settings } = {}) {
+  await account('octo');
+  await workflow({ type: 'github.findProjectChanges', ...settings });
+  await setProjects(allIds(count).map((n) => project(n)));
+  for (const n of allIds(count)) { setRepo(n); world.releases[`octo/r${n}`] = 'v1'; }
+  if (!isNew) await run();
+  Object.assign(world, { asked: [], prompts: [] });
+}
+const stateOf = (n, over = {}) => ({ description: 'README WORDS', homepage: `https://h${n}.example.com`, releaseTag: 'v1', ...over });
+const itemIdOf = (n, over) => `repo_${n}_${changeKeyOf(stateOf(n, over))}`;
+const entryOf = (n) => read(`github_repos/${n}`);
+const moved = (n, to = 'new') => { setRepo(n, { homepage: `https://${to}${n}.example.com` }); return { homepage: `https://${to}${n}.example.com` }; };
+const none = { ok: true, found: 0, known: 0, created: 0, failed: 0, left: 0, stoppedBy: null };
+
+test('the first run notes the state of every linked repository and proposes nothing', async () => {
+  await current(2, { isNew: true });
+  const result = await run();
+  assert.deepEqual([numbers(result), result.summary], [{ ...none, found: 2, known: 2 }, 'Nothing new to add to Review.']);
+  const { updatedAt, ...entry } = await entryOf(1);
+  assert.deepEqual(entry, { repoId: 1, names: ['octo/r1'], status: 'linked', itemId: null, baseline: stateOf(1), decidedChangeKeys: [] });
+  // Without a difference there is no AI call and no write.
+  clock += 7 * DAY;
+  assert.deepEqual(numbers(await run()), { ...none, found: 2, known: 2 });
+  assert.deepEqual([(await entryOf(1)).updatedAt, await ids('review_items'), world.capLeft], [updatedAt, [], 1000]);
+  assert.ok(world.asked.every(({ token }) => token === 'TOKEN-octo'));
+  assert.deepEqual([...new Set(world.asked.map(({ path }) => path))], ['/repos/octo/r1', '/repos/octo/r2', '/repos/octo/r1/releases/latest', '/repos/octo/r2/releases/latest']);
+});
+
+test('a changed homepage gives one update item, once', async () => {
+  await current(2);
+  const change = moved(1);
+  const before = (await db.doc('content/draft').get()).data();
+  const result = await run();
+  assert.deepEqual([numbers(result), result.summary], [{ ...none, found: 2, known: 1, created: 1 }, 'Added 1 project update to Review.']);
+  const { proposal, ...saved } = await read(`review_items/${itemIdOf(1, change)}`);
+  assert.deepEqual(proposal, { ...project(1), desc: 'MODELTEXT', links: [linkTo(1), { label: 'Try it', href: 'https://new1.example.com/' }] });
+  assert.deepEqual([saved.kind, saved.targetProjectId, saved.current, saved.acceptFields, saved.workflowId, saved.relationship],
+    ['update', 'p1', project(1), ['desc', 'links'], 'wf', 'owner']);
+  assert.deepEqual(saved.change, { fields: ['homepage'], before: stateOf(1), after: stateOf(1, change) });
+  assert.deepEqual([(await entryOf(1)).baseline, (await db.doc('content/draft').get()).data()], [stateOf(1), before]);
+  assert.deepEqual(numbers(await run()), { ...none, found: 2, known: 2 });
+  // Also when the repository changes further: the open update comes first.
+  moved(1, 'later');
+  assert.deepEqual(numbers(await run()), { ...none, found: 2, known: 2 });
+  assert.deepEqual([(await ids('review_items')).length, world.prompts.length], [1, 1]);
+});
+
+test('rejecting silences that change, not a later one', async () => {
+  await current(1);
+  const change = moved(1);
+  await run();
+  await call('rejectItems', { ids: [itemIdOf(1, change)] });
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+  assert.deepEqual([world.prompts.length, (await entryOf(1)).baseline], [1, stateOf(1)]);
+  const later = moved(1, 'later');
+  assert.equal((await run()).created, 1);
+  assert.deepEqual((await read(`review_items/${itemIdOf(1, later)}`)).change.before, stateOf(1));
+});
+
+test('approval counts for the state the item was drafted from; what came later is proposed next', async () => {
+  await current(1);
+  const change = moved(1);
+  await run();
+  const later = moved(1, 'later');
+  const id = itemIdOf(1, change);
+  assert.equal((await call('approveItem', { id })).status, 200);
+  assert.deepEqual((await entryOf(1)).baseline, stateOf(1, change));
+  assert.equal((await run()).created, 1);
+  const next = await read(`review_items/${itemIdOf(1, later)}`);
+  assert.deepEqual(next.change, { fields: ['homepage'], before: stateOf(1, change), after: stateOf(1, later) });
+  assert.deepEqual(next.proposal.links[1], { label: 'Try it', href: 'https://later1.example.com/' });
+});
+
+test('undoing an approval leaves the change open, and rejecting it then silences it', async () => {
+  await current(1);
+  const id = itemIdOf(1, moved(1));
+  await run();
+  await call('approveItem', { id });
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+  await call('undoApproval', { id });
+  assert.deepEqual([(await entryOf(1)).baseline, (await entryOf(1)).decidedChangeKeys], [stateOf(1), []]);
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+  await call('rejectItems', { ids: [id] });
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+  assert.deepEqual([await ids('review_items'), world.prompts.length], [[id], 1]);
+});
+
+test('a new release and a new description count; a README edit, a push or a topic does not', async () => {
+  await current(3);
+  setRepo(1, { pushed_at: new Date(T0).toISOString(), topics: ['new'], language: 'Rust', default_branch: 'next' });
+  world.releases['octo/r2'] = 'v2';
+  setRepo(3, { description: 'Other words' });
+  assert.deepEqual(numbers(await run()), { ...none, found: 3, known: 1, created: 2 });
+  assert.deepEqual(await ids('review_items'), [itemIdOf(2, { releaseTag: 'v2' }), itemIdOf(3, { description: 'Other words' })].sort());
+  assert.equal(askedFor(/readme|languages|git/).length, 0);
+});
+
+test('projects count only when they are in the draft and certainly linked', async () => {
+  await current(1, { isNew: true });
+  for (const n of [2, 3, 4]) setRepo(n);
+  await db.doc('content/published').set({ content: { projects: [project(2)] } }); // removed from the draft
+  await setProjects([
+    project(1), { title: 'r3', id: 'r3', links: [{ label: 'x', href: 'https://h3.example.com' }] }, // alike only
+    project(4, { id: '' }), // nothing an update could name
+    { id: 'none' }, null,
+  ]);
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+  assert.deepEqual(await ids('github_repos'), ['1']);
+  // A link that cannot be a repository is no failure.
+  await setProjects([project(1, { links: [linkTo(1), { label: 'x', href: 'https://github.com/_nobody/x' }] })]);
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+});
+
+test('a stored repository ID counts more than a link, and survives a rename', async () => {
+  await current(1);
+  // Renamed; GitHub redirects the old name. The project has only the ID and an old link.
+  world.repos['octo/r1'] = raw(1, { full_name: 'octo/better', name: 'better', html_url: 'https://github.com/octo/better', homepage: 'https://h1.example.com', description: 'Other words' });
+  world.releases['octo/better'] = 'v1';
+  await setProjects([project(1, { repoId: 1 })]);
+  assert.equal((await run()).created, 1);
+  const [id] = await ids('review_items');
+  assert.deepEqual((await read(`review_items/${id}`)).proposal.links, [{ label: 'GitHub', href: 'https://github.com/octo/better' }, project(1).links[1]]);
+  assert.deepEqual((await entryOf(1)).names, ['octo/r1', 'octo/better']);
+  await call('rejectItems', { ids: [id] });
+  // The names now belong to someone else: nothing is known of repository 1.
+  for (const name of ['octo/r1', 'octo/better']) world.repos[name] = raw(77, { full_name: name });
+  assert.deepEqual(numbers(await run()), none);
+  // Found through its ledger entry, without any link.
+  world.repos['octo/r1'] = 404;
+  world.repos['octo/better'] = raw(1, { full_name: 'octo/better', name: 'better', homepage: '', description: 'Third words' });
+  await setProjects([project(1, { repoId: 1, links: [] })]);
+  assert.equal((await run()).created, 1);
+  // The latest name on record leads nowhere, an earlier one does.
+  world.repos['octo/better'] = 404;
+  setRepo(1);
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+});
+
+test('two projects of one repository are left out without a word', async () => {
+  await current(2);
+  moved(1);
+  world.repos['octo/renamed'] = raw(1, { homepage: 'https://new1.example.com' });
+  const twin = (link) => project(3, { links: [link] });
+  await setProjects([project(1), project(2), twin({ label: 'Code', href: 'https://github.com/octo/renamed' })]);
+  const result = await run();
+  assert.deepEqual([numbers(result), result.summary], [{ ...none, found: 1, known: 1 }, 'Nothing new to add to Review.']);
+  await setProjects([project(1), project(2), project(3, { repoId: 1, links: [] })]);
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+  // The link of the second one cannot be read just now, but the ledger knows where it leads.
+  await db.doc('github_repos/1').update({ names: ['octo/r1', 'octo/renamed'] });
+  world.repos['octo/renamed'] = 503;
+  await setProjects([project(1), project(2), twin({ label: 'Code', href: 'https://github.com/octo/renamed' })]);
+  assert.deepEqual(numbers(await run()), { ...none, found: 2, known: 1, failed: 1 });
+  assert.deepEqual(await ids('review_items'), []);
+});
+
+test('a repository that is gone, private or unreadable keeps its baseline', async () => {
+  await current(5);
+  const before = await Promise.all(allIds(5).map(entryOf));
+  world.repos['octo/r1'] = 404;
+  setRepo(2, { private: true, homepage: '' });
+  world.repos['octo/r3'] = 451;
+  world.releases['octo/r4'] = 503;
+  setRepo(4, { homepage: 'https://new4.example.com' });
+  world.releases['octo/r5'] = 403;
+  const result = await run();
+  assert.deepEqual(numbers(result), { ...none, found: 3, failed: 3 });
+  assert.deepEqual(result.failed.map(({ repo }) => repo), ['octo/r3', 'octo/r4', 'octo/r5']);
+  assert.deepEqual([await Promise.all(allIds(5).map(entryOf)), world.prompts.length], [before, 0]);
+  assert.ok(!JSON.stringify([result, logs]).includes('README WORDS'));
+});
+
+test('a change that calls for no edit costs one AI call and is then settled', async () => {
+  await current(1);
+  world.releases['octo/r1'] = 'v2';
+  const same = deps({ generateDraft: async (prompt) => { world.prompts.push(prompt); return JSON.stringify({ desc: 'Text 1.', tags: ['CSS'] }); } });
+  for (let i = 0; i < 2; i += 1) assert.deepEqual(numbers(await run('wf', same)), { ...none, found: 1, known: 1 });
+  assert.deepEqual([world.prompts.length, await ids('review_items'), (await entryOf(1)).baseline], [1, [], stateOf(1, { releaseTag: 'v2' })]);
+});
+
+test('ten updates at most, and the next run goes on', async () => {
+  await current(12);
+  for (const n of allIds(12)) moved(n);
+  const first = await run();
+  assert.deepEqual(numbers(first), { ...none, found: 12, created: 10, left: 2, stoppedBy: 'limit' });
+  assert.equal(first.summary, 'Added 10 project updates to Review, the most one run can add; 2 are left for the next run.');
+  assert.deepEqual(numbers(await run()), { ...none, found: 12, known: 10, created: 2 });
+});
+
+test('the AI limit and the time stop updates as they stop new repositories', async () => {
+  await current(3);
+  for (const n of allIds(3)) moved(n);
+  world.capLeft = 1;
+  assert.deepEqual(numbers(await run()), { ...none, found: 3, created: 1, left: 2, stoppedBy: 'cap' });
+  world.capLeft = 100;
+  world.onDraft = () => { clock += 241e3; };
+  assert.deepEqual(numbers(await run()), { ...none, found: 3, known: 1, created: 1, left: 1, stoppedBy: 'time' });
+  world.onDraft = null;
+  // The time can also be up while the repositories are read.
+  world.status = ({ path }) => { if (path === '/repos/octo/r2') clock += 241e3; return null; };
+  assert.deepEqual(numbers(await run()), { ...none, found: 3, left: 3, stoppedBy: 'time' });
+});
+
+test('reading falls back to other accounts and to no sign-in, and names an account that fails', async () => {
+  await current(2);
+  await account('aba');
+  await account('zorg', 'watched');
+  moved(1);
+  // One way in is refused for the release, the other for everything.
+  world.refused.add('TOKEN-aba');
+  world.status = ({ path, token }) => (token === 'TOKEN-octo' && path === '/repos/octo/r1/releases/latest' ? answer(403) : null);
+  const result = await run();
+  assert.deepEqual([numbers(result), result.summary], [
+    { ...none, ok: false, found: 2, known: 1, created: 1 }, 'Added 1 project update to Review; aba needs a new sign-in.']);
+  assert.ok(askedFor(/r1\/releases/).some(({ token }) => !token));
+  assert.equal(askedFor(/users/).length, 0);
+  // Without any account the public way in does.
+  await db.recursiveDelete(db.collection('github_accounts'));
+  world.status = null;
+  assert.deepEqual(numbers(await run()), { ...none, found: 2, known: 2 });
+  world.status = () => LIMITED();
+  const limited = await run();
+  assert.deepEqual(numbers(limited), { ...none, ok: false, found: 2, left: 2, stoppedBy: 'rate-limit' });
+  assert.equal(limited.summary, 'Nothing was added to Review; GitHub is limiting requests; 2 are left for the next run.');
+});
+
+test('an outage while reading stops after three', async () => {
+  await current(5);
+  await db.doc('github_accounts/octo').delete();
+  world.asked = [];
+  world.status = () => answer(503);
+  const result = await run();
+  assert.deepEqual(numbers(result), { ...none, ok: false, found: 5, failed: 3, left: 2, stoppedBy: 'github' });
+  assert.equal(world.asked.length, 3);
+});
+
+test('the ready-made workflow is off, and runs without a connected account', async () => {
+  await call('prepareWorkflows');
+  assert.equal((await read('workflows/keep-projects-current')).enabled, false);
+  await setProjects([project(1)]);
+  setRepo(1);
+  const res = await call('runWorkflow', { id: 'keep-projects-current' });
+  assert.deepEqual([res.status, res.body.ok, res.body.summary], [200, true, 'Nothing new to add to Review.']);
+  // Without a draft there is nothing to keep current.
+  await db.doc('content/draft').delete();
+  assert.deepEqual(numbers((await call('runWorkflow', { id: 'keep-projects-current' })).body), none);
+});
+
+test('no text from GitHub or the model reaches the run, its record or the log', async () => {
+  await current(3);
+  for (const n of allIds(3)) moved(n, 'secretsite');
+  world.releases['octo/r3'] = 503;
+  const result = await run('wf', deps({ generateDraft: async () => { throw new Error('MODELTEXT README WORDS'); } }));
+  assert.deepEqual(numbers(result), { ...none, found: 3, created: 2, failed: 1 });
+  const seen = JSON.stringify([result, logs, await read(`workflow_runs/${result.runId}`), await read('workflows/wf')]);
+  for (const text of ['MODELTEXT', 'README WORDS', 'secretsite', 'TOKEN', 'Text 1']) assert.ok(!seen.includes(text), text);
 });
 
 /* ---------- the schedule ---------- */

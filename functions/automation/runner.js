@@ -1,4 +1,5 @@
-// Runs a workflow: finds repositories on GitHub and puts the new ones into Review.
+// Runs a workflow: finds new repositories, or changes to those behind projects, on GitHub
+// and puts them into Review.
 // Nothing here changes site content. No Firebase imports: everything arrives through `deps`.
 //
 // A run, as stored in workflow_runs/{runId}:
@@ -9,7 +10,8 @@
 
 const { createAccounts } = require('./accounts');
 const { createLedger, isPermanent } = require('./ledger');
-const { processRepo } = require('./pipeline');
+const { githubNamesIn } = require('./repo-identity');
+const { processRepo, processChange, loadSite } = require('./pipeline');
 const { labelOf } = require('./error-label');
 const store = require('./workflow-store');
 
@@ -31,7 +33,7 @@ function logError(deps, what, error) {
 }
 
 /* ---------- accounts ---------- */
-// account: { id, login, kind, client|null, isLimited, problem }. `problem` is null or
+// account: { id, login, kind: 'signed-in'|'watched'|'public', client|null, isLimited, problem }. `problem` is null or
 //   'missing'         not connected
 //   'signed-out'      needs a new sign-in
 //   'refused'         GitHub refuses it although the sign-in was renewed
@@ -147,10 +149,6 @@ async function findRepos(run, params) {
   return { candidates: candidates.sort((a, b) => pushed(b) - pushed(a)) };
 }
 
-// How each find step gets its candidates: (run, params) -> { candidates } | { problem }.
-// A candidate may carry `change`, which is passed on to processRepo.
-const FIND = { 'github.findRepos': findRepos };
-
 /* ---------- drafting ---------- */
 
 // The same `deps`, except that a turn of the daily limit which never reached the model, as
@@ -174,11 +172,10 @@ function sharingTurns(deps) {
 
 const isOutage = (error) => hasCode(error, 'github-unavailable') && !isPermanent(error);
 
-// Tries the accounts a repository was found through, the closest first: one can be limited,
-// or refused by the organisation, where another is not.
-// -> a result of processRepo, or { outcome: 'not-own'|'left'|'time' } or { outcome: 'failed', error }
-async function draft(run, { repo, sources, change }) {
-  const { deps, began, params } = run;
+// Runs `attempt(client, source)` with one source after another until one has a result:
+// an account can be limited, or refused by the organisation, where another is not.
+// -> that result, or { outcome: 'none'|'left' } or { outcome: 'failed', error }
+async function throughAccounts(run, sources, attempt) {
   const refusals = [];
   let isLimited = false;
   let isSkipped = false;
@@ -189,19 +186,7 @@ async function draft(run, { repo, sources, change }) {
       continue;
     }
     try {
-      const result = await withClient(run, account, async (client) => {
-        if (relationship === 'organization_member' && !await client.hasCommitsBy(repo.fullName, account.login)) return null;
-        // Another attempt may have taken minutes.
-        if (isTimeUp(run)) return { outcome: 'time' };
-        const now = deps.now().getTime();
-        return processRepo(run.draftDeps, {
-          repo, relationship, change, client,
-          workflowId: run.workflowId,
-          guidance: params['ai.draftProject'].guidance,
-          maxImages: params['images.collect'] ? params['images.collect'].maxCandidates : 0,
-          deadline: Math.floor(now + Math.min(IMAGES_MS, began.getTime() + FUNCTION_MS - now)),
-        });
-      });
+      const result = await withClient(run, account, (client) => attempt(client, { account, relationship }));
       if (result) return result;
     } catch (error) {
       if (error && error.isProjectLink) throw error;
@@ -222,7 +207,25 @@ async function draft(run, { repo, sources, change }) {
     return { outcome: 'left' };
   }
   if (refusals.length) return { outcome: 'failed', error: refusals[0] };
-  return { outcome: isSkipped ? 'left' : 'not-own' };
+  return { outcome: isSkipped ? 'left' : 'none' };
+}
+
+// -> a result of processRepo or processChange, { outcome: 'time' }, or one of throughAccounts
+function draft(run, { repo, sources, projectId, names }) {
+  const { deps, draftDeps, began, params, workflowId } = run;
+  const { guidance } = params['ai.draftProject'];
+  return throughAccounts(run, sources, async (client, { account, relationship }) => {
+    if (relationship === 'organization_member' && !await client.hasCommitsBy(repo.fullName, account.login)) return null;
+    // Another attempt may have taken minutes.
+    if (isTimeUp(run)) return { outcome: 'time' };
+    if (projectId) return processChange(draftDeps, { repo, projectId, names, client, relationship, workflowId, guidance });
+    const now = deps.now().getTime();
+    return processRepo(draftDeps, {
+      repo, relationship, client, workflowId, guidance,
+      maxImages: params['images.collect'] ? params['images.collect'].maxCandidates : 0,
+      deadline: Math.floor(now + Math.min(IMAGES_MS, began.getTime() + FUNCTION_MS - now)),
+    });
+  });
 }
 
 const FAILED = {
@@ -241,23 +244,24 @@ function addFailure(run, { repo }, error) {
   });
 }
 
-// -> why no further repository is started, or null
-async function draftAll(run, candidates) {
+// Handles one candidate after another with `handle`, which is `draft` unless given.
+// -> why no further one is started, or null
+async function handleAll(run, candidates, handle = (candidate) => draft(run, candidate)) {
   for (const candidate of candidates) {
     if (run.created >= MAX_CREATED) return 'limit';
     if (isTimeUp(run)) return 'time';
     try {
-      const { outcome, error } = await draft(run, candidate);
+      const { outcome, error } = await handle(candidate);
       if (outcome === 'cap' || outcome === 'time') return outcome;
       if (outcome === 'failed') {
         addFailure(run, candidate, error);
       } else if (outcome !== 'left') {
         if (outcome === 'created') run.created += 1;
-        else if (outcome === 'not-own') run.found -= 1;
-        else run.known += 1;
+        else if (outcome === 'none') run.found -= 1; // no own commits
+        else if (outcome !== 'read') run.known += 1;
         run.crashes = 0;
-        // What was known may not have needed GitHub.
-        if (outcome === 'created' || outcome === 'not-own') run.outages = 0;
+        // A new repository that was known may not have needed GitHub.
+        if (['created', 'none', 'read'].includes(outcome) || candidate.projectId) run.outages = 0;
       }
     } catch (error) {
       if (error && error.isProjectLink) return 'github';
@@ -270,27 +274,109 @@ async function draftAll(run, candidates) {
   return null;
 }
 
+/* ---------- finding what changed ---------- */
+
+// The repository behind every project of the draft: the one with its `repoId`, or else those
+// its links lead to. One that belongs to two projects is left out, as nobody knows which of
+// them its changes are for. processChange then looks for changes.
+// Reads with every signed-in account, and at last without a sign-in, which GitHub allows
+// for few requests an hour.
+async function findProjectChanges(run) {
+  const { deps } = run;
+  const signedIn = (await chosenAccounts(run, 'all')).filter(({ kind }) => kind === 'signed-in');
+  const anyone = {
+    id: '', login: 'requests without a sign-in', kind: 'public', client: run.accounts.publicClient(), isLimited: false, problem: null,
+  };
+  run.chosen = [...signedIn, anyone];
+  const { getEntry } = createLedger(deps);
+  const site = await loadSite(deps.db, deps.db);
+
+  // Any one of `names` may lead to the repository with this ID, the latest first. Without an
+  // ID there is one name, and it counts wherever it leads.
+  const lookups = [];
+  for (const project of site.draft ? site.editable : []) {
+    const linked = githubNamesIn(project);
+    if (project.repoId == null) {
+      lookups.push(...linked.map((name) => ({ project, repoId: null, names: [name] })));
+    } else {
+      const { names = [] } = await getEntry(project.repoId) || {};
+      lookups.push({ project, repoId: project.repoId, names: [...new Set([...names.toReversed(), ...linked])] });
+    }
+  }
+  const wanted = lookups.filter(({ names }) => names.length)
+    .map((lookup) => ({ ...lookup, repo: { fullName: lookup.names[0], repoId: lookup.names[0] } })); // to name a failure
+
+  const repos = new Map(); // name -> the repository, or null when nothing public has that name
+  const unread = new Set();
+  let read = 0;
+  const lookUp = async ({ repoId, names }) => {
+    for (const name of names) {
+      if (!repos.has(name) && !unread.has(name)) {
+        const answer = await throughAccounts(run, run.chosen.map((account) => ({ account })), async (client) => {
+          if (isTimeUp(run)) return { outcome: 'time' };
+          const repo = await client.getRepo(name).catch((error) => {
+            if (hasCode(error, 'github-not-found')) return null; // no name GitHub could have
+            throw error;
+          });
+          repos.set(name, repo);
+          return { outcome: 'read' };
+        });
+        if (answer.outcome !== 'read') {
+          unread.add(name);
+          return answer;
+        }
+      }
+      const found = repos.get(name);
+      if (unread.has(name) || (found && (repoId === null || found.repoId === repoId))) break;
+    }
+    read += 1;
+    return { outcome: 'read' };
+  };
+  run.stoppedBy = await handleAll(run, wanted, lookUp);
+
+  const candidates = [];
+  for (const repo of new Map([...repos.values()].filter(Boolean).map((one) => [one.repoId, one])).values()) {
+    const { names: known = [] } = await getEntry(repo.repoId) || {};
+    const leadsHere = (name) => (repos.has(name) ? !!repos.get(name) && repos.get(name).repoId === repo.repoId : known.includes(name));
+    const owners = lookups.filter(({ repoId, names }) => (repoId === null ? names.some(leadsHere) : repoId === repo.repoId));
+    const projects = new Set(owners.map(({ project }) => project));
+    const [project] = projects;
+    if (projects.size !== 1 || !project.id) continue;
+    const relationship = signedIn.some(({ id }) => id === repo.owner.toLowerCase()) ? 'owner' : 'link';
+    candidates.push({
+      repo, projectId: project.id, names: owners.flatMap(({ names }) => names).filter(leadsHere),
+      sources: run.chosen.map((account) => ({ account, relationship })),
+    });
+  }
+  return { candidates, left: wanted.length - read - run.failed.length };
+}
+
 /* ---------- a run ---------- */
+
+// How each find step gets its candidates: (run, params) -> { candidates, left } | { problem }.
+// It sets run.chosen to the accounts it uses. `left` counts what it did not get to look at,
+// besides what it added to run.failed. A candidate with a `projectId` is about a change.
+const FIND = { 'github.findRepos': findRepos, 'github.findProjectChanges': findProjectChanges };
+const NOUN = { 'github.findRepos': ['repository', 'repositories'], 'github.findProjectChanges': ['project update', 'project updates'] };
 
 // Fills in the numbers of `run`. -> null, or why nothing could be done
 async function work(run, workflow) {
   if (!workflow) return 'The settings of this workflow are not valid. Open it, correct it and save it again.';
   const [find] = workflow.steps;
-  if (!Object.hasOwn(FIND, find.type)) return 'This kind of workflow is not available yet.';
+  run.noun = NOUN[find.type];
   run.params = Object.fromEntries(workflow.steps.map(({ type, params }) => [type, params]));
   run.accounts = createAccounts(run.deps);
   run.draftDeps = sharingTurns(run.deps);
-  const { problem, candidates } = await FIND[find.type](run, find.params);
+  const { problem, candidates, left = 0 } = await FIND[find.type](run, find.params);
   if (problem) return problem;
 
-  run.found = candidates.length;
+  run.found = candidates.length + run.failed.length + left;
   const { getEntry } = createLedger(run.deps);
   // An entry means that the repository was proposed, decided or on the site before. For a
-  // change, processRepo looks at the change instead.
-  const entries = await Promise.all(candidates.map(({ repo, change }) => (change ? null : getEntry(repo.repoId))));
+  // change, processChange looks at the baseline instead.
+  const entries = await Promise.all(candidates.map(({ repo, projectId }) => (projectId ? null : getEntry(repo.repoId))));
   run.known = entries.filter(Boolean).length;
-  const reason = await draftAll(run, candidates.filter((_, i) => !entries[i]));
-  run.stoppedBy = reason || run.stoppedBy || (run.isLimited ? 'rate-limit' : null);
+  run.stoppedBy = run.stoppedBy || await handleAll(run, candidates.filter((_, i) => !entries[i])) || (run.isLimited ? 'rate-limit' : null);
   return null;
 }
 
@@ -331,7 +417,7 @@ function summarise(run) {
     named('unreadable', (names) => `the repositories of ${names} could not be read`),
   ].filter(Boolean);
   let start = parts.length ? 'Nothing was added to Review' : 'Nothing new to add to Review';
-  if (created) start = `Added ${created} ${created === 1 ? 'repository' : 'repositories'} to Review`;
+  if (created) start = `Added ${created} ${run.noun[created === 1 ? 0 : 1]} to Review`;
   if (stoppedBy === 'limit') start += ', the most one run can add';
   return `${[start, ...parts].join('; ')}.`;
 }
