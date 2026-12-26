@@ -16,14 +16,24 @@ const statusOf = (item) => (item ? item.status : null);
 const publicClient = (deps) => createGithubClient({ fetchImpl: deps.fetchImpl });
 const itemRefFor = (deps, id) => deps.db.collection('review_items').doc(id);
 
+const notFound = () => reviewError('review-item-not-found', 'That review item does not exist.');
+
+// For an ID that came with a request.
+function findItemRef(deps, id) {
+  if (typeof id !== 'string' || !/^repo_[\w-]+$/.test(id)) throw notFound();
+  return itemRefFor(deps, id);
+}
+
 // `reader` is the database or a transaction. `editable` is what an update can apply to:
-// the draft, or the published site without one.
+// the draft, or the published site without one. `draft` and `published` are the whole contents.
 async function loadSite(reader, db) {
   const [draft, published] = (await reader.getAll(db.doc('content/draft'), db.doc('content/published')))
     .map((snap) => (snap.data() || {}).content);
   const projectsOf = (content) => (content && Array.isArray(content.projects) ? content.projects.filter(Boolean) : []);
   const editable = draft || published || {};
   return {
+    draft,
+    published,
     all: [...projectsOf(draft), ...projectsOf(published)],
     editable: projectsOf(editable),
     examples: projectsOf(published).slice(0, 3),
@@ -168,18 +178,22 @@ function logCleanup(deps, what) {
   deps.alog('WARNING', 'automation', { ok: false, summary: `cleaning up failed: ${what}` });
 }
 
-// Deletes the images of a replaced item, except those the site shows by now. Those of an
-// approved item stay: earlier versions of the site can still show them.
-async function deleteReplaced(deps, { previous, images }) {
-  if (!previous || previous.status === 'approved') return;
+// Deletes images no longer needed, except those a project on the site shows by now.
+async function deleteUnshown(deps, { images, keepUrls = [] }) {
   let shown;
   try {
     shown = (await loadSite(deps.db, deps.db)).all.flatMap((project) => [project.image, project.gallery]);
   } catch {
-    logCleanup(deps, 'the site could not be read, so replaced images were kept');
+    logCleanup(deps, 'the site could not be read, so images were kept');
     return;
   }
-  await deleteImages({ bucket: deps.bucket, images: previous.images, keepUrls: [...images.map(({ url }) => url), ...shown] });
+  await deleteImages({ bucket: deps.bucket, images, keepUrls: [...keepUrls, ...shown] });
+}
+
+// Those of an approved item stay: earlier versions of the site can still show them.
+async function deleteReplaced(deps, { previous, images }) {
+  if (!previous || previous.status === 'approved') return;
+  await deleteUnshown(deps, { images: previous.images, keepUrls: images.map(({ url }) => url) });
 }
 
 // Failures here are logged, so the caller sees the first error. An unreleased claim expires.
@@ -260,11 +274,9 @@ async function draftFromLink(deps, { url, force = false }) {
 // Replaces the text and images of a pending or rejected item, which is then pending.
 // -> { outcome: 'drafted'|'already-project'|'cap', itemId, projectId }
 async function draftAgain(deps, { id, client = publicClient(deps), deadline }) {
-  const missing = () => reviewError('review-item-not-found', 'That review item does not exist.');
-  if (typeof id !== 'string' || !/^repo_[\w-]+$/.test(id)) throw missing();
-  const itemRef = itemRefFor(deps, id);
+  const itemRef = findItemRef(deps, id);
   const checkOpen = (item) => {
-    if (!item) throw missing();
+    if (!item) throw notFound();
     if (item.status === 'approved') throw reviewError('review-item-approved', 'That item is already approved.');
   };
   const item = (await itemRef.get()).data();
@@ -307,4 +319,8 @@ const actions = {
   },
 };
 
-module.exports = { processRepo, draftFromLink, draftAgain, actions };
+module.exports = {
+  processRepo, draftFromLink, draftAgain, actions,
+  // for review.js
+  loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient, deleteUnshown,
+};

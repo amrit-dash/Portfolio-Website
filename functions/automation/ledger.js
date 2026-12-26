@@ -78,6 +78,8 @@ function createLedger({ db, now }) {
     return unresolved;
   }
 
+  const isLive = (held) => !!held && held.until.toMillis() > now().getTime();
+
   // `check(entry, item, tx)` may read more. It returns { refused } when no work is needed;
   // otherwise the repository is claimed and what it returned is passed on.
   // -> { refused } | { inProgress: true } | { claimId, item, ...checked }
@@ -89,7 +91,7 @@ function createLedger({ db, now }) {
       const item = itemSnap.data() || null;
       const checked = await check(data.status ? data : null, item, tx);
       if (checked.refused) return checked;
-      if (data.claim && data.claim.until.toMillis() > now().getTime()) return { inProgress: true };
+      if (isLive(data.claim)) return { inProgress: true };
       tx.set(entryRef(repoId), { ...data, claim: { id: claimId, until: new Date(now().getTime() + CLAIM_MS) } });
       return { ...checked, claimId, item };
     });
@@ -127,7 +129,28 @@ function createLedger({ db, now }) {
     });
   }
 
-  return { getEntry, resolveLinks, claim, release, readClaimed, writeProposed };
+  // Inside a transaction: -> { entry, inProgress }. The entry may still hold an old claim,
+  // and `inProgress` says that a call is drafting this repository now.
+  async function readForDecision(tx, repoId) {
+    const data = (await tx.get(entryRef(repoId))).data() || {};
+    return { entry: { ...blank(repoId, null), ...data }, inProgress: isLive(data.claim) };
+  }
+
+  // Inside a transaction: records the new status of an item, 'proposed' when it waits again.
+  // `entry` is from readForDecision; a claim on it stays.
+  function writeDecision(tx, { entry, item, itemId, status }) {
+    const { changeKey, repo } = item;
+    const others = entry.decidedChangeKeys.filter((key) => key !== changeKey);
+    // A change is about a project on the site, so what is known of the repository stays.
+    const decided = changeKey
+      ? { status: entry.status || 'linked', decidedChangeKeys: status === 'proposed' ? others : [...others, changeKey] }
+      : { status, itemId };
+    tx.set(entryRef(item.repoId), {
+      ...entry, ...decided, names: union(entry.names, lower(repo.fullName)), updatedAt: now(),
+    });
+  }
+
+  return { getEntry, resolveLinks, claim, release, readClaimed, writeProposed, readForDecision, writeDecision };
 }
 
 module.exports = { createLedger };
