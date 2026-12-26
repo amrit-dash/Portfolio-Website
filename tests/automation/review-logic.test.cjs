@@ -55,6 +55,68 @@ test('an answer does not replace what was typed meanwhile, and that is saved nex
   assert.deepEqual(sent[1], { proposal: { title: 'Second', desc: 'More' } });
 });
 
+// A title that is typed, and put back while its save is running. `during` comes before the answer.
+async function putBack({ answers, during = () => {} } = {}) {
+  const all = open({ acceptFields: ['desc'], kind: 'update', answers });
+  const { form, hold } = all;
+  form.edit({ title: 'Typo', acceptFields: ['desc', 'title'] });
+  const release = hold();
+  const saving = form.flush();
+  form.edit({ title: PROPOSAL.title, acceptFields: ['desc'] });
+  const approving = form.flush(); // what Approve waits for
+  during(form);
+  release();
+  const [, answer] = await Promise.all([saving, approving]);
+  return { ...all, answer };
+}
+const stored = (over, acceptFields) => item({ kind: 'update', proposal: { ...PROPOSAL, ...over }, acceptFields });
+const LAST = { proposal: { title: PROPOSAL.title }, acceptFields: ['desc'] };
+const isLast = ({ form, sent, answer }) => {
+  assert.deepEqual([form.values.title, form.values.acceptFields], [PROPOSAL.title, ['desc']]);
+  assert.deepEqual([sent.length, sent.at(-1), answer, form.status], [2, LAST, { ok: true }, 'saved']);
+};
+
+test('a value put back during its save stays, and Approve waits until it is stored: the answer first', async () => {
+  const done = await putBack();
+  isLast(done);
+  done.form.receive(stored({ title: 'Typo' }, ['desc', 'title'])); // the listener, late
+  isLast(done);
+});
+
+test('a value put back during its save stays, and Approve waits until it is stored: the listener first', async () => {
+  isLast(await putBack({ during: (form) => form.receive(stored({ title: 'Typo' }, ['desc', 'title'])) }));
+});
+
+test('a change made elsewhere during the save does not replace a value put back', async () => {
+  // Both saves come after that change, so the server answers with its category.
+  const answers = ['Typo', PROPOSAL.title].map((title) => ({ outcome: 'saved', proposal: { ...PROPOSAL, title, cat: 'Theirs' } }));
+  const done = await putBack({ answers, during: (form) => form.receive(stored({ title: 'Elsewhere', cat: 'Theirs' }, ['desc'])) });
+  isLast(done);
+  assert.equal(done.form.values.cat, 'Theirs', 'other fields come in');
+});
+
+test('a value put back during a save whose answer was lost is sent again', async () => {
+  isLast(await putBack({ answers: [{ error: 'unreachable' }] })); // Approve sends it at once
+  // Without Approve: the server had stored the other value, and the listener says so later.
+  const { form, sent, hold } = open({ answers: [{ error: 'unreachable' }] });
+  form.edit({ title: 'Typo' });
+  const release = hold();
+  const saving = form.flush();
+  form.edit({ title: PROPOSAL.title });
+  release();
+  assert.equal((await saving).ok, false);
+  assert.equal(form.isUnsaved, true);
+  form.receive(stored({ title: 'Typo' }, []));
+  assert.equal(form.values.title, PROPOSAL.title);
+  assert.deepEqual(await form.flush(), { ok: true });
+  assert.deepEqual([sent.at(-1), form.status], [{ proposal: { title: PROPOSAL.title } }, 'saved']);
+});
+
+test('a value put back while the server refuses the other one needs no save', async () => {
+  const { form, sent, answer } = await putBack({ answers: [{ error: 'invalid-fields', fields: ['title', 'acceptFields'] }] });
+  assert.deepEqual([sent.length, answer, form.values.title, form.status], [1, { ok: true }, PROPOSAL.title, 'saved']);
+});
+
 test('a half-filled link stays on screen and does not hold up the other edits', async () => {
   const { form, sent } = open();
   form.edit({ title: 'New', links: [LINK, { label: 'Demo', href: '' }] });
@@ -194,7 +256,7 @@ test('messages are plain, and an unknown answer is never shown raw', () => {
     assert.equal(explain({ error, message: 'HTTP 500 from /automation — <html>raw body' }), 'The server did not finish. Check this list in a minute, then try again.');
   }
   assert.match(describeUndo({ removed: true, restored: [], kept: [], published: true }, 'T'), /cannot approve it again/);
-  assert.match(describeUndo({ removed: false, restored: ['desc'], kept: ['title'], published: false }, 'T'), /edited it after approving: title/);
+  assert.match(describeUndo({ removed: false, restored: ['desc'], kept: ['title'], published: false }, 'T'), /Not undone, because it was changed again after this approval: title/);
 });
 
 test('only http and https links are clickable', () => {

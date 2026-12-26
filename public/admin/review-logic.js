@@ -50,10 +50,11 @@
     let isStopped = false;
     let isWarned = false;
     let leaving = null; // the answer that is being worked out
+    let unsure = new Set(); // sent, but nobody knows yet whether it is stored
     let earlier = []; // what our saves stored; the listener can report them late
 
     const isEqual = (field, a, b) => isSame(clean(field, a), clean(field, b));
-    const isEdited = (field) => !isEqual(field, typed[field], base[field]);
+    const isEdited = (field) => unsure.has(field) || !isEqual(field, typed[field], base[field]);
     const isBad = (field) => (field === 'links' && badLinks(typed.links).length > 0)
       || (field === 'type' && isBlank(typed.type))
       || (Object.hasOwn(refused, field) && isSame(refused[field], typed[field]));
@@ -65,7 +66,8 @@
     function rebase(server, sent = {}) {
       const next = { ...typed };
       for (const field of Object.keys(server)) {
-        const isKnown = !isEdited(field) || (Object.hasOwn(sent, field) && isEqual(field, typed[field], sent[field]));
+        // A value put back since it was sent equals the old `base`, but is an edit all the same.
+        const isKnown = Object.hasOwn(sent, field) ? isEqual(field, typed[field], sent[field]) : !isEdited(field);
         if (isKnown && !isEqual(field, typed[field], server[field])) next[field] = server[field];
       }
       base = { ...base, ...server };
@@ -74,6 +76,8 @@
 
     async function save(sent) {
       const { roleLine, acceptFields, ...proposal } = Object.fromEntries(Object.entries(sent).map(([field, value]) => [field, clean(field, value)]));
+      const settle = () => Object.keys(sent).forEach((field) => unsure.delete(field));
+      Object.keys(sent).forEach((field) => unsure.add(field));
       const result = await send({
         ...(Object.keys(proposal).length ? { proposal } : {}),
         ...(roleLine === undefined ? {} : { roleLine }),
@@ -82,12 +86,14 @@
       if (!result.error) {
         error = '';
         const { proposal: stored } = result;
+        settle();
         rebase({ ...sent, ...(stored ? valuesOf({ ...base, ...sent, proposal: stored }) : {}) }, sent);
         earlier = [...earlier, base].slice(-10);
         return { ok: true };
       }
       const wrong = (result.error === 'invalid-fields' && result.fields || []).filter((field) => Object.hasOwn(sent, field));
       if (wrong.length) { // the server saved nothing, so the others are sent again without these
+        settle();
         wrong.forEach((field) => { refused[field] = sent[field]; });
         return { ok: true };
       }
@@ -155,6 +161,7 @@
         base = valuesOf(next);
         typed = base;
         refused = {};
+        unsure = new Set();
         error = '';
         earlier = [];
         onChange();
@@ -318,7 +325,7 @@
     return [
       isNew ? `"${title}" is out of your draft and back in Pending.` : `The changes to "${title}" are undone, and the item is back in Pending.`,
       !isNew && !restored.length && !kept.length ? 'Its project was not in your draft any more.' : '',
-      kept.length ? `Not undone, because you edited it after approving: ${list(kept)}.` : '',
+      kept.length ? `Not undone, because it was changed again after this approval: ${list(kept)}.` : '',
       published && isNew ? 'Visitors still see it until you publish. You cannot approve it again before that.' : '',
       published && !isNew ? 'Visitors still see the changes until you publish.' : '',
     ].filter(Boolean).join(' ');

@@ -133,9 +133,11 @@ function BotAdmin({ content, setAt, saveLLMConfig, synced }) {
   const { ProviderCard } = window.ADMIN_PROVIDER_CARD || {};
 
   const localCfg = (id) => (pcfg.byProvider && id !== '__proto__' && id !== 'constructor' && id !== 'prototype' && Reflect.get(pcfg.byProvider, id)) || {};
+  const clearSaveError = () => setSaveState((s) => (s === 'error' ? null : s));
   const setLocal = (id, key, val) => {
     if (id === '__proto__' || id === 'constructor' || id === 'prototype') return;
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') return;
+    clearSaveError();
     setPcfg((p) => {
       const by = { ...p.byProvider };
       const cur = Reflect.get(by, id) || {};
@@ -145,7 +147,7 @@ function BotAdmin({ content, setAt, saveLLMConfig, synced }) {
       return { ...p, byProvider: by };
     });
   };
-  const setActiveProvider = (id) => setPcfg((p) => ({ ...p, active: id }));
+  const setActiveProvider = (id) => { clearSaveError(); setPcfg((p) => ({ ...p, active: id })); };
   // Model dropdown options: the fetched catalog if we have it, else the seed
   // list — always include the current value so a custom/saved model isn't lost.
   const modelOptions = (p, cfg) => {
@@ -197,7 +199,7 @@ function BotAdmin({ content, setAt, saveLLMConfig, synced }) {
     const merged = { ...content, bot: { ...bot, providers: pcfg } };
     const ok = saveLLMConfig ? await saveLLMConfig(merged) : false; // activate config/llm now
     setSaveState(ok ? 'saved' : 'error');
-    setTimeout(() => setSaveState(null), 3000);
+    if (ok) setTimeout(() => setSaveState((s) => (s === 'saved' ? null : s)), 3000); // an error stays, so that it can be tried again
   };
 
   // ---- Limits: operational settings stored in config/settings ----
@@ -474,8 +476,8 @@ function BotAdmin({ content, setAt, saveLLMConfig, synced }) {
           <div className="callout"><AdminIcon name="key" size={16} /><div>Set the key & model for each provider and choose which one is the <b>default</b>. Nothing is stored while you type — changes are held locally until you click <b>Save &amp; activate</b>. Keys are written to a private server config the proxy reads; they are <b>never</b> sent to visitors or written into the public site.</div></div>
 
           <div className="provbar">
-            <Btn kind="primary" icon="check" onClick={saveProviders} disabled={saveState === 'saving' || !provDirty}>
-              {saveState === 'saving' ? 'Saving…' : (provDirty ? 'Save & activate' : 'Saved')}
+            <Btn kind="primary" icon="check" onClick={saveProviders} disabled={saveState === 'saving' || !(provDirty || saveState === 'error')}>
+              {saveState === 'saving' ? 'Saving…' : (provDirty || saveState === 'error' ? 'Save & activate' : 'Saved')}
             </Btn>
             {saveState === 'saved' && <span className="dirty saved"><span className="dot" />Saved & activated ✓</span>}
             {saveState === 'error' && <span className="login__err" style={{ margin: 0 }}>Sign in required / save failed</span>}
