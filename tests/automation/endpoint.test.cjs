@@ -33,3 +33,46 @@ test('a thrown error becomes a logged 500 with tokens removed', async (t) => {
   const out = JSON.stringify([res, logs]);
   for (const s of secrets) assert.ok(!out.includes(s), `leaked ${s}`);
 });
+
+// Runs one message through the handler and returns what the caller would see.
+async function redacted(t, message) {
+  t.after(() => { delete ACTIONS.boom; });
+  ACTIONS.boom = async () => { throw new Error(message); };
+  const logs = [];
+  const res = await createAutomationHandler({ alog: (...args) => logs.push(args) })({ action: 'boom' });
+  assert.ok(logs[0][2].summary.endsWith(res.body.message));
+  return res.body.message;
+}
+
+test('secrets in quoted JSON, object dumps and key parameters are removed', async (t) => {
+  const names = ['access_token', 'refresh_token', 'device_code', 'client_secret', 'api_key', 'apikey'];
+  for (const name of names) {
+    for (const text of [
+      `{"${name}":"opaqueValue"}`,
+      `{"${name}": "opaqueValue", "a": 1}`,
+      `{\\"${name}\\":\\"opaqueValue\\"}`,
+      `{ ${name}: 'opaqueValue' }`,
+      `https://x.test/?a=1&${name}=opaqueValue&b=2`,
+    ]) {
+      const out = await redacted(t, `failed ${text}`);
+      assert.ok(!out.includes('opaqueValue'), `leaked from ${text}: ${out}`);
+      assert.ok(out.includes(name) && out.includes('[redacted]'), out);
+    }
+  }
+});
+
+test('authorization values are removed', async (t) => {
+  for (const text of [
+    'Authorization: token opaqueValue', 'Authorization: Bearer opaqueValue', 'Authorization: Basic opaqueValue',
+    '{"authorization":"token opaqueValue"}', 'Bearer opaqueValue',
+  ]) {
+    const out = await redacted(t, `failed ${text} end`);
+    assert.ok(!out.includes('opaqueValue'), `leaked from ${text}: ${out}`);
+  }
+});
+
+test('ordinary wording is left alone', async (t) => {
+  for (const text of ['token exchange failed', 'Basic knowledge of the token endpoint', 'the refresh_token was refused', 'missing key: projects']) {
+    assert.equal(await redacted(t, text), text);
+  }
+});

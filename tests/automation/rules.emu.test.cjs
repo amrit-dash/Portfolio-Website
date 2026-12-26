@@ -5,7 +5,12 @@ const path = require('node:path');
 const {
   initializeTestEnvironment, assertSucceeds, assertFails,
 } = require('@firebase/rules-unit-testing');
-const { doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc } = require('firebase/firestore');
+const {
+  doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, setLogLevel,
+} = require('firebase/firestore');
+
+// The denials under test are expected; without this the SDK prints each one.
+setLogLevel('silent');
 
 const OWNER_READABLE = ['workflows', 'workflow_runs', 'review_items', 'github_accounts', 'github_repos'];
 
