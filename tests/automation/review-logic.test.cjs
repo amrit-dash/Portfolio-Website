@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createItemForm, updateRows, approveBlocker, countOtherChanges, explain, describeUndo, isHttpLink } = require('../../public/admin/review-logic');
+const {
+  createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, updateRows, approveBlocker, countOtherChanges, explain, describeUndo, isHttpLink,
+} = require('../../public/admin/review-logic');
 
 const LINK = { label: 'GitHub', href: 'https://github.com/octo/demo' };
 const PROPOSAL = { id: 'demo', title: 'Demo', cat: 'Web', type: '.app', image: 'i', gallery: '', desc: 'Text', tags: ['JS'], skills: [], links: [LINK] };
@@ -197,4 +199,76 @@ test('closing an item with something unsaved is held up once', async () => {
   form.edit({ links: [{ label: 'Half', href: '' }] });
   assert.match(await form.leave(), /links/);
   assert.equal(await form.leave(), '');
+});
+
+/* ---------- a change on GitHub ---------- */
+
+const REPO = { url: 'https://github.com/octo/demo' };
+const state = (over = {}) => ({ description: 'A quiz maker', homepage: '', releaseTag: null, ...over });
+const changed = (fields, before, after, over = {}) => item({
+  kind: 'update', changeKey: '0123456789ab', repo: REPO, change: { fields, before: state(before), after: state(after) }, ...over,
+});
+
+test('the badge tells a change on GitHub from a probable match and from a new project', () => {
+  assert.equal(badgeOf(changed(['homepage'])), 'Repository changed');
+  assert.equal(badgeOf(item({ kind: 'update', changeKey: null })), 'UPDATE EXISTING?');
+  assert.equal(badgeOf(item()), 'NEW');
+});
+
+test('each change is one line with the old and the new value', () => {
+  const lines = changeLines(changed(
+    ['releaseTag', 'description', 'homepage'],
+    { homepage: 'https://old.example.com', releaseTag: 'v1.0' },
+    { description: 'A <b>quiz</b> maker', homepage: 'http://new.example.com', releaseTag: 'v2.0' },
+  ));
+  assert.deepEqual(lines, [
+    { field: 'description', label: 'Description', before: { text: 'A quiz maker', href: '' }, after: { text: 'A <b>quiz</b> maker', href: '' } },
+    { field: 'homepage', label: 'Website', before: { text: 'https://old.example.com', href: 'https://old.example.com' }, after: { text: 'http://new.example.com', href: 'http://new.example.com' } },
+    { field: 'releaseTag', label: 'Latest release', before: { text: 'v1.0', href: '' }, after: { text: 'v2.0', href: 'https://github.com/octo/demo/releases/tag/v2.0' } },
+  ]);
+});
+
+test('only the changed fields are listed, and an empty value reads none', () => {
+  const none = { text: 'none', href: '' };
+  const first = changeLines(changed(['releaseTag'], {}, { releaseTag: 'v1' }));
+  assert.deepEqual(first.map(({ field, before }) => [field, before]), [['releaseTag', none]]);
+  const gone = changeLines(changed(['description', 'homepage', 'releaseTag'], { homepage: 'https://a.example', releaseTag: 'v1' }, { description: ' ', homepage: '', releaseTag: null }));
+  assert.deepEqual(gone.map(({ after }) => after), [none, none, none]);
+});
+
+test('a website is a link only when it starts with http or https', () => {
+  const hrefs = ['example.com', 'javascript:alert(1)', '//example.com', 'HTTPS://example.com']
+    .flatMap((homepage) => changeLines(changed(['homepage'], {}, { homepage })).map(({ after }) => after));
+  assert.deepEqual(hrefs, [
+    { text: 'example.com', href: '' }, { text: 'javascript:alert(1)', href: '' }, { text: '//example.com', href: '' },
+    { text: 'HTTPS://example.com', href: 'HTTPS://example.com' },
+  ]);
+});
+
+test('a release address stays inside the repository, or there is none', () => {
+  assert.equal(releaseAddress(REPO, '@octo/demo@1.0?x#y'), 'https://github.com/octo/demo/releases/tag/%40octo%2Fdemo%401.0%3Fx%23y');
+  for (const url of ['javascript:alert(1)', 'https://evil.example/octo/demo', 'https://github.com.evil.example/octo/demo', 'https://github.com/octo', '', undefined]) {
+    assert.equal(releaseAddress({ url }, 'v1'), '', String(url));
+  }
+  assert.equal(releaseAddress(undefined, 'v1'), '');
+  assert.equal(releaseAddress(REPO, ''), '');
+  assert.equal(releaseAddress(REPO, 'v1\ud800'), ''); // cannot be encoded
+});
+
+test('a change that is missing or unknown gives no lines and no error', () => {
+  for (const change of [undefined, null, {}, 'x', { fields: null }, { fields: 'homepage' }, { fields: ['stars', 'constructor', null] }]) {
+    assert.deepEqual(changeLines(changed([], {}, {}, { change })), [], JSON.stringify(change));
+  }
+  const known = changeLines(changed([], {}, {}, { change: { fields: ['stars', 'homepage'], after: { homepage: { a: 1 } } } }));
+  assert.deepEqual(known.map(({ field, before, after }) => [field, before.text, after.text]), [['homepage', 'none', 'none']]);
+});
+
+test('the notice for a failed draft says where the text comes from', () => {
+  const failed = { flags: ['draft-failed'] };
+  assert.equal(draftFailedText(changed(['homepage'], {}, {}, failed)),
+    'The AI could not suggest new text, so the text of your project is unchanged. Edit it here, or choose Draft again.');
+  const usual = 'The AI could not draft this one. The text comes from GitHub. Edit it here, or choose Draft again.';
+  assert.equal(draftFailedText(item(failed)), usual);
+  assert.equal(draftFailedText(item({ kind: 'update', ...failed })), usual);
+  for (const flags of [undefined, [], ['needs-images']]) assert.equal(draftFailedText(changed([], {}, {}, { flags })), '');
 });

@@ -167,6 +167,46 @@
 
   /* ---------- what is shown ---------- */
 
+  // An update with a `changeKey` is about a project whose repository changed on GitHub.
+  // One without is a repository that probably matches a project.
+  function badgeOf({ kind, changeKey }) {
+    if (changeKey) return 'Repository changed';
+    return kind === 'update' ? 'UPDATE EXISTING?' : 'NEW';
+  }
+
+  // The page of a release on GitHub, or ''.
+  function releaseAddress(repo, tag) {
+    const address = String((repo && repo.url) || '');
+    if (!tag || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/i.test(address)) return '';
+    try { return `${address}/releases/tag/${encodeURIComponent(tag)}`; } catch (e) { return ''; }
+  }
+
+  const CHANGES = [['description', 'Description'], ['homepage', 'Website'], ['releaseTag', 'Latest release']];
+
+  // What changed on GitHub: [{ field, label, before, after }], with both as { text, href }.
+  // `href` is '' for what is not a link.
+  function changeLines({ change, repo }) {
+    const { fields, before, after } = change || {};
+    const read = (state, field) => {
+      const value = state && state[field];
+      return typeof value === 'string' ? value.trim() : '';
+    };
+    const show = (text, href) => ({ text: text || 'none', href });
+    return CHANGES.filter(([field]) => Array.isArray(fields) && fields.includes(field)).map(([field, label]) => {
+      const [old, next] = [read(before, field), read(after, field)];
+      const hrefOf = (text) => (field === 'homepage' && isHttpLink(text) ? text : '');
+      return { field, label, before: show(old, hrefOf(old)), after: show(next, field === 'releaseTag' ? releaseAddress(repo, next) : hrefOf(next)) };
+    });
+  }
+
+  // What to say when the AI gave no usable draft, or ''.
+  function draftFailedText({ flags, changeKey }) {
+    if (!(flags || []).includes('draft-failed')) return '';
+    return changeKey
+      ? 'The AI could not suggest new text, so the text of your project is unchanged. Edit it here, or choose Draft again.'
+      : 'The AI could not draft this one. The text comes from GitHub. Edit it here, or choose Draft again.';
+  }
+
   // The fields an update would change. `hasMoved`: edited on the site since it was drafted.
   function updateRows({ values, live, current }) {
     return FIELDS
@@ -253,7 +293,7 @@
   }
 
   const api = {
-    LABELS, FIELDS, list, isBlank, isHttpLink, badLinks, createItemForm, updateRows, approveBlocker, countOtherChanges, explain, describeUndo,
+    LABELS, FIELDS, list, isBlank, isHttpLink, badLinks, createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, updateRows, approveBlocker, countOtherChanges, explain, describeUndo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.REVIEW_LOGIC = api;

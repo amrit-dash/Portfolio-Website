@@ -6113,6 +6113,23 @@ body::before {
    padding: 5px 8px;
 }
 
+.review__repochange {
+   padding: 0;
+   list-style: none;
+   font-size: 13px;
+   color: var(--fg-dim);
+   overflow-wrap: anywhere;
+}
+
+.review__repochange li+li {
+   margin-top: 6px;
+}
+
+.review__repochange b {
+   font-weight: 500;
+   color: var(--fg);
+}
+
 .review__change {
    padding: 12px 0;
    border-bottom: 1px solid var(--line);
@@ -6241,8 +6258,9 @@ body::before {
    color-scheme: light;
 }
 
-/* The console's amber and red are too pale to read as text on the light theme. */
-[data-theme="light"] .workflows {
+/* The console's amber and red are too pale to read as text on the light theme.
+   The Workflows page has this class too. */
+[data-theme="light"] .review {
    --warn: #855600;
    --danger: #b3261e;
 }

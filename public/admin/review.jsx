@@ -160,6 +160,22 @@ function ReviewValue({ field, value, expertise }) {
   return <span className="review__text">{value}</span>;
 }
 
+/* What the weekly check found in the repository behind a project. */
+function ReviewRepoChange({ lines }) {
+  return (
+    <div role="group" aria-label="What changed on GitHub">
+      <div className="review__lbl">What changed on GitHub</div>
+      <ul className="review__repochange">
+        {lines.map(({ field, label, before, after }) => (
+          <li key={field}>
+            <b>{label}:</b> <ReviewLink href={before.href}>{before.text}</ReviewLink> → <ReviewLink href={after.href}>{after.text}</ReviewLink>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /* One row per field that differs. Only ticked rows go to the draft. */
 function ReviewChanges({ rows, ticked, changed, expertise, onTick }) {
   return (
@@ -238,7 +254,8 @@ function ReviewItem({ item, content, work, problem, actions, openForm }) {
   });
   const blocker = L.approveBlocker({ item, values, live });
   const unsure = item.unsure || [];
-  const isDraftFailed = (item.flags || []).includes('draft-failed');
+  const draftFailed = L.draftFailedText(item);
+  const changeLines = L.changeLines(item);
 
   return (
     <div className="item__bd review__item">
@@ -249,8 +266,9 @@ function ReviewItem({ item, content, work, problem, actions, openForm }) {
           {' · '}{REVIEW_RELATIONSHIPS[item.relationship] || item.relationship}
           {unsure.length > 0 && <> · <b className="review__unsure">Unsure: {L.list(unsure)}</b></>}
         </p>
-        {isDraftFailed && <ReviewNotice tone="warn">The AI could not draft this one. The text comes from GitHub. Edit it here, or choose Draft again.</ReviewNotice>}
+        {draftFailed && <ReviewNotice tone="warn">{draftFailed}</ReviewNotice>}
         {isUpdate && !live && <ReviewNotice tone="warn">The project this would update is not in your draft. {item.changeKey ? 'Reject this item.' : 'Make this a new project, or reject it.'}</ReviewNotice>}
+        {changeLines.length > 0 && <ReviewRepoChange lines={changeLines} />}
         {isUpdate && (
           <>
             <ReviewChanges rows={rows} ticked={values.acceptFields} changed={(problem && problem.fields) || []} expertise={content.expertise || []} onTick={tick} />
@@ -306,7 +324,7 @@ function ReviewPendingRow({ item, isTicked, isOpen, onTick, onOpen, children }) 
         <button type="button" className="review__open" id={'review-open-' + item.id} aria-expanded={isOpen} onClick={onOpen}>
           {image ? <img className="minithumb" src={window.assetUrl(image)} alt="" /> : <span className="miniico"><AdminIcon name="projects" size={15} /></span>}
           <ReviewRowText item={item}>
-            {item.kind === 'update' ? <ReviewBadge tone="warn">UPDATE EXISTING?</ReviewBadge> : <ReviewBadge>NEW</ReviewBadge>}
+            <ReviewBadge tone={item.kind === 'update' ? 'warn' : undefined}>{window.REVIEW_LOGIC.badgeOf(item)}</ReviewBadge>
             {!image && <ReviewBadge tone="danger">! Needs images</ReviewBadge>}
           </ReviewRowText>
           <span className="chev" data-open={isOpen}><AdminIcon name="chev" size={16} /></span>
