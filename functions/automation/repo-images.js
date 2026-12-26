@@ -12,6 +12,7 @@ const MAX_REDIRECTS = 3;
 const MAX_ATTEMPTS = 20; // addresses tried per source (README, folders)
 const MAX_HELD = 64 * 1024 * 1024; // bytes kept in memory before storing
 const TIMEOUT_MS = 15000; // one download, redirects and body included
+const TOTAL_MS = 60000; // all downloads for one repository
 const WIDE = 400; // pixels; anything narrower is only good as a thumbnail
 const MAX_README = 300000; // characters searched for images
 
@@ -37,33 +38,48 @@ const IMAGE = new RegExp(
 const DEFINITION = /^ {0,3}\[([^[\]]{1,200})\]:\s{0,20}(?:<([^<>\n]{1,2000})>|(\S{1,2000}))/gm;
 const SRC = /(?:^|["'\s])src\s{0,20}=\s{0,20}(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i;
 
-function withoutCode(text) {
+// Blanks code and HTML comments in one pass, so neither can hide what follows the other.
+function visibleText(text) {
   let fence = null;
-  const lines = text.split('\n').filter((line) => {
-    const [, mark = '', rest = ''] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) || [];
-    if (fence) {
-      if (mark[0] === fence[0] && mark.length >= fence.length && !rest.trim()) fence = null;
-      return false;
+  let inComment = false;
+  return text.split(/\r?\n/).map((line) => {
+    if (!inComment) {
+      const [, mark = '', rest = ''] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) || [];
+      if (fence) {
+        if (mark[0] === fence[0] && mark.length >= fence.length && !rest.trim()) fence = null;
+        return '';
+      }
+      if (mark && !(mark[0] === '`' && rest.includes('`'))) {
+        fence = mark;
+        return '';
+      }
     }
-    if (mark && !(mark[0] === '`' && rest.includes('`'))) fence = mark;
-    return !fence;
-  });
-  return lines.join('\n').replace(/`{1,2}[^`\n]+`{1,2}/g, ' ');
-}
-
-function withoutComments(text) {
-  return text.split('<!--').map((part, i) => {
-    if (i === 0) return part;
-    const end = part.indexOf('-->');
-    return end < 0 ? '' : part.slice(end + 3);
-  }).join(' ');
+    let visible = '';
+    let at = 0;
+    const next = /`{1,2}[^`]+`{1,2}|<!--/g;
+    while (at < line.length) {
+      if (inComment) {
+        const end = line.indexOf('-->', at);
+        if (end < 0) break;
+        inComment = false;
+        at = end + 3;
+      }
+      next.lastIndex = at;
+      const hit = next.exec(line);
+      visible += `${line.slice(at, hit ? hit.index : line.length)} `;
+      if (!hit) break;
+      inComment = hit[0] === '<!--';
+      at = next.lastIndex;
+    }
+    return visible;
+  }).join('\n');
 }
 
 const labelKey = (label) => label.trim().replace(/\s+/g, ' ').toLowerCase();
 const unescape = (target) => target.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
 function imageTargets(readme) {
-  const text = withoutComments(withoutCode(readme));
+  const text = visibleText(readme);
   const definitions = new Map();
   for (const [, label, angled, plain] of text.matchAll(DEFINITION)) {
     const key = labelKey(label);
@@ -84,7 +100,15 @@ function decode(text) {
 }
 
 const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
-const rawUrl = (fullName, ref, path) => `https://${RAW_HOST}/${fullName}/${encodePath(ref)}/${encodePath(path)}`;
+
+// null when a name cannot be encoded, such as one cut in the middle of an emoji.
+function rawUrl(fullName, ref, path) {
+  try {
+    return `https://${RAW_HOST}/${fullName}/${encodePath(ref)}/${encodePath(path)}`;
+  } catch {
+    return null;
+  }
+}
 
 // -> path from the repository root, or null when it would leave the repository.
 function resolvePath(target, readmePath) {
@@ -111,6 +135,7 @@ function toImageUrl(target, { readmePath, fullName, ref }) {
     const path = resolvePath(target, readmePath);
     if (!path) return null;
     address = rawUrl(fullName, ref, path);
+    if (!address) return null;
   }
   let url;
   try { url = new URL(address, 'https://github.com'); } catch { return null; }
@@ -143,9 +168,13 @@ function folderImagePaths(files) {
     const name = folders.pop();
     if (!/\.(png|jpe?g|gif|webp)$/.test(name) || size > MAX_BYTES) continue;
     if (folders.some((folder) => IGNORED.has(folder))) continue;
-    // A name with "screenshot" ranks 0 in any folder; the folders above follow from 1.
-    const rank = name.includes('screenshot') ? 0 : FOLDERS.findIndex((folder) => folders.includes(folder)) + 1;
-    if (rank > 0 || name.includes('screenshot')) ranked.push({ path, rank });
+    // A name with "screenshot" comes first in any folder, then FOLDERS in order. Icon
+    // folders come last: they can hold more files than there are attempts.
+    const isShot = name.includes('screenshot');
+    const folderRank = FOLDERS.findIndex((folder) => folders.includes(folder));
+    if (!isShot && folderRank < 0) continue;
+    const isIcon = folders.some((folder) => folder === 'icon' || folder === 'icons');
+    ranked.push({ path, rank: isIcon ? FOLDERS.length : isShot ? -1 : folderRank });
   }
   return ranked.sort((a, b) => a.rank - b.rank).map(({ path }) => path);
 }
@@ -245,31 +274,34 @@ async function store(bucket, itemId, buffer, { mime, ext }) {
 
 // README images first. Folder images are added when no README image is wide enough for
 // the gallery. Images that cannot be used are skipped. `files` is what client.listFiles
-// returned; leave it out and the list is fetched only if needed.
+// returned; leave it out and the list is fetched only if needed. Nothing is fetched after
+// `deadline` (milliseconds since 1970); what was found by then is stored and returned.
 async function collectImages({
-  client, repo, readme, files, itemId, max = 6, fetchImpl, bucket, timeoutMs = TIMEOUT_MS,
+  client, repo, readme, files, itemId, max = 6, fetchImpl, bucket,
+  timeoutMs = TIMEOUT_MS, maxHeldBytes = MAX_HELD, deadline = Date.now() + TOTAL_MS,
 }) {
   if (typeof itemId !== 'string' || !/^[\w-]+$/.test(itemId)) throw new Error('not a valid item ID');
   const { fullName, defaultBranch: ref } = repo;
   const seen = new Set(); // content hashes
   let held = 0;
-  // README images too narrow for the gallery. They must not crowd out better ones.
-  const isMinor = ({ source, width }) => source === 'readme' && width < WIDE;
+  // Too narrow for the gallery. These must not crowd out better images.
+  const isMinor = ({ width }) => width < WIDE;
 
   // Downloads until `max` images that are not minor are found, plus at most `max` minor ones.
   async function find(addresses, source) {
     let minor = 0;
     const found = [];
-    const deadline = Date.now() + 3 * timeoutMs;
+    // Stalled README links leave the folders some time.
+    const stopAt = Math.min(deadline, Date.now() + 3 * timeoutMs);
     const candidates = addresses.filter((address) => isAllowed(new URL(address))).slice(0, MAX_ATTEMPTS);
     for (const address of candidates) {
-      if (found.length - minor >= max || Date.now() >= deadline) break;
+      if (found.length - minor >= max || Date.now() >= stopAt) break;
       try {
-        const buffer = await download(fetchImpl, address, timeoutMs);
+        const buffer = await download(fetchImpl, address, Math.min(timeoutMs, stopAt - Date.now() + 1));
         const name = decode(new URL(address).pathname).split('/').pop();
         const image = { ...inspect(buffer), buffer, name, source };
         const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-        if (seen.has(hash) || held + buffer.length > MAX_HELD) continue;
+        if (seen.has(hash) || held + buffer.length > maxHeldBytes) continue;
         if (isMinor(image)) {
           if (minor >= max) continue;
           minor += 1;
@@ -287,9 +319,10 @@ async function collectImages({
   const found = readme
     ? await find(readmeImageUrls({ text: readme.text, readmePath: readme.path, fullName, ref }), 'readme')
     : [];
-  if (found.every(isMinor)) {
+  if (found.every(isMinor) && Date.now() < deadline) {
     const listed = files || await client.listFiles(fullName, ref);
-    found.push(...await find(folderImagePaths(listed).map((path) => rawUrl(fullName, ref, path)), 'folder'));
+    const addresses = folderImagePaths(listed).map((path) => rawUrl(fullName, ref, path)).filter(Boolean);
+    found.push(...await find(addresses, 'folder'));
   }
 
   // The others are sure of half the places, or as many as they can fill.

@@ -114,6 +114,24 @@ test('ignores images inside code and HTML comments', () => {
   assert.deepEqual(urls(text), [`${RAW}/ok.png`]);
 });
 
+test('code fences are found in files with Windows line endings', () => {
+  assert.deepEqual(urls('```md\r\n![a](a.png)\r\n```\r\n![ok](ok.png)\r\n![r][s]\r\n\r\n[s]: s.png\r\n'), [`${RAW}/ok.png`, `${RAW}/s.png`]);
+});
+
+test('code and comments do not hide what follows the other', () => {
+  assert.deepEqual(urls('<!--\n```\n![a](a.png)\n-->\n![ok](ok.png)'), [`${RAW}/ok.png`]);
+  assert.deepEqual(urls('```html\n<!-- open\n```\n`<!--` ![ok](ok.png)'), [`${RAW}/ok.png`]);
+  assert.deepEqual(urls('<!-- a <!-- b --> ![x](x.png) <!-- ![c](c.png)\n![d](d.png) --> ![y](y.png)'), [`${RAW}/x.png`, `${RAW}/y.png`]);
+});
+
+test('an address cut in the middle of an emoji is skipped and the others kept', () => {
+  assert.deepEqual(urls(`![ok](ok.png)\n![x](${'a'.repeat(1999)}\u{1F600}.png)\n![b](b.png)`), [`${RAW}/ok.png`, `${RAW}/b.png`]);
+  const start = '![ok](ok.png)\n';
+  const end = '![x](a';
+  const text = `${start}${' '.repeat(300000 - start.length - end.length - 1)}${end}\u{1F600}.png)`;
+  assert.deepEqual(urls(text), [`${RAW}/ok.png`]);
+});
+
 test('resolves paths against the README folder and the branch', () => {
   const at = (path, over) => urls(`![x](${path})`, { readmePath: 'docs/README.md', ...over })[0];
   assert.equal(at('a.png'), `${RAW}/docs/a.png`);
@@ -179,6 +197,11 @@ test('folder images: screenshots by name first, then by folder', () => {
     'src/App-Screenshot.png', 'docs/screenshot-2.png', 'Screenshots/s.JPG', 'web/images/i.jpeg',
     'docs/d.gif', 'assets/z.webp', 'media/m.png',
   ]);
+});
+
+test('folder images: icon folders come last', () => {
+  assert.deepEqual(folderImagePaths(['assets/icons/screenshot.png', 'docs/Icon/a.png', 'media/m.png', 'assets/icon.png']
+    .map((path) => ({ path, size: 1 }))), ['assets/icon.png', 'media/m.png', 'assets/icons/screenshot.png', 'docs/Icon/a.png']);
 });
 
 test('folder images: vendored, build and test folders are ignored at any depth', () => {
@@ -428,6 +451,53 @@ test('a README with only small images also gets folder images, within max', asyn
   // A screenshot after the icons still counts, and the folder is then left alone.
   const late = await collect({ readme: readme([...icons, 'wide.png']), files: files(8), routes });
   assert.deepEqual(late.names, ['icon0.png', 'icon1.png', 'icon2.png', 'icon3.png', 'icon4.png', 'wide.png']);
+});
+
+test('small folder images do not crowd out a screenshot', async () => {
+  const preview = 'assets/preview.png';
+  for (const [folder, count] of [['assets/icons', 8], ['assets/icons', 25], ['assets/a', 8]]) {
+    const small = Array.from({ length: count }, (_, i) => `${folder}/${i}.png`);
+    const { names } = await collect({
+      readme: null,
+      files: [...small, preview].map((path) => ({ path, size: 9 })),
+      routes: Object.fromEntries([...small.map((n) => [`${RAW}/${n}`, png(32, 32, n)]), [`${RAW}/${preview}`, png(1200, 800)]]),
+    });
+    assert.ok(names.includes('preview.png'), `${count} in ${folder}`);
+    assert.equal(names.length, 6);
+  }
+});
+
+test('images beyond the memory limit are skipped', async () => {
+  const { names } = await collect({
+    readme: '![x](a.png)![x](big.png)![x](b.png)', maxHeldBytes: 100,
+    routes: { [`${RAW}/a.png`]: png(800, 500, 'a'), [`${RAW}/big.png`]: png(800, 500, 'b'.repeat(60)), [`${RAW}/b.png`]: png(800, 500, 'c') },
+  });
+  assert.deepEqual(names, ['a.png', 'b.png']);
+});
+
+test('an overall deadline covers the README and the folders', async () => {
+  const stalls = (url, { signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason));
+  });
+  const listed = [];
+  const client = { listFiles: async () => { listed.push(1); return [{ path: 'docs/a.png', size: 9 }]; } };
+  const started = Date.now();
+  const cut = await collect({
+    readme: '![x](icon.png)![x](slow.png)![x](never.png)', files: null, client, deadline: started + 80,
+    routes: { [`${RAW}/icon.png`]: png(64, 64), [`${RAW}/slow.png`]: stalls, [`${RAW}/never.png`]: png(), [`${RAW}/docs/a.png`]: png() },
+  });
+  assert.ok(Date.now() - started < 2000);
+  assert.deepEqual(cut.names, ['icon.png']);
+  assert.equal(cut.calls.length, 2);
+  assert.deepEqual(listed, []);
+  // A stalled folder download ends at the same deadline.
+  const folder = await collect({
+    readme: '![x](icon.png)', files: [{ path: 'docs/a.png', size: 9 }], deadline: Date.now() + 80,
+    routes: { [`${RAW}/icon.png`]: png(64, 64), [`${RAW}/docs/a.png`]: stalls },
+  });
+  assert.deepEqual(folder.names, ['icon.png']);
+  const past = await collect({ readme: '![x](a.png)', routes: { [`${RAW}/a.png`]: png() }, deadline: Date.now() - 1 });
+  assert.equal(past.calls.length, 0);
 });
 
 test('lists the files itself only when it needs them and was not given them', async () => {
