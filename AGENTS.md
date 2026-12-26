@@ -300,7 +300,7 @@ npm run deploy:backend   # functions + firestore:rules + storage (manual / workf
 
 Hosting CI (`deploy-site.yml` / `deploy-admin.yml`) deploys on push to `amrit-os` when matching paths change. Backend deploy requires broader IAM — kept manual via `deploy:backend` or the GitHub Actions workflow.
 
-GitHub sign-in needs `GITHUB_OAUTH_CLIENT_ID`, the client ID of a GitHub OAuth App with device flow enabled. It goes in `functions/.env` of the checkout that deploys. That file is git-ignored, so the GitHub Actions deploy does not have it.
+GitHub sign-in needs `GITHUB_OAUTH_CLIENT_ID`, the client ID of a GitHub OAuth App with device flow enabled. It is in `functions/.env.amrit-dash-portfolio`, which is committed, so every deploy to that project has it, GitHub Actions included. The ID is public (the device flow has no secret); never put a secret in that file. The emulator project `demo-amritos` does not load it.
 
 Local emulators: `firebase emulators:start` (Auth, Firestore, Functions, Storage, Hosting). Agent smoke: `node scripts/agent-smoke.cjs` with `AGENT_PROVIDER` / `AGENT_KEY` against the Firestore emulator.
 
