@@ -69,6 +69,9 @@ service cloud.firestore {
     // Daily agent turn counter — server only.
     match /agent_daily/{doc} { allow read, write: if false; }
 
+    // Sent messages and their stored answers — server only, the owner included.
+    match /agent_requests/{doc} { allow read, write: if false; }
+
     // ---- Workflows and Review ----
     // Written only by owner-verified functions (Admin SDK); the owner may read.
     match /workflows/{doc}       { allow read: if isOwner(); allow write: if false; }

@@ -507,6 +507,7 @@ function resolveImageGenConfig(fullConfig) {
 /* ===================================================== */
 const { runAgentTurn } = require('./agent/loop');
 const { undoLastChange, revertPath } = require('./agent/undo');
+const { runOnce, clearResults } = require('./agent/requests');
 
 // invoker:'public' = the Cloud Run service ACCEPTS the request; auth is still
 // enforced in-code by verifyOwner() (Firebase ID token === OWNER_EMAIL), exactly
@@ -548,13 +549,42 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: AGENT_SECONDS, me
     }
   }
 
-  const { message, currentRoute, inboxMode, attachments: rawAttachments } = body;
+  // The page deletes the messages of a chat itself, but it has no access to the stored answers.
+  if (action === 'clear-requests') {
+    try {
+      await clearResults({ db, chatId: chatId || 'default' });
+      return res.status(200).json({ ok: true });
+    } catch (e) {
+      console.error('[agent/clear]', e && e.message);
+      return res.status(500).json({ error: 'internal', message: e && e.message });
+    }
+  }
+
+  const { message, attachments: rawAttachments, requestId } = body;
   const msgText = typeof message === 'string' ? message : '';
   if (!msgText.trim() && !(Array.isArray(rawAttachments) && rawAttachments.length)) {
     return res.status(400).json({ error: 'no-message' });
   }
 
+  const secrets = [];
+  try {
+    const { status, body: answer } = await runOnce(
+      { db, requestId, chatId: chatId || 'default', endsAt, secrets: () => secrets },
+      () => answerMessage({ body, msgText, endsAt, secrets }),
+    );
+    return res.status(status).json(answer);
+  } catch (e) {
+    console.error('[agent]', e && e.message);
+    return res.status(500).json({ error: 'internal', message: e && e.message });
+  }
+});
+
+// One turn. The keys it may use are added to `secrets`. -> { status, body }
+async function answerMessage({ body, msgText, endsAt, secrets }) {
+  const { chatId, currentRoute, inboxMode, attachments: rawAttachments } = body;
+  const fail = (status, error, message) => ({ status, body: { error, message } });
   const fullConfig = await getAgentConfig();
+  secrets.push(...Object.values(fullConfig.byProvider || {}).map((provider) => provider && provider.apiKey));
   const providerId = fullConfig.active || 'gemini';
   const providerKey = resolveAgentKey(fullConfig, providerId);
   const refinerProviderId = fullConfig.refinerActive || providerId;
@@ -569,10 +599,7 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: AGENT_SECONDS, me
     const model = pcfg.model || '';
     const visionVerified = body.visionVerified === true;
     if (!sharedSchema.acceptsVision(providerId, model, visionVerified)) {
-      return res.status(400).json({
-        error: 'unsupported-vision',
-        message: `${providerId} / ${model || '(no model)'} does not support image attachments. Switch to a vision-capable model or run Test vision in Agent settings.`,
-      });
+      return fail(400, 'unsupported-vision', `${providerId} / ${model || '(no model)'} does not support image attachments. Switch to a vision-capable model or run Test vision in Agent settings.`);
     }
     try {
       attachments = multimodal.parseAttachments(rawAttachments);
@@ -586,7 +613,7 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: AGENT_SECONDS, me
         'attachment-too-large': 'Image exceeds the 4 MB limit.',
         'not-an-image': 'Attachment is not a supported image (JPEG, PNG, GIF, WebP).',
       };
-      return res.status(400).json({ error: code || 'invalid-attachment', message: map[code] || code });
+      return fail(400, code || 'invalid-attachment', map[code] || code);
     }
   }
 
@@ -621,13 +648,13 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: AGENT_SECONDS, me
         ? `turn ok · ${((result.body && result.body.toolCalls) || []).length} tool calls · ${((result.body && result.body.changedPaths) || []).length} changes`
         : `turn failed: ${(result.body && (result.body.message || result.body.error)) || 'error'}`,
     });
-    return res.status(result.status).json(result.body);
+    return result;
   } catch (e) {
     alog('ERROR', 'agent:llm', { provider: fullConfig.active || 'gemini', ok: false, summary: (e && e.message) || 'internal error' });
     console.error('[agent]', e && e.message);
-    return res.status(500).json({ error: 'internal', message: e && e.message });
+    return fail(500, 'internal', e && e.message);
   }
-});
+}
 
 /* ===================================================== */
 /*  /automation — owner-only workflow + Review actions    */

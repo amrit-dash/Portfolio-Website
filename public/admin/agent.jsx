@@ -477,8 +477,10 @@ async function sendAgentMessage({ text, attachments, route, setAgentBusy }) {
   const hasAttach = !!(attachments && attachments.length);
   if ((!hasText && !hasAttach) || agentChat.sending) return;
   const ts = Date.now();
+  const requestId = crypto.randomUUID();
   agentChat.push({
     role: 'user',
+    requestId,
     text: text || '',
     attachments: hasAttach
       ? attachments.map((a) => ({ mime: a.mime, preview: a.preview, data: a.data }))
@@ -494,6 +496,7 @@ async function sendAgentMessage({ text, attachments, route, setAgentBusy }) {
       attachments: turnAttachmentsForApi(attachments),
       currentRoute: route,
       chatId: 'default',
+      requestId,
     });
     applyAgentTurnResult(res, (patch) => agentChat.patchLast(patch));
     if (!(res && res.error)) {
@@ -526,6 +529,8 @@ async function retryAgentMessage({ failedIndex, route, setAgentBusy }) {
   const hasAttach = !!(userMsg.attachments && userMsg.attachments.length);
   if (!hasText && !hasAttach) return;
 
+  const requestId = window.AGENT_LOGIC.requestIdForRetry(userMsg.requestId, failed.errorCode, () => crypto.randomUUID());
+  agentChat.patchMessage(failedIndex - 1, { requestId });
   agentChat.removeMessage(failedIndex);
   agentChat.push({ role: 'assistant', text: '', pending: true, ts: Date.now() });
   agentChat.setSending(true);
@@ -536,6 +541,7 @@ async function retryAgentMessage({ failedIndex, route, setAgentBusy }) {
       attachments: turnAttachmentsForApi(userMsg.attachments),
       currentRoute: route,
       chatId: 'default',
+      requestId,
     });
     applyAgentTurnResult(res, (patch) => agentChat.patchLast(patch));
     if (!(res && res.error)) {
@@ -699,8 +705,7 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
             : <div className="agentmsg__reveal">{mdInline ? mdInline(displayText) : displayText}</div>}
         {msg.bounded && <div className="helptext" style={{ marginTop: 4 }}>⚠ stopped at the tool-iteration limit.</div>}
 
-        {/* After a lost connection the turn may still be running: a retry would do it twice. */}
-        {!!msg.error && !msg.pending && msg.errorCode !== 'connection-lost' && (
+        {!!msg.error && !msg.pending && (
           <div className="agentmsg__retry" onMouseDown={(e) => e.stopPropagation()}>
             <Btn sm kind="ghost" icon="reset" disabled={quickReplyDisabled} onClick={() => onRetry && onRetry(msgIndex)}>
               Retry

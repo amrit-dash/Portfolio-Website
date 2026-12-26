@@ -109,6 +109,7 @@ const { draftFromLink } = require('../automation/pipeline');
 const { labelOf } = require('../automation/error-label');
 const { deepClone, getAtPath } = require('./content-ops');
 const { undoLastChange } = require('./undo');
+const { clearResults } = require('./requests');
 const { agentPublish } = require('./publish');
 const multimodal = require('./multimodal');
 const { fetchUrlText } = require('./url-fetch');
@@ -1351,6 +1352,7 @@ async function execClearChatHistory(a, ctx) {
   const batch = ctx.db.batch();
   snap.docs.forEach((d) => batch.delete(d.ref));
   await batch.commit();
+  await clearResults({ db: ctx.db, chatId: cid });
   return { ok: true, chatId: cid, deleted: snap.size };
 }
 

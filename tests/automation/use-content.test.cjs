@@ -744,11 +744,27 @@ test('a dropped agent request says what is known, by how long it took', async ()
   const late = await admin.Store.agentTurn({ message: 'go' });
   assert.equal(late.error, 'connection-lost');
   assert.match(late.message, /may still be working/);
-  assert.match(late.message, /copy your message.*reload/i);
+  assert.match(late.message, /Press Retry.*does not run twice/);
   assert.doesNotMatch(late.message, /deploy|reach/);
   assert.equal((await admin.Store.automation('runWorkflow')).error, 'unreachable'); // the other pages have their own words
   dropAfter(1e3);
-  assert.equal((await admin.Store.agentTurn({ message: 'go' })).error, 'unreachable');
+  const early = await admin.Store.agentTurn({ message: 'go', requestId: 'id-1' });
+  assert.equal(early.error, 'unreachable');
+  assert.match(early.message, /press Retry.*does not run twice/);
+});
+
+test('a message carries its request ID, and Undo names the turn', async () => {
+  const admin = await openAdmin();
+  const sent = [];
+  admin.fetch = async (_, { body }) => { sent.push(JSON.parse(body)); throw new TypeError('Failed to fetch'); };
+  await admin.Store.agentTurn({ message: 'go', requestId: 'id-1' });
+  await admin.Store.agentUndo('default', 'turn_1');
+  await admin.Store.agentRevertPath('default', 'turn_1', 'hero.title');
+  assert.equal(sent[0].requestId, 'id-1');
+  assert.deepEqual(sent.slice(1), [
+    { action: 'undo', chatId: 'default', turnId: 'turn_1' },
+    { action: 'revert-path', chatId: 'default', turnId: 'turn_1', path: 'hero.title' },
+  ]);
 });
 
 shared('what a turn commits after its request was dropped is joined with later edits', async (open) => {

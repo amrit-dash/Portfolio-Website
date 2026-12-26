@@ -1099,18 +1099,19 @@ const Store = {
         body: JSON.stringify(payload || {}),
       });
     } catch (e) {
-      // Browsers give up on a long wait, but the turn goes on. It stores its messages at the end.
+      // Browsers give up on a long wait, but the turn goes on. The same request ID gets its answer.
       if (path === '/agent' && Date.now() - sentAt > 60e3) {
         return {
           error: 'connection-lost',
-          message: 'The connection ended before the agent answered. It may still be working. If it finishes, its answer is in this chat after you reload the page. If it fails, nothing is stored, so copy your message first. Then wait a few minutes, reload and look before you ask again.',
+          message: 'The connection ended before the agent answered. It may still be working. Press Retry to get its answer. Your message does not run twice.',
         };
       }
       return {
         error: 'unreachable',
         message: `Couldn't reach ${url} (${(e && e.message) || 'network error'}). `
           + `These agent endpoints are new — deploy the backend with \`npm run deploy:backend\`, `
-          + `or run the Firebase emulator and open the admin with ?emu=1.`,
+          + `or run the Firebase emulator and open the admin with ?emu=1.`
+          + (payload && payload.requestId ? ' If the connection only dropped, press Retry. Your message does not run twice.' : ''),
       };
     }
     let body = '';
@@ -1235,8 +1236,9 @@ const Store = {
     if (SCHEMA.supportsVision && SCHEMA.supportsVision(id, model)) return true;
     return this.visionTestPassed(id, model);
   },
-  async agentTurn({ message, attachments, currentRoute, chatId }) {
-    const payload = { message, currentRoute, chatId: chatId || 'default' };
+  // `requestId`: the server runs a message once per ID, however often it arrives.
+  async agentTurn({ message, attachments, currentRoute, chatId, requestId }) {
+    const payload = { message, currentRoute, chatId: chatId || 'default', requestId };
     if (attachments && attachments.length) {
       payload.attachments = attachments.map((a) => ({ mime: a.mime, data: a.data }));
       try {
@@ -1323,6 +1325,8 @@ const Store = {
       const batch = window.fb.db.batch();
       snap.docs.forEach((d) => batch.delete(d.ref));
       await batch.commit();
+      const answers = await this._agentFetch('/agent', { action: 'clear-requests', chatId: chatId || 'default' });
+      if (answers.error) console.warn('[store] stored answers not cleared', answers.message);
       return true;
     } catch (e) { console.warn('[store] fsClearAgentChat failed', e && e.message); return false; }
   },

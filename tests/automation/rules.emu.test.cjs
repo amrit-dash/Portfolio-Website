@@ -13,6 +13,7 @@ const {
 setLogLevel('silent');
 
 const OWNER_READABLE = ['workflows', 'workflow_runs', 'review_items', 'github_accounts', 'github_repos'];
+const SERVER_ONLY = ['server_secrets', 'agent_requests'];
 
 let env, owner, stranger, signedOut;
 
@@ -23,7 +24,7 @@ before(async () => {
   });
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (ctx) => {
-    for (const name of [...OWNER_READABLE, 'server_secrets']) {
+    for (const name of [...OWNER_READABLE, ...SERVER_ONLY]) {
       await setDoc(doc(ctx.firestore(), name, 'seed'), { v: 1 });
     }
   });
@@ -57,11 +58,12 @@ for (const name of OWNER_READABLE) {
   });
 }
 
-test('server_secrets: owner cannot read', async () => {
-  await assertFails(getDoc(doc(owner, 'server_secrets', 'seed')));
-  await assertFails(getDocs(collection(owner, 'server_secrets')));
-});
-
-test('server_secrets: owner cannot write', async () => {
-  for (const write of writes(owner, 'server_secrets')) await assertFails(write());
-});
+for (const name of SERVER_ONLY) {
+  test(`${name}: nobody can read or write, the owner included`, async () => {
+    for (const db of [owner, stranger, signedOut]) {
+      await assertFails(getDoc(doc(db, name, 'seed')));
+      await assertFails(getDocs(collection(db, name)));
+      for (const write of writes(db, name)) await assertFails(write());
+    }
+  });
+}

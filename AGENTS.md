@@ -60,7 +60,7 @@ flowchart TB
 - `data.jsx` — seed content + Firestore/localStorage hydration layer
 - `tweaks-panel.jsx` — shared host-editable Tweaks shell (dormant in production)
 - `app.jsx` — portfolio React app
-- `admin/` — admin modules (`store.jsx`, editors, `agent.jsx`, `agent-settings.jsx`, `refiner.jsx`, `bot.jsx`, `logs.jsx`, `review.jsx` + `review-logic.js`, `workflows.jsx` + `workflows-logic.js`, `draft-merge.js`) + `admin.css`
+- `admin/` — admin modules (`store.jsx`, editors, `agent.jsx`, `agent-settings.jsx`, `refiner.jsx`, `bot.jsx`, `logs.jsx`, `agent-logic.js`, `review.jsx` + `review-logic.js`, `workflows.jsx` + `workflows-logic.js`, `draft-merge.js`) + `admin.css`
 - `assets/` — images, icons, gallery shots, CVs (only referenced files live here)
 
 **Backend (`functions/`)**
@@ -70,6 +70,7 @@ flowchart TB
 - `agent/providers/` — native adapters (Gemini, Anthropic, OpenAI-compatible)
 - `agent/content-ops.js` — array-aware path set, blocklist, draft session, snapshot ring(10)
 - `agent/undo.js` — undo of one turn or one path: joins the way back with the current draft, using `draft-merge.js`
+- `agent/requests.js` — one turn per sent message (`requestId`), stored answers
 - `agent/pack.js` — compressed JSON for records Firestore could not hold as fields
 - `agent/guards.js` — path blocklist, inbox injection guard, restricted tool sets
 - `agent/publish.js`, `agent/audit.js`, `agent/messages.js`, `agent/multimodal.js`, `agent/inbox-triage.js`
@@ -146,6 +147,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 | `agent_chats/{chatId}/messages/{id}` | Canonical chat + tool turns |
 | `agent_snapshots/{chatId}/turns/{turnId}` | The sections one turn changed, before and after, packed (ring 10, undo). Only for turns that changed the draft |
 | `agent_audit/{id}` | Key-redacted turn audit |
+| `agent_requests/{requestId}` | One record per sent message: running, done with its packed answer (keys removed), or cleared. Kept 7 days (server-only, no browser access) |
 | `agent_daily/{date}` | Daily agent turn counter (server-only); workflow drafts count too |
 | `workflows/{id}` | Workflow settings, schedule, lease, last run (browser: owner read) |
 | `workflow_runs/{id}` | Run log, kept 90 days (browser: owner read) |
@@ -156,7 +158,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 ### Agent architecture
 
-1. Owner sends a message (Agent page or floating dock) → `POST /agent` with Firebase ID token.
+1. Owner sends a message (Agent page or floating dock) → `POST /agent` with Firebase ID token and a `requestId`. The first request claims the ID before anything runs. The same ID again waits for that turn and gets its answer; a turn that was cut off never runs again under its ID. Retry reuses the ID unless the server said the turn failed.
 2. Loop loads `config/agent` key server-side, `content/draft` into an in-memory session.
 3. Provider adapter runs a tool loop (≤25 iterations). **Content-mutating tools execute sequentially** against one draft copy.
 4. On success: single `content/draft` write with `updatedAt` precondition, and the undo snapshot in the same transaction (`publish` stores the edits made so far first); persist canonical messages + audit.
