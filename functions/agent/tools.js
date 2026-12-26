@@ -275,7 +275,7 @@ const STRUCTURED_TOOLS = [
     mutates: true },
   { name: 'setProjectImage', description: 'Set a project thumbnail or gallery image URL (place-only — no generation).',
     parameters: { type: 'object', properties: { id: { type: 'string' }, slot: { type: 'string', enum: ['thumb', 'gallery'] }, source: { type: 'string' } }, required: ['id', 'slot', 'source'] }, mutates: true },
-  { name: 'generateImage', description: 'Generate a raster image from a text prompt (Gemini or OpenAI DALL·E), upload to Storage, attach to project thumb/gallery. Use only when owner explicitly asks to generate.',
+  { name: 'generateImage', description: 'Generate a raster image from a text prompt (Gemini or OpenAI), upload to Storage, attach to project thumb/gallery. Use only when owner explicitly asks to generate.',
     parameters: { type: 'object', properties: { prompt: { type: 'string' }, projectId: { type: 'string' }, slot: { type: 'string', enum: ['thumb', 'gallery'] } }, required: ['prompt', 'projectId', 'slot'] }, mutates: true, sideEffect: true },
   { name: 'setCv', description: 'Set a CV PDF path on media (light or dark slot).',
     parameters: { type: 'object', properties: { slot: { type: 'string', enum: ['light', 'dark'] }, source: { type: 'string' } }, required: ['slot', 'source'] }, mutates: true },

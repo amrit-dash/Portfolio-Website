@@ -7,12 +7,12 @@
 
    Image hybrid (FR5):
    - place-only  → no model spend (handled by setProjectImage in tools.js).
-   - generate    → provider router (Gemini image model, OpenAI DALL·E) → uploadImage.
+   - generate    → provider router (Gemini or OpenAI image model) → uploadImage.
    - understand  → parseAttachments (vision-in for chat turns).
 
    Provider image OUTPUT support (text-only providers cannot generate):
-   - gemini  — gemini-2.5-flash-image-preview (default); prompt ≤ 2000 chars.
-   - openai  — dall-e-3 (default) or dall-e-2; prompt ≤ 4000 chars; 1024² PNG.
+   - gemini  — gemini-nano-banana-3 (default); prompt ≤ 2000 chars.
+   - openai  — gpt-image-2.6-flare (default); prompt ≤ 32000 chars; 1024² PNG.
    - anthropic, groq, grok, mistral, openrouter — no image generation API.
 
    Routing: try Gemini when its key is configured, then OpenAI; clear error if
@@ -27,16 +27,23 @@ const MAX_BYTES = 15 * 1024 * 1024;            // 15 MB (Storage upload cap)
 const ATTACH_MAX_BYTES = 4 * 1024 * 1024;      // ~4 MB per chat attachment
 const ATTACH_MAX_COUNT = 4;
 const DEFAULT_BUCKET = 'amrit-dash-portfolio.firebasestorage.app';
-const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image-preview';
-const DEFAULT_OPENAI_IMAGE_MODEL = 'dall-e-3';
+const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-3';
+const DEFAULT_OPENAI_IMAGE_MODEL = 'gpt-image-2.6-flare';
+// Image models that were shut down but can still be saved in the agent settings.
+const RETIRED_IMAGE_MODEL = /^(?:gemini-2\.5-flash-image-preview|gemini-2\.0-flash-preview-image-generation|imagen-.*|dall-e-[23])$/;
 const DEFAULT_IMAGE_MODEL = DEFAULT_GEMINI_IMAGE_MODEL;
-const PROMPT_LIMIT = { gemini: 2000, openai: 4000 };
+const PROMPT_LIMIT = { gemini: 2000, openai: 32000 };
 
 /* Providers that can emit raster images from a text prompt. */
 const IMAGE_OUTPUT_PROVIDERS = {
   gemini: { defaultModel: DEFAULT_GEMINI_IMAGE_MODEL, label: 'Gemini' },
-  openai: { defaultModel: DEFAULT_OPENAI_IMAGE_MODEL, label: 'OpenAI DALL·E' },
+  openai: { defaultModel: DEFAULT_OPENAI_IMAGE_MODEL, label: 'OpenAI' },
 };
+
+/* The configured model, or the provider's default when none or a retired one is set. */
+function imageModelFor(provider, model) {
+  return model && !RETIRED_IMAGE_MODEL.test(model) ? model : IMAGE_OUTPUT_PROVIDERS[provider].defaultModel;
+}
 
 function sniffPdf(buf) {
   if (!buf || buf.length < 5) return null;
@@ -89,7 +96,7 @@ async function uploadImage({ admin, buffer, bucketName }) {
 /* Generate an image with a Gemini image model; returns a raw buffer. */
 async function geminiGenerateImage({ key, model, prompt }) {
   if (!key) throw new Error('no-gemini-key');
-  const m = model || DEFAULT_GEMINI_IMAGE_MODEL;
+  const m = imageModelFor('gemini', model);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`;
   const r = await fetch(url, {
     method: 'POST',
@@ -107,10 +114,10 @@ async function geminiGenerateImage({ key, model, prompt }) {
   return Buffer.from(img.inlineData.data, 'base64');
 }
 
-/* Generate an image with OpenAI Images API (DALL·E); returns a raw buffer. */
+/* Generate an image with OpenAI Images API; returns a raw buffer. */
 async function openaiGenerateImage({ key, model, prompt }) {
   if (!key) throw new Error('no-openai-key');
-  const m = model || DEFAULT_OPENAI_IMAGE_MODEL;
+  const m = imageModelFor('openai', model);
   const r = await fetch('https://api.openai.com/v1/images/generations', {
     method: 'POST',
     headers: {
@@ -121,8 +128,7 @@ async function openaiGenerateImage({ key, model, prompt }) {
       model: m,
       prompt: String(prompt || '').slice(0, PROMPT_LIMIT.openai),
       n: 1,
-      size: m === 'dall-e-2' ? '512x512' : '1024x1024',
-      response_format: 'b64_json',
+      size: '1024x1024',
     }),
   });
   const d = await r.json();
@@ -148,7 +154,7 @@ async function generateImage({ gemini, openai, prompt, prefer }) {
   if (!order.length) {
     throw new Error(
       'No image-generation key configured. Add a Gemini key (Agent settings → Gemini, image model optional) '
-      + 'or an OpenAI key (supports dall-e-3). Anthropic/Groq/Grok/Mistral are text-only.'
+      + 'or an OpenAI key (image model optional). Anthropic/Groq/Grok/Mistral are text-only.'
     );
   }
 
@@ -162,7 +168,7 @@ async function generateImage({ gemini, openai, prompt, prefer }) {
       return {
         buffer,
         provider: id,
-        model: cfg.model || IMAGE_OUTPUT_PROVIDERS[id].defaultModel,
+        model: imageModelFor(id, cfg.model),
       };
     } catch (e) {
       errors.push(`${IMAGE_OUTPUT_PROVIDERS[id].label}: ${e.message}`);

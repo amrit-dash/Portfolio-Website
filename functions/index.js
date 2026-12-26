@@ -487,7 +487,7 @@ function stripAgentConfigKeys(config) {
   };
 }
 
-// Image generation keys — Gemini image model and/or OpenAI DALL·E (text-only providers skipped).
+// Image generation keys — Gemini and/or OpenAI image model (text-only providers skipped).
 function resolveImageGenConfig(fullConfig) {
   const by = (fullConfig && fullConfig.byProvider) || {};
   const gemini = Reflect.get(by, 'gemini') || {};
