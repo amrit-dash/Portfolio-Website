@@ -3,7 +3,7 @@
   "description": "amrit.os backend — bot proxy, analytics tracking, maintenance",
   "private": true,
   "engines": {
-    "node": "20"
+    "node": "24"
   },
   "main": "index.js",
   "dependencies": {

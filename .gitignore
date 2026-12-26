@@ -1,5 +1,9 @@
 # Node & tooling
-node_modules/
+# No trailing slash, so symlinked node_modules in worktrees are ignored too.
+node_modules
+
+# Agent worktrees
+.claude/worktrees/
 
 # macOS
 .DS_Store
@@ -84,7 +88,7 @@ build/Release
 .dataconnect
 
 # Cloud Functions deps
-functions/node_modules/
+functions/node_modules
 
 # build output (assembled at deploy)
 dist/

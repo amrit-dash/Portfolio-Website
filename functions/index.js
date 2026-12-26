@@ -1,5 +1,5 @@
 /* =====================================================
-   amrit.os — Cloud Functions (Gen 2, Node 20)
+   amrit.os — Cloud Functions (Gen 2, Node 24)
    -----------------------------------------------------
    Endpoints:
      GET  /warmup     — no-op to defeat cold starts (pinged by the boot splash)

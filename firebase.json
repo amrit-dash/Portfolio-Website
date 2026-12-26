@@ -46,7 +46,7 @@
   ],
   "functions": {
     "source": "functions",
-    "runtime": "nodejs20",
+    "runtime": "nodejs24",
     "predeploy": [
       "cp \"$PROJECT_DIR/public/shared-schema.js\" \"$RESOURCE_DIR/shared-schema.js\""
     ]
