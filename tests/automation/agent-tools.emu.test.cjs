@@ -359,6 +359,29 @@ test('addItem finds the link in any field, and says which shape links have', asy
   assert.match(JSON.stringify(ALL_TOOLS.find(({ name }) => name === 'addItem')), /links\?: \[\{label, href\}\]/);
 });
 
+test('a repository link with whitespace is found by both routes, wherever it is', async () => {
+  const link = (href) => ({ links: [{ label: 'Code', href }] });
+  const forms = [
+    link(`${REPO}/blob/main/My File.pdf`), link(`${REPO}#read me`), link(`${REPO}?q=a b`), link('https://github.com/oc\nto/de\tmo'), link('ht\ntps://github.com/octo/demo'),
+    link(`  ${REPO}\n`), link(`\u0000\u001f${REPO} `), link(`${REPO} `), link(`${REPO}%20`), link('https://me@github.com/octo/demo/100% done.pdf'),
+    link('github.com/octo/demo/blob/main/My File.pdf'), link('//github.com/octo/demo/My File.pdf'), link('git@github.com:octo/demo.git '),
+    { links: ['github.com/octo/demo/My File.pdf'] },
+    ...['url', 'link', 'repo', 'github', 'source'].map((field) => ({ [field]: 'github.com/octo/demo/My File.pdf' })),
+    { desc: `${REPO} is the code` }, { desc: `${REPO}, which is the code` }, { desc: `${REPO}. The code` }, { desc: `${REPO}\n\nThe code` }, { desc: ` //github.com/octo/demo is the code` },
+  ];
+  for (const form of forms) {
+    const label = JSON.stringify(form);
+    const item = JSON.stringify({ id: 'p9', title: 'Nine', ...form });
+    for (const name of ['review_items', 'github_repos']) await db.recursiveDelete(db.collection(name));
+    const adding = await turn();
+    const added = await adding.use('addItem', { collection: 'projects', item });
+    assert.deepEqual([added.ok, added.sentToReview, adding.session.dirty, await reviewIds()], [true, true, false, ['repo_42']], label);
+    const setting = await turn();
+    assert.equal((await setting.use('setContentPath', { path: 'projects.2', value: item })).error, 'github-project-needs-review', label);
+    assert.deepEqual([setting.session.dirty, setting.session.content.projects], [false, SITE], label);
+  }
+});
+
 test('texts that only mention a repository, pictures and pages of GitHub itself are no link', async () => {
   const { use, session } = await turn();
   const item = {

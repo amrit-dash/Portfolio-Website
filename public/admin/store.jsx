@@ -1103,7 +1103,7 @@ const Store = {
       if (path === '/agent' && Date.now() - sentAt > 60e3) {
         return {
           error: 'connection-lost',
-          message: 'The connection ended before the agent answered. It may still be working. If it finishes, its answer is in this chat after you reload the page. Wait a few minutes and reload before you ask again.',
+          message: 'The connection ended before the agent answered. It may still be working. If it finishes, its answer is in this chat after you reload the page. If it fails, nothing is stored, so copy your message first. Then wait a few minutes, reload and look before you ask again.',
         };
       }
       return {

@@ -744,7 +744,7 @@ test('a dropped agent request says what is known, by how long it took', async ()
   const late = await admin.Store.agentTurn({ message: 'go' });
   assert.equal(late.error, 'connection-lost');
   assert.match(late.message, /may still be working/);
-  assert.match(late.message, /reload/);
+  assert.match(late.message, /copy your message.*reload/i);
   assert.doesNotMatch(late.message, /deploy|reach/);
   assert.equal((await admin.Store.automation('runWorkflow')).error, 'unreachable'); // the other pages have their own words
   dropAfter(1e3);

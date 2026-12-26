@@ -71,30 +71,42 @@ const GITHUB_PAGES = new RegExp(`^(?:${[
   'solutions', 'sponsors', 'stars', 'topics', 'trending', 'users',
 ].join('|')})/`, 'i');
 
-const textsIn = (value) => {
-  if (typeof value === 'string') return [value];
-  return value && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : [];
-};
+// Fields that hold words. A text in any other field is taken for an address.
+const PROSE = /^(?:id|title|name|label|desc|description|text|summary|cat|type|tags|skills)$/;
 
-/* A github.com address as a browser would open it: without user name, last dot of the host,
-   percent-encoding and double slashes, all of which parseRepoUrl refuses. */
-function plainGithubAddress(text) {
-  const address = text.replace(/^git@github\.com:/i, 'github.com/').replace(/^\/\//, '');
+// -> [{ text, isProse }] for every text in `value`; one in a list belongs to the field of the list
+function textsIn(value, field = '') {
+  if (typeof value === 'string') return [{ text: value, isProse: PROSE.test(field) }];
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, one]) => textsIn(one, Array.isArray(value) ? field : key));
+}
+
+function decoded(text) {
   try {
-    const url = new URL(/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(address) ? address : `https://${address}`);
-    const host = url.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
-    return host === 'github.com' ? `https://github.com${decodeURIComponent(url.pathname).replace(/\/{2,}/g, '/')}` : null;
+    return decodeURIComponent(text);
   } catch {
-    return null;
+    return text;
   }
 }
 
-// -> 'owner/name' in lower case, or null. The whole text has to be an address: one that only
-// mentions a repository is no link.
-function repoAt(text) {
-  const address = text.trim();
-  if (!address || /\s/.test(address)) return null;
-  const name = parseRepoUrl(plainGithubAddress(address)) || parseRepoUrl(address);
+/* -> 'owner/name' in lower case, or null. Reads an address as a browser opens it: without
+   the user name, last dot of the host, percent-encoding and double slashes that parseRepoUrl
+   refuses, and without tabs and line breaks. Spaces may follow, as in the name of a file.
+   Words are only taken for an address when they start with a scheme or "//", or have no space. */
+function repoAt({ text, isProse }) {
+  const address = text.replace(/[\t\n\r]+/g, isProse ? ' ' : '').replace(/^[\0-\x20]+/, '').trim();
+  const hasScheme = /^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(address);
+  if (isProse && !hasScheme && !address.startsWith('//') && /\s/.test(address)) return null;
+  let url;
+  try {
+    url = new URL(hasScheme ? address : `https://${address.replace(/^git@github\.com:/i, 'github.com/').replace(/^\/\//, '')}`);
+  } catch {
+    return null;
+  }
+  if (url.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '') !== 'github.com') return null;
+  const path = url.pathname.split('/').filter(Boolean).slice(0, 2).map(decoded).join('/');
+  // Whatever comes after a space, and a comma or full stop before it, belongs to a sentence.
+  const name = parseRepoUrl(`https://github.com/${path.split(/\s/)[0].replace(/[.,;:!?)]+$/, '')}`);
   return name && !GITHUB_PAGES.test(name) ? name.toLowerCase() : null;
 }
 
