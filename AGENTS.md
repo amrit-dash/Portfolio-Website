@@ -2,7 +2,7 @@
 
 ## Cursor Cloud specific instructions
 
-This is the `amrit.os` portfolio — a retro-OS React shell served from `public/`, with a **Firebase backend** (Cloud Functions, Firestore, Storage, Auth). The UI is React 18 loaded from a CDN; JSX is transpiled in the browser by `@babel/standalone` during local dev. Production deploys run `npm run build` (esbuild) into `dist/site` and `dist/admin`. No test framework or linter is configured.
+This is the `amrit.os` portfolio — a retro-OS React shell served from `public/`, with a **Firebase backend** (Cloud Functions, Firestore, Storage, Auth). The UI is React 18 loaded from a CDN; JSX is transpiled in the browser by `@babel/standalone` during local dev. Production deploys run `npm run build` (esbuild) into `dist/site` and `dist/admin`. Cloud Functions run on **Node 24**. Automation tests use Node's built-in test runner (see [Tests](#tests)); no linter is configured.
 
 ### Running the dev server
 
@@ -37,7 +37,7 @@ flowchart TB
   P -->|onSnapshot content/published| FS
   P -->|POST /chat /track| FN
   A -->|read/write draft + config| FS
-  A -->|POST /agent /refine| FN
+  A -->|POST /agent /refine /automation| FN
   AG --> FN
   FN --> FS
   FN --> ST
@@ -60,17 +60,34 @@ flowchart TB
 - `data.jsx` — seed content + Firestore/localStorage hydration layer
 - `tweaks-panel.jsx` — shared host-editable Tweaks shell (dormant in production)
 - `app.jsx` — portfolio React app
-- `admin/` — admin modules (`store.jsx`, editors, `agent.jsx`, `agent-settings.jsx`, `refiner.jsx`, `bot.jsx`, `logs.jsx`) + `admin.css`
+- `admin/` — admin modules (`store.jsx`, editors, `agent.jsx`, `agent-settings.jsx`, `refiner.jsx`, `bot.jsx`, `logs.jsx`, `review.jsx` + `review-logic.js`, `workflows.jsx` + `workflows-logic.js`, `draft-merge.js`) + `admin.css`
 - `assets/` — images, icons, gallery shots, CVs (only referenced files live here)
 
 **Backend (`functions/`)**
-- `index.js` — HTTP endpoints (see below) + scheduled inbox triage
+- `index.js` — HTTP endpoints (see below) + scheduled inbox triage and hourly workflow run
 - `agent/loop.js` — provider-agnostic tool loop (canonical messages, sequential mutating tools, caps)
 - `agent/tools.js` — tool registry + executors
 - `agent/providers/` — native adapters (Gemini, Anthropic, OpenAI-compatible)
 - `agent/content-ops.js` — array-aware path set, blocklist, snapshot ring(10), undo
 - `agent/guards.js` — path blocklist, inbox injection guard, restricted tool sets
 - `agent/publish.js`, `agent/audit.js`, `agent/messages.js`, `agent/multimodal.js`, `agent/inbox-triage.js`
+
+**GitHub automation (`functions/automation/`)** — finds public repositories, drafts them as projects, puts them in Review. No Firebase imports: everything arrives through `automationDeps` in `index.js`.
+- `endpoint.js` — `/automation` action dispatch, error statuses, secret redaction
+- `error-label.js` — the only part of an unexpected error that may be logged
+- `accounts.js` — GitHub sign-in (device flow, no scopes), watched accounts, token storage + refresh
+- `github-client.js` — GitHub API + device-flow requests
+- `workflow-schema.js` — workflow steps, validation, due times (Asia/Kolkata), the two ready-made workflows
+- `workflow-store.js` — save/switch/delete workflows, run lease, run log (pruned after 90 days)
+- `runner.js` — one workflow run (≤10 new items) + the hourly job
+- `pipeline.js` — one repository in, one review item out
+- `repo-identity.js` — link parsing + duplicate matching
+- `ledger.js` — memory of every repository seen, claims against double drafting
+- `repo-images.js` — finds logo/screenshots, copies them to Storage `public/review/`, deletes them when an item is rejected or redrafted
+- `drafter.js` — model call without tools; repository text is wrapped as untrusted, the answer is validated, links are never taken from it
+- `project-changes.js` — what changed in the repository behind a project + the update it calls for
+- `proposal-fields.js` — checks the owner's edits to a review item
+- `review.js` — save, approve, reject, restore, undo; the only automation code that writes `content/draft`
 
 **Ops**
 - `firebase.json` — two hosting targets, functions, Firestore/Storage rules, emulators
@@ -92,10 +109,20 @@ flowchart TB
 | `POST /refine` | owner | Inline field refiner (no tools) |
 | `POST /models` | owner | Fetch provider model lists |
 | `POST /logs` | owner | Paginated app logs for admin Logs view |
+| `POST /automation` | owner | GitHub accounts, workflows + Review; `{ action, ... }` (see below) |
 | `POST /inboxPurge` | owner | Rules-only inbox junk cleanup |
 | `POST /inboxProcess` | owner | Purge + AI triage → `config/inboxRun` |
 | `POST /testModel`, `/testVision`, `/testCapabilities` | owner | Provider smoke + capability probes (vision, URL) |
 | `(scheduled) inboxWeekly` | — | Monday 03:00 IST auto-triage |
+| `(scheduled) automationHourly` | — | Every hour (IST): runs due workflows, prunes old runs + unfinished sign-ins |
+
+`/automation` actions:
+- Accounts: `githubConnectStart`, `githubConnectPoll`, `githubWatch`, `githubDisconnect`
+- Workflows: `prepareWorkflows`, `saveWorkflow`, `setWorkflowEnabled`, `deleteWorkflow`, `runWorkflow`
+- Drafting: `draftFromLink`, `draftAgain`
+- Review: `saveItem`, `approveItem`, `rejectItems`, `restoreItem`, `undoApproval`, `convertToNew`
+
+Workflows only fill Review. `approveItem` puts a project in `content/draft`; no action publishes.
 
 Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Functions read via Admin SDK — never returned to the browser.
 
@@ -117,7 +144,13 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 | `agent_chats/{chatId}/messages/{id}` | Canonical chat + tool turns |
 | `agent_snapshots/{chatId}/turns/{turnId}` | Pre-turn draft copies (ring 10, undo) |
 | `agent_audit/{id}` | Key-redacted turn audit |
-| `agent_daily/{date}` | Daily agent turn counter (server-only) |
+| `agent_daily/{date}` | Daily agent turn counter (server-only); workflow drafts count too |
+| `workflows/{id}` | Workflow settings, schedule, lease, last run (browser: owner read) |
+| `workflow_runs/{id}` | Run log, kept 90 days (browser: owner read) |
+| `review_items/{id}` | Project proposals: pending, approved, rejected (browser: owner read) |
+| `github_accounts/{login}` | Connected + watched accounts, no tokens (browser: owner read) |
+| `github_repos/{repoId}` | Ledger of repositories seen (browser: owner read) |
+| `server_secrets/{id}` | GitHub tokens + device codes (server-only, no browser access) |
 
 ### Agent architecture
 
@@ -130,7 +163,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Providers:** Gemini (default), Anthropic (native Messages API), OpenAI-compatible (OpenAI / OpenRouter / Mistral / Grok / Groq). Switching provider starts a fresh thread (foreign tool-call IDs must not replay).
 
-**Inbox mode:** Visitor text is delimiter-wrapped; `publish`, `undoLastChange`, and `generateImage` are omitted from the tool schema.
+**Inbox mode:** Visitor text is delimiter-wrapped; `publish`, `undoLastChange`, `generateImage`, and the workflow & Review tools are among those omitted from the tool schema.
 
 **Blocklisted paths** (any tool): `bot.providers*`, `bot.behavior*`, `config.llm*`, `config.agent*`.
 
@@ -149,7 +182,7 @@ Hybrid catalog: generic `readContent` / `setContentPath` for most edits; structu
 | `reorder` | yes | Reorder collection by id/index list |
 | `applyVibePreset` | yes | Apply cosmetic vibe preset |
 | `setProjectImage` | yes | Place thumb/gallery URL (no generation) |
-| `generateImage` | yes | Generate raster via Gemini/DALL·E → Storage → attach |
+| `generateImage` | yes | Generate raster via Gemini (`gemini-nano-banana-3`) or OpenAI (`gpt-image-2.6-flare`) → Storage → attach |
 | `setCv` | yes | Set CV PDF path (light/dark) |
 | `publish` | side effect | Ship draft → published; strips keys from public copy |
 | `undoLastChange` | side effect | Restore latest pre-turn snapshot |
@@ -217,7 +250,19 @@ Hybrid catalog: generic `readContent` / `setContentPath` for most edits; structu
 | `clearAnalytics` | Owner wipe (wraps `/clearStats`) |
 | `searchContent` | Text search across draft paths |
 
-**40 tools** total in `ALL_TOOLS` (includes `fetchUrl`). Tool results may include `links[]` admin deep links (rendered in Agent chat). Helpers: `functions/agent/admin-links.js`.
+#### Workflows & Review (implemented)
+
+| Tool | Notes |
+|---|---|
+| `listWorkflows` | Workflows (settings, on/off, next + last run) and connected GitHub accounts |
+| `createWorkflow` | New workflow; stays off until the owner switches it on |
+| `updateWorkflow` | Change a workflow; always switches it off |
+| `listReviewItems` | Review items: id, title, status, kind, flags |
+| `draftProjectFromRepo` | Draft a public GitHub repository into Review |
+
+The agent has no tool to switch a workflow on, approve, reject, or connect an account. `addItem` with a project that links to a GitHub repository drafts it into Review instead.
+
+**54 tools** total in `ALL_TOOLS` (includes `fetchUrl` and the custom-vibe, appearance and bot-context tools, which have no row above). Tool results may include `links[]` admin deep links (rendered in Agent chat). Helpers: `functions/agent/admin-links.js`.
 
 #### Removed (replaced)
 
@@ -236,6 +281,8 @@ Hash routes in `public/admin/app.jsx`:
 | `#analytics` | Analytics charts + activity |
 | `#hero`, `#about`, `#expertise`, `#work`, `#projects`, `#cards`, `#contact` | Content editors |
 | `#media`, `#appearance` | CV/media + cosmetics |
+| `#review` | Project proposals: edit, approve, reject, undo |
+| `#workflows` | GitHub accounts, paste a repository link, workflows + runs |
 | `#agent` | Agent chat + audit + undo |
 | `#bot` | AmritBot Q&A, providers, inbox review |
 | `#sync` | Sync & deploy status |
@@ -253,7 +300,19 @@ npm run deploy:backend   # functions + firestore:rules + storage (manual / workf
 
 Hosting CI (`deploy-site.yml` / `deploy-admin.yml`) deploys on push to `amrit-os` when matching paths change. Backend deploy requires broader IAM — kept manual via `deploy:backend` or the GitHub Actions workflow.
 
+GitHub sign-in needs `GITHUB_OAUTH_CLIENT_ID`, the client ID of a GitHub OAuth App with device flow enabled. It goes in `functions/.env` of the checkout that deploys. That file is git-ignored, so the GitHub Actions deploy does not have it.
+
 Local emulators: `firebase emulators:start` (Auth, Firestore, Functions, Storage, Hosting). Agent smoke: `node scripts/agent-smoke.cjs` with `AGENT_PROVIDER` / `AGENT_KEY` against the Firestore emulator.
+
+### Tests
+
+```bash
+npm run test:automation         # automation + admin logic, no services needed
+npm run test:automation:emu     # *.emu.test.cjs, incl. end to end; starts the Firestore emulator (port 8080, needs Java)
+npm run test:inbox-triage       # inbox triage normalization
+npm run test:capability-probes  # capability probe helpers
+npm run smoke                   # build + headless load of dist/site; this page talks to the live Firebase project
+```
 
 ### Notes
 
