@@ -168,7 +168,8 @@ function ReviewRepoChange({ lines }) {
       <ul className="review__repochange">
         {lines.map(({ field, label, before, after }) => (
           <li key={field}>
-            <b>{label}:</b> <ReviewLink href={before.href}>{before.text}</ReviewLink> → <ReviewLink href={after.href}>{after.text}</ReviewLink>
+            <b>{label}:</b> <span className="review__hidden">was </span><bdi><ReviewLink href={before.href}>{before.text}</ReviewLink></bdi>
+            {' '}<span aria-hidden="true">→</span> <span className="review__hidden">now </span><bdi><ReviewLink href={after.href}>{after.text}</ReviewLink></bdi>
           </li>
         ))}
       </ul>
@@ -264,7 +265,7 @@ function ReviewItem({ item, content, work, problem, actions, openForm }) {
         <p className="helptext">
           <ReviewLink href={item.repo.url}>{item.repo.fullName} ↗</ReviewLink>
           {' · '}{REVIEW_RELATIONSHIPS[item.relationship] || item.relationship}
-          {unsure.length > 0 && <> · <b className="review__unsure">Unsure: {L.list(unsure)}</b></>}
+          {unsure.length > 0 && <> · <b className="review__unsure">{L.unsureText(item)}</b></>}
         </p>
         {draftFailed && <ReviewNotice tone="warn">{draftFailed}</ReviewNotice>}
         {isUpdate && !live && <ReviewNotice tone="warn">The project this would update is not in your draft. {item.changeKey ? 'Reject this item.' : 'Make this a new project, or reject it.'}</ReviewNotice>}
@@ -296,7 +297,7 @@ function ReviewItem({ item, content, work, problem, actions, openForm }) {
           <ReviewNotice tone="warn" takeFocus actions={<>
             <Btn sm onClick={() => { setIsAsking(false); actions.draftAgain(item, form); }}>Replace and draft</Btn>
             <Btn sm kind="ghost" onClick={() => setIsAsking(false)}>Cancel</Btn>
-          </>}>This replaces the text, tags, links and images above, with your edits. It uses one AI call and can take a few minutes.</ReviewNotice>
+          </>}>{L.draftAgainText(item)}</ReviewNotice>
         ) : (
           <>
             <div className="review__actions">
@@ -431,12 +432,13 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
     }
   };
 
-  // After the server changed an item, its version replaces the form.
+  // After the server changed an item, its version replaces the form. -> that version
   const refresh = async (id, form) => {
     const item = await Store.fsLoadReviewItem(id);
-    if (!item || item.status !== 'pending') return;
+    if (!item || item.status !== 'pending') return undefined;
     form.version += 1;
     form.replace(item);
+    return item;
   };
 
   const actions = {
@@ -445,7 +447,7 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
       if (!saved.ok) return fail(item.id, { message: saved.message });
       const result = await changeDraft('approveItem', { id: item.id });
       if (result.error === 'changed-since') await refresh(item.id, form);
-      if (result.error) return fail(item.id, result);
+      if (result.error) return fail(item.id, { ...result, changeKey: item.changeKey });
       form.stop();
       say({ projectId: result.projectId, isUpdate: item.kind === 'update' });
     }),
@@ -467,9 +469,9 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
       const saved = await form.flush();
       if (!saved.ok) return fail(item.id, { message: saved.message });
       const result = await reviewCall('draftAgain', { id: item.id });
-      await refresh(item.id, form);
+      const latest = await refresh(item.id, form);
       if (result.outcome !== 'drafted') return fail(item.id, result.error ? result : { ...result, error: result.outcome });
-      fail(item.id, { message: 'Drafted again. Check the new text and images.', tone: 'ok' });
+      fail(item.id, L.draftedText(latest));
     }),
   };
 

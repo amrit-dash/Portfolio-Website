@@ -6121,6 +6121,10 @@ body::before {
    overflow-wrap: anywhere;
 }
 
+.review__repochange li {
+   position: relative;
+}
+
 .review__repochange li+li {
    margin-top: 6px;
 }
@@ -6265,6 +6269,7 @@ body::before {
    --danger: #b3261e;
 }
 
+.review__hidden,
 .workflows__hidden {
    position: absolute;
    width: 1px;

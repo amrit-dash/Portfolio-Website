@@ -527,11 +527,17 @@
 
   /* ---------- a pasted link ---------- */
 
+  // "owner/name" in lower case, or ''.
+  const repoNameIn = (url) => {
+    const [, name = ''] = /github\.com\/([^/\s]+\/[^/\s?#]+)/i.exec(url || '') || [];
+    return name.replace(/\.git$/i, '').toLowerCase();
+  };
+
   // What to do with the answer of draftFromLink:
-  //   { open, isNew }: that item of Review; { ask }: whether to draft it all the same;
+  //   { open, isNew, note? }: that item of Review, where `note` has to be read first; { ask }: whether to draft it all the same;
   //   { text, projectId? }: a sentence, with the project in the draft it is about.
-  // `itemStatus` is that of the item the answer names. `isForced`: it was asked before.
-  function linkOutcome(result, { itemStatus, isForced = false, draftProjects = [] } = {}) {
+  // `item` is what the answer names, `itemStatus` its status, `url` the pasted link. `isForced`: it was asked before.
+  function linkOutcome(result, { itemStatus, item, url, isForced = false, draftProjects = [] } = {}) {
     const { outcome, itemId, projectId, inProgress } = result;
     if (result.error) return { text: explain(result, 'link') };
     if (outcome === 'created') return { open: itemId, isNew: true };
@@ -543,7 +549,13 @@
         : { text: 'The project of this repository is out of your draft but still on your live site. Publish your draft first, then paste the link again.' };
     }
     if (inProgress) return { text: 'This repository is being drafted already. Look in Review in a minute.' };
-    if (outcome === 'known' && itemStatus === 'pending') return { open: itemId, isNew: false };
+    if (outcome === 'known' && itemStatus === 'pending') {
+      const title = item && item.kind === 'update' && repoNameIn(url) !== item.repo.fullName.toLowerCase() && (item.current || item.proposal).title;
+      return {
+        open: itemId, isNew: false,
+        ...(title ? { note: `Nothing was drafted. This repository probably belongs to "${title}", and an update of that project waits in Review. Decide on that one, then paste the link again.` } : {}),
+      };
+    }
     // An item that could not be read may be any of these.
     const isUnclear = outcome === 'known' && itemId && !itemStatus;
     if (isForced || isUnclear) return { text: 'Nothing was drafted, because this repository is in Review or on your site already.' };

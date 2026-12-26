@@ -230,9 +230,9 @@ function WorkflowsLink({ content, go, canLeave }) {
     isBusy.current = false;
     if (!isHere.current) return; // the owner went on; the item is in Review
     setIsDrafting(false);
-    const next = L.linkOutcome(result, { isForced, itemStatus: item ? item.status : undefined, draftProjects: content.projects || [] });
-    if (next.open) setUrl('');
-    if (next.open && canLeave()) go('review', next.open); else setAnswer(next);
+    const next = L.linkOutcome(result, { isForced, url, item, itemStatus: item ? item.status : undefined, draftProjects: content.projects || [] });
+    if (next.open && !next.note) setUrl('');
+    if (next.open && !next.note && canLeave()) go('review', next.open); else setAnswer(next);
   };
   const close = () => setAnswer(null);
   // The project may have left the draft since the answer came.
@@ -254,7 +254,7 @@ function WorkflowsLink({ content, go, canLeave }) {
       {isDrafting && <ReviewBusy>Reading the repository and drafting. This can take about 4 minutes. You can leave this page: the project then waits in Review.</ReviewBusy>}
       {answer && answer.open && (
         <ReviewNotice takeFocus onClose={close} actions={<Btn sm onClick={() => go('review', answer.open)}>Open it</Btn>}>
-          {answer.isNew ? 'The project is drafted and waits in Review.' : 'This repository is in Review already.'}
+          {answer.note || (answer.isNew ? 'The project is drafted and waits in Review.' : 'This repository is in Review already.')}
         </ReviewNotice>
       )}
       {answer && answer.ask && (

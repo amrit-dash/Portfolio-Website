@@ -709,6 +709,19 @@ test('where the answer to a pasted link leads', () => {
   assert.match(outcome({ error: 'unreachable' }).text, /Review/);
 });
 
+test('a pasted link can lead to an update that came from another repository', () => {
+  const waiting = { kind: 'update', status: 'pending', repo: { fullName: 'octo/Quiz' }, current: { title: 'Quiz Maker' }, proposal: { title: 'Edited' } };
+  const outcome = (url, item = waiting) => L.linkOutcome({ outcome: 'known', itemId: 'repo_1_0123456789ab_2' }, { itemStatus: item.status, item, url });
+  assert.deepEqual(outcome('https://github.com/octo/quiz-app'), {
+    open: 'repo_1_0123456789ab_2', isNew: false,
+    note: 'Nothing was drafted. This repository probably belongs to "Quiz Maker", and an update of that project waits in Review. Decide on that one, then paste the link again.',
+  });
+  for (const url of ['https://github.com/octo/quiz', 'github.com/Octo/Quiz.git', 'https://www.github.com/octo/quiz/tree/main?x#y', 'http://github.com/octo/quiz/']) {
+    assert.equal(outcome(url).note, undefined, url);
+  }
+  assert.equal(outcome('https://github.com/octo/renamed', { ...waiting, kind: 'new' }).note, undefined, 'its own item, under an earlier name');
+});
+
 /* ---------- messages ---------- */
 
 test('messages are plain, and those with an unknown code are not shown', () => {

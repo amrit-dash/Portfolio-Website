@@ -207,6 +207,36 @@
       : 'The AI could not draft this one. The text comes from GitHub. Edit it here, or choose Draft again.';
   }
 
+  // The fields to check, or ''. With a change, a field can be named although it is as before:
+  // then the AI's text for it could not be used, or the AI left it and was not sure.
+  function unsureText({ unsure, changeKey, current, proposal }) {
+    const fields = unsure || [];
+    if (!fields.length) return '';
+    if (!changeKey) return `Unsure: ${list(fields)}`;
+    const isKept = (field) => !!current && isSameShown(proposal[field], current[field]);
+    return `Check: ${fields.map((field) => list([field]) + (isKept(field) ? ' (not changed)' : '')).join(', ')}`;
+  }
+
+  // What "Draft again" does, before the owner confirms it. A change is drafted from the
+  // project as it is in the draft, without pictures from the repository.
+  function draftAgainText({ changeKey, relationship }) {
+    const what = changeKey
+      ? `This suggests a description, tags and links again. Your edits above are lost${relationship === 'owner' ? '' : ', except your role'}.`
+      : 'This replaces the text, tags, links and images above, with your edits.';
+    return `${what} It uses one AI call and can take a few minutes.`;
+  }
+
+  // What to say after "Draft again". `item` is undefined when it could not be read.
+  function draftedText(item) {
+    if (!item) return { message: 'Drafted again. Check this item.', tone: 'ok' };
+    const { changeKey, acceptFields } = item;
+    if (draftFailedText(item)) {
+      return { message: changeKey ? 'The AI could not suggest new text this time.' : 'The AI could not draft this one again. Check the text and images.', tone: 'warn' };
+    }
+    if (!changeKey) return { message: 'Drafted again. Check the new text and images.', tone: 'ok' };
+    return { message: `Drafted again. ${(acceptFields || []).length ? 'Check the suggested changes.' : 'The AI suggests no changes.'}`, tone: 'ok' };
+  }
+
   // The fields an update would change. `hasMoved`: edited on the site since it was drafted.
   function updateRows({ values, live, current }) {
     return FIELDS
@@ -249,7 +279,7 @@
   const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const SENTENCES = {
     'changed-since': ({ fields = [] }) => `The project was edited after this was proposed: ${list(fields)}. What you see under "Now" is up to date again. Check it, then approve.`,
-    'target-missing': () => 'The project this would update is not in your draft any more. Make this a new project, or reject it.',
+    'target-missing': ({ changeKey }) => `The project this would update is not in your draft any more. ${changeKey ? 'Reject this item.' : 'Make this a new project, or reject it.'}`,
     'already-project': () => 'This repository is on the site already. Edit it under Projects, or reject this item.',
     'draft-missing': () => 'There is no saved draft of your site. Reload this page to save one, then try again.',
     'github-unavailable': () => 'GitHub did not answer, so nothing was changed. Try again in a few minutes.',
@@ -293,7 +323,7 @@
   }
 
   const api = {
-    LABELS, FIELDS, list, isBlank, isHttpLink, badLinks, createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, updateRows, approveBlocker, countOtherChanges, explain, describeUndo,
+    LABELS, FIELDS, list, isBlank, isHttpLink, badLinks, createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, approveBlocker, countOtherChanges, explain, describeUndo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.REVIEW_LOGIC = api;

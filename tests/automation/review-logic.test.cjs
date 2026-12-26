@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, updateRows, approveBlocker, countOtherChanges, explain, describeUndo, isHttpLink,
+  createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, approveBlocker, countOtherChanges, explain, describeUndo, isHttpLink,
 } = require('../../public/admin/review-logic');
 
 const LINK = { label: 'GitHub', href: 'https://github.com/octo/demo' };
@@ -271,4 +271,39 @@ test('the notice for a failed draft says where the text comes from', () => {
   assert.equal(draftFailedText(item(failed)), usual);
   assert.equal(draftFailedText(item({ kind: 'update', ...failed })), usual);
   for (const flags of [undefined, [], ['needs-images']]) assert.equal(draftFailedText(changed([], {}, {}, { flags })), '');
+});
+
+test('a project that is gone: only a probable match can become a new project', () => {
+  const start = 'The project this would update is not in your draft any more. ';
+  assert.equal(explain({ error: 'target-missing', changeKey: null }), `${start}Make this a new project, or reject it.`);
+  assert.equal(explain({ error: 'target-missing', changeKey: '0123456789ab' }), `${start}Reject this item.`);
+});
+
+test('fields to check: a change does not call a text unsure that nobody changed', () => {
+  assert.equal(unsureText(item({ unsure: ['cat', 'desc'] })), 'Unsure: category, description');
+  assert.equal(unsureText(item({ unsure: [] })), '');
+  assert.equal(unsureText(item()), '');
+  const kept = { unsure: ['desc', 'tags'], current: { ...PROPOSAL, tags: ['Old'] } };
+  assert.equal(unsureText(changed(['homepage'], {}, {}, kept)), 'Check: description (not changed), tags');
+  assert.equal(unsureText(changed(['homepage'], {}, {}, { ...kept, current: null })), 'Check: description, tags');
+});
+
+test('drafting again says what is lost', () => {
+  const usual = 'This replaces the text, tags, links and images above, with your edits. It uses one AI call and can take a few minutes.';
+  assert.equal(draftAgainText(item()), usual);
+  assert.equal(draftAgainText(item({ kind: 'update' })), usual);
+  const ofChange = (relationship) => draftAgainText(changed(['homepage'], {}, {}, { relationship }));
+  assert.equal(ofChange('collaborator'), 'This suggests a description, tags and links again. Your edits above are lost, except your role. It uses one AI call and can take a few minutes.');
+  assert.equal(ofChange('owner'), 'This suggests a description, tags and links again. Your edits above are lost. It uses one AI call and can take a few minutes.');
+});
+
+test('after drafting again, new text is only claimed when there is some', () => {
+  const failed = { flags: ['draft-failed'] };
+  assert.deepEqual(draftedText(item()), { message: 'Drafted again. Check the new text and images.', tone: 'ok' });
+  assert.deepEqual(draftedText(item(failed)), { message: 'The AI could not draft this one again. Check the text and images.', tone: 'warn' });
+  const ofChange = (over) => draftedText(changed(['homepage'], {}, {}, over));
+  assert.deepEqual(ofChange({ acceptFields: ['desc'] }), { message: 'Drafted again. Check the suggested changes.', tone: 'ok' });
+  assert.deepEqual(ofChange({ acceptFields: [] }), { message: 'Drafted again. The AI suggests no changes.', tone: 'ok' });
+  assert.deepEqual(ofChange({ acceptFields: ['links'], ...failed }), { message: 'The AI could not suggest new text this time.', tone: 'warn' });
+  assert.deepEqual(draftedText(undefined), { message: 'Drafted again. Check this item.', tone: 'ok' }); // it could not be read
 });
