@@ -36,9 +36,10 @@ function logError(deps, what, error) {
 //   'signed-out'      needs a new sign-in
 //   'refused'         GitHub refuses it although the sign-in was renewed
 //   'not-configured'  cannot be renewed without the right client ID
+//   'not-renewed'     GitHub did not renew it, without saying that it has ended
 //   'limited', 'unreadable'  its repositories could not all be listed
 
-const UNUSABLE = ['missing', 'signed-out', 'refused', 'not-configured'];
+const UNUSABLE = ['missing', 'signed-out', 'refused', 'not-configured', 'not-renewed'];
 
 async function chosenAccounts({ deps }, wanted) {
   const { docs } = await deps.db.collection('github_accounts').get();
@@ -65,6 +66,7 @@ async function withClient(run, account, work) {
       account.client = account.client || await accounts.clientFor(account.id, { refused });
     } catch (error) {
       if (hasCode(error, 'github-not-found')) account.problem = 'missing'; // disconnected meanwhile
+      if (hasCode(error, 'github-unavailable')) account.problem = 'not-renewed';
       throw error;
     }
     return work(account.client);
@@ -323,6 +325,7 @@ function summarise(run) {
     named('signed-out', (names, one) => `${names} ${one ? 'needs' : 'need'} a new sign-in`),
     named('refused', (names) => `GitHub did not accept the sign-in of ${names}`),
     named('not-configured', (names) => `the sign-in of ${names} cannot be renewed, because the GitHub app is not set up correctly`),
+    named('not-renewed', (names) => `the sign-in of ${names} could not be renewed`),
     named('missing', (names, one) => `${names} ${one ? 'is' : 'are'} not connected`),
     run.isLimited ? null : named('limited', (names) => `GitHub is limiting requests for ${names}`),
     named('unreadable', (names) => `the repositories of ${names} could not be read`),
@@ -339,7 +342,7 @@ function accountsStop({ chosen }) {
   const has = (problem) => chosen.some((account) => account.problem === problem);
   if (has('signed-out') || has('refused')) return 'auth';
   if (has('limited')) return 'rate-limit';
-  return has('unreadable') ? 'github' : null;
+  return has('unreadable') || has('not-renewed') ? 'github' : null;
 }
 
 // Runs one workflow now. `began` is when the function call started, if that was earlier.

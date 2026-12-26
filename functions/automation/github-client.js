@@ -284,6 +284,8 @@ async function refreshToken({ fetchImpl, clientId, refreshToken: current }) {
   if (error === 'bad_refresh_token') {
     throw githubError('github-auth', 'The GitHub sign-in has ended. Sign in again.');
   }
+  // Not "not found", which callers take for an account or repository that does not exist.
+  if (res.status === 404) throw githubError('github-unavailable', 'GitHub did not renew the sign-in.', { status: 404 });
   throwForStatus(res);
   return toTokens(res.data);
 }

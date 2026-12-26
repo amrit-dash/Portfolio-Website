@@ -498,13 +498,45 @@ test('a refused token is renewed before the account is given up', async () => {
   const none = { ok: false, found: 0, known: 0, created: 0, failed: 0, left: 0 };
   assert.deepEqual((await start(renewed('TOKEN-octo-2')))[0], { ok: true, found: 1, known: 0, created: 1, failed: 0, left: 0, stoppedBy: null });
   assert.deepEqual(await start(() => answer(503)), [
-    { ...none, stoppedBy: 'github' }, 'Nothing was added to Review; the repositories of octo could not be read.', 'ok', 'R1']);
+    { ...none, stoppedBy: 'github' }, 'Nothing was added to Review; the sign-in of octo could not be renewed.', 'ok', 'R1']);
   assert.deepEqual(await start(() => Response.json({ error: 'bad_refresh_token' })), [
     { ...none, stoppedBy: 'auth' }, 'Nothing was added to Review; octo needs a new sign-in.', 'reconnect', undefined]);
   // GitHub renewed it, so a refusal of the new token says nothing about the sign-in.
   world.refused.add('TOKEN-octo-3');
   assert.deepEqual(await start(renewed('TOKEN-octo-3')), [
     { ...none, stoppedBy: 'auth' }, 'Nothing was added to Review; GitHub did not accept the sign-in of octo.', 'ok', 'R2']);
+});
+
+test('a sign-in that cannot be renewed is asked for once, and the rest of the run does without it', async () => {
+  const start = async (renew, withOcto) => {
+    for (const name of ['review_items', 'github_repos', 'github_accounts']) await db.recursiveDelete(db.collection(name));
+    world.asked = [];
+    await account('bea');
+    await secret('bea', { refreshToken: 'R1', expiresAt: new Date(clock + 8 * HOUR) });
+    if (withOcto) await account('octo');
+    await workflow();
+    const odd = [1, 3, 5, 7, 9].map((n) => raw(n));
+    world.lists = { bea: { owner: odd }, octo: { owner: [2, 4].map((n) => raw(n)), collaborator: [raw(9)] } };
+    world.renew = renew;
+    // Refused as soon as the drafting starts.
+    world.status = ({ path, token }) => (token === 'TOKEN-bea' && path.startsWith('/repos/') ? answer(401) : null);
+    const result = await run();
+    assert.equal(askedFor(/access_token/).length, 1);
+    assert.deepEqual([(await read('github_accounts/bea')).status, (await read('server_secrets/github_bea')).refreshToken], ['ok', 'R1']);
+    return [numbers(result), result.summary];
+  };
+  const why = 'the sign-in of bea could not be renewed.';
+  for (const [name, renew] of [
+    ['503', () => answer(503)], ['403', () => answer(403)], ['404', () => answer(404)], ['timeout', () => { throw new Error('timeout'); }],
+  ]) {
+    assert.deepEqual(await start(renew, true), [
+      { ok: false, found: 7, known: 0, created: 3, failed: 0, left: 4, stoppedBy: null },
+      `Added 3 repositories to Review; 4 are left for the next run; ${why}`], name);
+    assert.equal((await read('review_items/repo_9')).relationship, 'collaborator');
+    assert.deepEqual(await start(renew, false), [
+      { ok: false, found: 5, known: 0, created: 0, failed: 0, left: 5, stoppedBy: 'github' },
+      `Nothing was added to Review; 5 are left for the next run; ${why}`], name);
+  }
 });
 
 test('an account disconnected during the run is not blamed on its repositories', async () => {
