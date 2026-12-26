@@ -40,6 +40,7 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
     refreshLease: null,
   });
   const publicClient = () => createGithubClient({ fetchImpl });
+  const tokenOf = new WeakMap(); // client -> the token it uses
   const signInAgain = () => githubError('github-auth', 'This GitHub account needs to be signed in again.');
 
   async function withRetries(run, delays, retryable = () => true) {
@@ -220,14 +221,28 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
         // The next pass reads back whatever is stored now.
         await saveRefreshed(login, claim.refresh, tokens);
       } else {
-        return createGithubClient({ fetchImpl, token: claim.use });
+        const client = createGithubClient({ fetchImpl, token: claim.use });
+        tokenOf.set(client, claim.use);
+        return client;
       }
     }
     throw githubError('github-unavailable', 'The GitHub sign-in is still being refreshed. Try again shortly.');
   }
 
+  // For a caller whose client from clientFor GitHub refused, or who got none because the
+  // account has no token: asks for a new sign-in, unless there has been one since.
+  function requireSignIn(login, client = null) {
+    return db.runTransaction(async (tx) => {
+      const [accountSnap, secretSnap] = await tx.getAll(accountRef(login), secretRef(login));
+      if (!accountSnap.exists || accountSnap.data().kind !== 'signed-in') return;
+      if (secretSnap.exists && !(client && secretSnap.data().accessToken === tokenOf.get(client))) return;
+      tx.delete(secretRef(login));
+      tx.update(accountRef(login), { status: 'reconnect' });
+    });
+  }
+
   return {
-    connectStart, connectPoll, watchAccount, disconnect, clientFor, publicClient, cleanupDeviceSignIns,
+    connectStart, connectPoll, watchAccount, disconnect, clientFor, requireSignIn, publicClient, cleanupDeviceSignIns,
   };
 }
 

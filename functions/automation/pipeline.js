@@ -6,6 +6,7 @@ const { matchRepo, parseRepoUrl } = require('./repo-identity');
 const { collectImages, deleteImages } = require('./repo-images');
 const { draftProject, mergeLinks } = require('./drafter');
 const { createLedger } = require('./ledger');
+const { createAccounts } = require('./accounts');
 
 const UPDATE_FIELDS = ['desc', 'tags', 'links'];
 
@@ -280,19 +281,38 @@ async function processRepo(deps, {
   });
 }
 
+// Looks a repository up with a connected account, which GitHub allows far more requests
+// than an unsigned caller. Without one whose sign-in works, the request goes unsigned.
+// -> { repo|null, client }
+async function lookUpRepo(deps, fullName) {
+  const accounts = createAccounts(deps);
+  const { docs } = await deps.db.collection('github_accounts').get();
+  const isUsable = ({ kind, status }) => kind === 'signed-in' && status === 'ok';
+  for (const { id } of docs.filter((doc) => isUsable(doc.data()))) {
+    const client = await accounts.clientFor(id).catch(() => null);
+    if (!client) continue;
+    try {
+      return { client, repo: await client.getRepo(fullName) };
+    } catch (error) {
+      if (error.code !== 'github-auth') throw error;
+    }
+  }
+  const client = publicClient(deps);
+  return { client, repo: await client.getRepo(fullName) };
+}
+
 // Drafts the repository behind a pasted GitHub link. Results as for processRepo.
 async function draftFromLink(deps, { url, force = false }) {
   const fullName = parseRepoUrl(url);
   if (!fullName) throw githubError('github-not-found', 'That is not a link to a GitHub repository.');
-  const client = publicClient(deps);
-  const repo = await client.getRepo(fullName);
+  const { repo, client } = await lookUpRepo(deps, fullName);
   if (!repo) throw githubError('github-not-found', 'GitHub has no public repository at that link.');
   return processRepo(deps, { repo, relationship: 'link', force, client });
 }
 
 // Replaces the text and images of a pending or rejected item, which is then pending.
 // -> { outcome: 'drafted'|'already-project'|'cap', itemId, projectId }
-async function draftAgain(deps, { id, client = publicClient(deps), deadline }) {
+async function draftAgain(deps, { id, client: given, deadline }) {
   const itemRef = findItemRef(deps, id);
   const checkOpen = (item) => {
     if (!item) throw notFound();
@@ -301,7 +321,8 @@ async function draftAgain(deps, { id, client = publicClient(deps), deadline }) {
   const item = (await itemRef.get()).data();
   checkOpen(item);
   // GitHub gives a freed name to someone else, so the ID has to match too.
-  const repo = await client.getRepo(item.repo.fullName);
+  const { fullName } = item.repo;
+  const { repo, client } = given ? { repo: await given.getRepo(fullName), client: given } : await lookUpRepo(deps, fullName);
   if (!repo || repo.repoId !== item.repoId) {
     throw githubError('github-not-found', 'That repository is no longer public.');
   }

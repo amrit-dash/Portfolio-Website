@@ -1,11 +1,14 @@
 // Action dispatch for POST /automation. No Firebase imports: everything arrives
 // through `deps`, so tests can require this without credentials.
 
+const { labelOf } = require('./error-label');
+
 // name -> async (body, deps) => ({ status, body })
 const ACTIONS = {
   ...require('./accounts').actions,
   ...require('./pipeline').actions,
   ...require('./review').actions,
+  ...require('./runner').actions,
 };
 
 // Expected failures, told apart by `error.code`. Never 401 or 403: those would
@@ -30,6 +33,11 @@ const ERROR_STATUS = {
   'draft-missing': 409,
   'changed-since': 409,
   'edited-since': 409,
+  'workflow-not-found': 404,
+  'invalid-workflow': 400,
+  'workflow-limit': 409,
+  'workflow-is-template': 409,
+  'already-running': 409,
 };
 
 // Token shapes that could be quoted inside a thrown error message. Group 1, where
@@ -52,13 +60,6 @@ function redact(text) {
     .slice(0, 300);
 }
 
-// An unexpected message can quote repository text or a model's answer, so only the code or
-// class name is logged, and only when it looks like one.
-function labelOf(error) {
-  const { code, name } = error || {};
-  return [code, name].map((value) => String(value ?? '')).find((value) => /^[\w/-]{1,60}$/.test(value)) || 'unknown';
-}
-
 function createAutomationHandler(deps) {
   return async (body) => {
     const action = body && body.action;
@@ -72,7 +73,7 @@ function createAutomationHandler(deps) {
         const message = redact(e.message);
         deps.alog('WARNING', 'automation', { ok: false, action, summary: `${action} failed: ${message}` });
         const resetAt = e.resetAt ? { resetAt: e.resetAt.toISOString() } : {};
-        // `details` holds field names or a project ID, for the page to act on.
+        // `details` holds field names, a project ID or a list of errors, for the page to act on.
         return { status: ERROR_STATUS[e.code], body: { error: e.code, message, ...resetAt, ...e.details } };
       }
       deps.alog('ERROR', 'automation', { ok: false, action, summary: `${action} failed: ${labelOf(e)}` });

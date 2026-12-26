@@ -33,7 +33,7 @@ beforeEach(async () => {
     repos: { 'octo/demo': repo() }, readme: '![shot](shot.png)', files: [], asked: [], prompts: [], capCalls: 0, capOk: true,
     answer: async () => JSON.stringify(ANSWER), images: { [`${RAW}/shot.png`]: png(800, 500) }, saved: new Map(), deleted: [],
   };
-  for (const name of ['github_repos', 'review_items', 'content']) await db.recursiveDelete(db.collection(name));
+  for (const name of ['github_repos', 'review_items', 'content', 'github_accounts', 'server_secrets']) await db.recursiveDelete(db.collection(name));
   await site({ published: [{ id: 'style', title: 'Style Example', desc: 'STYLEMARK' }] });
 });
 

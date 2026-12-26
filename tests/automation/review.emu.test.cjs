@@ -27,7 +27,7 @@ beforeEach(async () => {
   clock = T0;
   logs = [];
   world = { github: {}, asked: [], deleted: [], deleteFails: false };
-  for (const name of ['github_repos', 'review_items', 'content']) await db.recursiveDelete(db.collection(name));
+  for (const name of ['github_repos', 'review_items', 'content', 'github_accounts', 'server_secrets']) await db.recursiveDelete(db.collection(name));
   await site({});
 });
 

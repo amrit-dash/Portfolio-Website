@@ -437,6 +437,7 @@ async function collectImages({
 }) {
   if (typeof itemId !== 'string' || !/^[\w-]+$/.test(itemId)) throw new Error('not a valid item ID');
   const max = Math.min(wanted, MAX_IMAGES);
+  if (max < 1) return { images: [], candidates: [] };
   const endsAt = Math.floor(deadline); // AbortSignal.timeout refuses fractions
   const { fullName, defaultBranch: ref } = repo;
   const repoName = fullName.split('/').pop();

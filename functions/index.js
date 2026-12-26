@@ -12,6 +12,7 @@
      POST /automation — owner-only; workflow and Review actions.
      POST /inboxPurge  — owner-only; rules-only junk/duplicate cleanup (no LLM).
      POST /inboxProcess — owner-only; purge + AI triage; persists to config/inboxRun.
+     (scheduled) automationHourly — every hour; runs the workflows that are due.
      (scheduled) inboxWeekly — Monday 03:00 IST auto-triage of new inbox questions.
 
    Secrets posture: the only secrets (LLM API keys) live in Firestore
@@ -629,8 +630,9 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: 300, memory: '512
 /* ===================================================== */
 const { createAutomationHandler } = require('./automation/endpoint');
 const { createGenerateDraft } = require('./automation/drafter');
+const { runDue } = require('./automation/runner');
 const { DEFAULT_BUCKET } = require('./agent/multimodal');
-const automation = createAutomationHandler({
+const automationDeps = {
   db,
   FieldValue,
   admin,
@@ -649,7 +651,8 @@ const automation = createAutomationHandler({
   alog,
   getSettings,
   getAgentConfig,
-});
+};
+const automation = createAutomationHandler(automationDeps);
 
 exports.automation = onRequest({ invoker: 'public', timeoutSeconds: 540, memory: '512MiB' }, async (req, res) => {
   cors(req, res);
@@ -659,6 +662,14 @@ exports.automation = onRequest({ invoker: 'public', timeoutSeconds: 540, memory:
   const { status, body } = await automation(req.body || {});
   return res.status(status).json(body);
 });
+
+// Runs the workflows that are due and cleans up after old ones.
+exports.automationHourly = onSchedule({
+  schedule: '0 * * * *',
+  timeZone: 'Asia/Kolkata',
+  timeoutSeconds: 540,
+  memory: '512MiB',
+}, () => runDue(automationDeps));
 
 /* ===================================================== */
 /*  /refine — owner-only inline field rewriter            */

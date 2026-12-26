@@ -1,0 +1,754 @@
+// Running workflows against the Firestore emulator, with a fake GitHub, model and clock.
+// Run: npm run test:automation:emu
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { createRequire } = require('node:module');
+const { runWorkflow, runDue } = require('../../functions/automation/runner');
+const { saveWorkflow } = require('../../functions/automation/workflow-store');
+const { TEMPLATES } = require('../../functions/automation/workflow-schema');
+const { createAutomationHandler } = require('../../functions/automation/endpoint');
+const { rawRepo } = require('./fake-github.cjs');
+
+const functionsRequire = createRequire(require.resolve('../../functions/index.js'));
+const { initializeApp, deleteApp } = functionsRequire('firebase-admin/app');
+const { getFirestore, FieldValue } = functionsRequire('firebase-admin/firestore');
+
+const T0 = new Date('2026-12-26T00:00:00Z').getTime(); // 05:30 in India
+const MIN = 60e3;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const COLLECTIONS = ['workflows', 'workflow_runs', 'review_items', 'github_repos', 'github_accounts', 'server_secrets', 'content'];
+
+let app, db, clock, logs, world;
+
+before(() => {
+  assert.ok(process.env.FIRESTORE_EMULATOR_HOST, 'run through npm run test:automation:emu');
+  app = initializeApp({ projectId: 'demo-amritos' }, 'runner-test');
+  db = getFirestore(app);
+});
+after(async () => { await deleteApp(app); });
+
+beforeEach(async () => {
+  clock = T0;
+  logs = [];
+  // lists: account -> affiliation (or 'public' for a watched one) -> raw repositories or a status
+  world = { lists: {}, commits: {}, repos: {}, refused: new Set(), asked: [], prompts: [], capLeft: 1000, onDraft: null, status: null, images: {} };
+  for (const name of COLLECTIONS) await db.recursiveDelete(db.collection(name));
+  await db.doc('content/draft').set({ content: { projects: [], expertise: [] } });
+});
+
+/* ---------- fakes and seeds ---------- */
+
+const answer = (status, headers = {}) => new Response('{}', { status, headers });
+const LIMITED = () => answer(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(T0 / 1000 + 3600) });
+
+async function fetchImpl(input, init = {}) {
+  const url = new URL(input);
+  const token = (new Headers(init.headers).get('authorization') || '').replace('Bearer ', '');
+  const call = { path: url.pathname, query: url.searchParams, token };
+  world.asked.push(call);
+  if (url.host !== 'api.github.com') {
+    const image = world.images[url.pathname];
+    return image ? new Response(image) : answer(404);
+  }
+  if (token && world.refused.has(token)) return answer(401);
+  const special = world.status && await world.status(call);
+  if (special) return special;
+  const [, root, owner, name, rest] = url.pathname.split('/');
+  if (root === 'user' || root === 'users') {
+    const list = root === 'user'
+      ? world.lists[token.replace(/^TOKEN-|-\d+$/g, '')][url.searchParams.get('affiliation')]
+      : world.lists[owner].public;
+    return typeof list === 'number' ? answer(list) : Response.json(list || []);
+  }
+  if (rest === 'commits') return Response.json((world.commits[`${owner}/${name}`] || []).includes(url.searchParams.get('author')) ? [{}] : []);
+  if (rest === 'languages') return Response.json({ CSS: 1 });
+  if (rest === 'git') return Response.json({ tree: world.tree || [] });
+  if (rest) return answer(404);
+  const found = world.repos[`${owner}/${name}`] || 404;
+  return typeof found === 'number' ? answer(found) : Response.json(found);
+}
+
+const bucket = { name: 'demo.appspot.com', file: () => ({ save: async () => {}, delete: async () => {} }) };
+
+const deps = (over = {}) => ({
+  db, FieldValue, bucket, fetchImpl, now: () => new Date(clock), alog: (...entry) => logs.push(entry),
+  checkCap: async () => { world.capLeft -= 1; return { ok: world.capLeft >= 0 }; },
+  generateDraft: async (prompt) => {
+    world.prompts.push(prompt);
+    if (world.onDraft) await world.onDraft(world.prompts.length);
+    return JSON.stringify({ title: `Title ${world.prompts.length}`, desc: 'MODELTEXT', cat: 'Web', type: '.app', tags: [], skills: [] });
+  },
+  ...over,
+});
+
+// Repository n; a higher number was pushed to more recently.
+const raw = (n, over = {}) => rawRepo({
+  id: n, full_name: `octo/r${n}`, name: `r${n}`, html_url: `https://github.com/octo/r${n}`, description: 'README WORDS',
+  pushed_at: new Date(T0 - 100 * DAY + n * HOUR).toISOString(), ...over,
+});
+const many = (count, from = 1) => Array.from({ length: count }, (_, i) => raw(from + i));
+
+async function account(login, kind = 'signed-in', over = {}) {
+  await db.doc(`github_accounts/${login}`).set({ login, avatarUrl: '', kind, status: 'ok', ...over });
+  if (kind === 'signed-in') await secret(login);
+}
+const secret = (login, over = {}) => db.doc(`server_secrets/github_${login}`).set({
+  kind: 'token', accessToken: `TOKEN-${login}`, refreshToken: null, expiresAt: null, refreshLease: null, ...over,
+});
+
+const steps = ({ find = {}, images = { maxCandidates: 8 }, guidance = '', type = 'github.findRepos' } = {}) => [
+  { type, params: find }, { type: 'filter.known', params: {} },
+  ...(images ? [{ type: 'images.collect', params: images }] : []),
+  { type: 'ai.draftProject', params: { guidance } }, { type: 'review.submit', params: {} },
+];
+const input = (settings, over = {}) => ({ name: 'Mine', enabled: false, schedule: { kind: 'daily', hour: 6 }, steps: steps(settings), ...over });
+// A stored workflow, as the page leaves it.
+async function workflow(settings, over = {}, id = 'wf') {
+  await db.doc(`workflows/${id}`).set({
+    ...input(settings), schedule: { kind: 'daily', hour: 6, weekday: null }, createdBy: 'owner', nextRunAt: null, leaseUntil: null, leaseId: null, lastRun: null, ...over,
+  });
+  return id;
+}
+
+const read = async (path) => (await db.doc(path).get()).data();
+const ids = async (name) => (await db.collection(name).get()).docs.map((doc) => doc.id).sort();
+const run = (id = 'wf', use = deps()) => runWorkflow(use, { id, trigger: 'manual' });
+const call = (action, body = {}, use = deps()) => createAutomationHandler(use)({ action, ...body });
+async function refuses(action, body, error, status) {
+  const res = await call(action, body);
+  assert.deepEqual([res.status, res.body.error], [status, error]);
+  assert.ok(res.body.message.length > 10);
+  return res.body;
+}
+const numbers = ({ ok, found, known, created, failed, left, stoppedBy }) => ({ ok, found, known, created, failed: failed.length, left, stoppedBy });
+const askedFor = (pattern) => world.asked.filter(({ path }) => pattern.test(path));
+
+/* ---------- finding and drafting ---------- */
+
+test('ten at most: twelve new repositories take two runs, newest first', async () => {
+  await account('octo');
+  await workflow({ guidance: 'GUIDEMARK' });
+  world.lists.octo = { owner: many(12) };
+  const { runId, ...first } = await run();
+  assert.deepEqual(first, {
+    workflowId: 'wf', trigger: 'manual', startedAt: new Date(T0), finishedAt: new Date(T0), ok: true, found: 12, known: 0, created: 10,
+    failed: [], left: 2, stoppedBy: 'limit',
+    summary: 'Added 10 repositories to Review, the most one run can add; 2 are left for the next run.',
+  });
+  assert.deepEqual(await ids('review_items'), [3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `repo_${n}`).sort());
+  const stored = await read(`workflow_runs/${runId}`);
+  assert.deepEqual({ ...stored, startedAt: 0, finishedAt: 0 }, { ...first, startedAt: 0, finishedAt: 0 });
+  const saved = await read('workflows/wf');
+  assert.deepEqual([saved.leaseUntil, saved.leaseId, saved.nextRunAt], [null, null, null]);
+  assert.deepEqual({ ...saved.lastRun, at: saved.lastRun.at.toMillis() }, { runId, at: T0, ok: true, summary: first.summary });
+  const item = await read('review_items/repo_12');
+  assert.deepEqual([item.relationship, item.workflowId, item.status], ['owner', 'wf', 'pending']);
+  assert.ok(world.prompts[0].systemPrompt.includes('GUIDEMARK'));
+
+  assert.deepEqual(numbers(await run()), { ok: true, found: 12, known: 10, created: 2, failed: 0, left: 0, stoppedBy: null });
+  const [asked, turns] = [world.prompts.length, world.capLeft];
+  const third = await run();
+  assert.deepEqual(numbers(third), { ok: true, found: 12, known: 12, created: 0, failed: 0, left: 0, stoppedBy: null });
+  assert.equal(third.summary, 'Nothing new to add to Review.');
+  // Known repositories cost neither the model nor a turn, nor a look at the repository.
+  assert.deepEqual([world.prompts.length, world.capLeft, askedFor(/readme/).length], [asked, turns, 12]);
+});
+
+test('rejected repositories and those on the site count as known', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(3) };
+  await db.doc('github_repos/1').set({ repoId: 1, names: ['octo/r1'], status: 'rejected', itemId: 'repo_1', baseline: null, decidedChangeKeys: [], updatedAt: new Date(T0) });
+  await db.doc('content/draft').set({ content: { expertise: [], projects: [{ id: 'p', title: 'P', links: [{ label: 'GitHub', href: 'https://github.com/octo/r2' }] }] } });
+  world.repos['octo/r2'] = raw(2);
+  assert.deepEqual(numbers(await run()), { ok: true, found: 3, known: 2, created: 1, failed: 0, left: 0, stoppedBy: null });
+  assert.equal(world.prompts.length, 1);
+});
+
+test('a repository being drafted elsewhere counts as known, not as failed', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(2) };
+  await db.doc('github_repos/2').set({ repoId: 2, claim: { id: 'x', until: new Date(T0 + MIN) } });
+  assert.deepEqual(numbers(await run()), { ok: true, found: 2, known: 1, created: 1, failed: 0, left: 0, stoppedBy: null });
+});
+
+test('one failing repository is listed, and the others are created', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: [...many(3), raw(4, { full_name: 'octo/../x' })] };
+  const result = await run('wf', deps({
+    generateDraft: deps().generateDraft,
+    checkCap: async () => { world.capLeft -= 1; if (world.capLeft === 998) throw new Error('README WORDS TOKEN-octo'); return { ok: true }; },
+  }));
+  assert.deepEqual(numbers(result), { ok: true, found: 4, known: 0, created: 2, failed: 2, left: 0, stoppedBy: null });
+  assert.deepEqual(result.failed.map(({ repo }) => repo), ['octo/../x', 'octo/r3']);
+  assert.ok(result.failed.every(({ message }) => /^[A-Z].*\.$/.test(message)));
+  assert.equal(result.summary, 'Added 2 repositories to Review; 2 could not be handled.');
+  assert.ok(!/README|TOKEN|MODELTEXT/.test(JSON.stringify([result, logs, await read(`workflow_runs/${result.runId}`)])));
+});
+
+test('settings narrow what is found', async () => {
+  await account('octo');
+  world.lists.octo = {
+    owner: [
+      raw(1, { fork: true }), raw(2, { archived: true }), raw(3, { name: 'My-Tool' }), raw(4, { topics: ['web'] }),
+      raw(5, { pushed_at: new Date(T0 - 5 * DAY).toISOString() }), raw(6, { pushed_at: null }), raw(7, { private: true }),
+    ],
+    collaborator: [raw(8)],
+  };
+  for (const [find, expected] of [
+    [{}, [3, 4, 5, 6, 8]],
+    [{ forks: true, archived: true, relationship: ['owner'] }, [1, 2, 3, 4, 5, 6]],
+    [{ nameContains: 'tOOl' }, [3]],
+    [{ topics: ['cli', 'web'] }, [4]],
+    [{ pushedWithinDays: 5 }, [5]],
+    [{ relationship: ['collaborator'] }, [8]],
+  ]) {
+    for (const name of ['review_items', 'github_repos']) await db.recursiveDelete(db.collection(name));
+    // rawRepo has the topic 'web'; only number 4 keeps it here.
+    for (const one of [...world.lists.octo.owner, ...world.lists.octo.collaborator]) if (one.id !== 4) one.topics = [];
+    await workflow({ find });
+    assert.equal((await run()).found, expected.length, JSON.stringify(find));
+    assert.deepEqual(await ids('review_items'), expected.map((n) => `repo_${n}`));
+  }
+});
+
+test('organisation repositories count only with own commits', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { organization_member: [raw(1), raw(2)] };
+  world.commits['octo/r1'] = ['octo'];
+  assert.deepEqual(numbers(await run()), { ok: true, found: 1, known: 0, created: 1, failed: 0, left: 0, stoppedBy: null });
+  assert.equal((await read('review_items/repo_1')).relationship, 'organization_member');
+});
+
+test('a repository found through two accounts is handled once, with the closest relationship', async () => {
+  await account('bea');
+  await account('octo');
+  await account('org', 'watched');
+  await workflow();
+  world.lists.octo = { owner: [raw(1)], collaborator: [raw(2)], organization_member: [raw(2), raw(3), raw(4)] };
+  world.lists.bea = { collaborator: [raw(1)], organization_member: [raw(2), raw(3)] };
+  world.lists.org = { public: [raw(3), raw(4), raw(5)] };
+  world.commits['octo/r3'] = ['octo'];
+  assert.deepEqual(numbers(await run()), { ok: true, found: 5, known: 0, created: 5, failed: 0, left: 0, stoppedBy: null });
+  const relationships = [];
+  for (const n of [1, 2, 3, 4, 5]) relationships.push((await read(`review_items/repo_${n}`)).relationship);
+  // Number 4 has no own commits, but its organisation is watched by name.
+  assert.deepEqual(relationships, ['owner', 'collaborator', 'organization_member', 'watched', 'watched']);
+  // Each was read with the client of the account it came through.
+  const tokenFor = (n) => askedFor(new RegExp(`/r${n}/readme$`)).map(({ token }) => token);
+  assert.deepEqual([1, 2, 3, 4, 5].map((n) => tokenFor(n)), [['TOKEN-octo'], ['TOKEN-octo'], ['TOKEN-octo'], [''], ['']]);
+});
+
+test('only the chosen accounts are used', async () => {
+  await account('octo');
+  await account('bea');
+  await workflow({ find: { accounts: ['bea', 'gone'] } });
+  world.lists.bea = { owner: [raw(1)] };
+  const result = await run();
+  assert.deepEqual(numbers(result), { ok: false, found: 1, known: 0, created: 1, failed: 0, left: 0, stoppedBy: null });
+  assert.equal(result.summary, 'Added 1 repository to Review; gone is not connected.');
+  assert.ok(world.asked.every(({ token }) => token !== 'TOKEN-octo'));
+});
+
+test('without images.collect no image is downloaded', async () => {
+  await account('octo');
+  world.lists.octo = { owner: [raw(1)] };
+  world.tree = [{ type: 'blob', path: 'logo.png', size: 9 }];
+  // Images stop at a deadline on the real clock.
+  const now = Date.now();
+  const use = deps({ now: () => new Date(now) });
+  await workflow({ images: null });
+  assert.equal((await run('wf', use)).created, 1);
+  assert.deepEqual([askedFor(/logo\.png/).length, askedFor(/git\/trees/).length], [0, 0]);
+  assert.deepEqual((await read('review_items/repo_1')).flags, ['needs-images']);
+  for (const name of ['review_items', 'github_repos']) await db.recursiveDelete(db.collection(name));
+  await workflow({ images: { maxCandidates: 1 } });
+  await run('wf', use);
+  assert.equal(askedFor(/logo\.png/).length, 1);
+  // One minute for the images, counted from when the repository was started.
+  for (const name of ['review_items', 'github_repos']) await db.recursiveDelete(db.collection(name));
+  await run('wf', deps({ now: () => new Date(now - 2 * MIN) }));
+  assert.equal(askedFor(/logo\.png/).length, 1);
+});
+
+/* ---------- stopping early ---------- */
+
+test('a rate limit keeps what was created and stops', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(5) };
+  world.status = ({ path }) => (path === '/repos/octo/r2/readme' ? LIMITED() : null);
+  const result = await run();
+  assert.deepEqual(numbers(result), { ok: false, found: 5, known: 0, created: 3, failed: 0, left: 2, stoppedBy: 'rate-limit' });
+  assert.equal(result.summary, 'Added 3 repositories to Review; GitHub is limiting requests; 2 are left for the next run.');
+  assert.equal((await read('github_accounts/octo')).status, 'ok');
+});
+
+test('a project link GitHub cannot confirm stops the run at once', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(4) };
+  await db.doc('content/draft').set({ content: { expertise: [], projects: [{ id: 'p', title: 'P', links: [{ label: 'GitHub', href: 'https://github.com/else/where' }] }] } });
+  world.repos['else/where'] = 503;
+  assert.deepEqual(numbers(await run()), { ok: false, found: 4, known: 0, created: 0, failed: 0, left: 4, stoppedBy: 'github' });
+  assert.equal(askedFor(/else\/where/).length, 1);
+  assert.deepEqual([world.prompts.length, (await read('github_accounts/octo')).status], [0, 'ok']);
+});
+
+test('the daily AI limit stops the run', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(3) };
+  world.capLeft = 1;
+  const result = await run();
+  assert.deepEqual(numbers(result), { ok: true, found: 3, known: 0, created: 1, failed: 0, left: 2, stoppedBy: 'cap' });
+  assert.equal(result.summary, 'Added 1 repository to Review; the daily AI limit was reached; 2 are left for the next run.');
+});
+
+test('no repository is started after 240 seconds', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(5) };
+  world.onDraft = (n) => { clock += n === 1 ? 239e3 : 1e3; };
+  assert.deepEqual(numbers(await run()), { ok: true, found: 5, known: 0, created: 2, failed: 0, left: 3, stoppedBy: 'time' });
+});
+
+test('a commit check GitHub refuses fails only that repository', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { organization_member: [raw(1), raw(2)] };
+  world.commits['octo/r1'] = ['octo'];
+  world.status = ({ path }) => (path === '/repos/octo/r2/commits' ? answer(500) : null);
+  assert.deepEqual(numbers(await run()), { ok: true, found: 2, known: 0, created: 1, failed: 1, left: 0, stoppedBy: null });
+});
+
+/* ---------- accounts ---------- */
+
+test('an account that needs a new sign-in does not stop the others', async () => {
+  await account('bea');
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: [raw(1)] };
+  world.refused.add('TOKEN-bea');
+  const result = await run();
+  assert.deepEqual(numbers(result), { ok: false, found: 1, known: 0, created: 1, failed: 0, left: 0, stoppedBy: null });
+  assert.equal(result.summary, 'Added 1 repository to Review; bea needs a new sign-in.');
+  assert.deepEqual([(await read('github_accounts/bea')).status, (await read('github_accounts/octo')).status], ['reconnect', 'ok']);
+  assert.equal(world.asked.filter(({ token }) => token === 'TOKEN-bea').length, 2);
+});
+
+test('a token renewed during the run is picked up', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(2) };
+  world.onDraft = async (n) => {
+    if (n > 1) return;
+    await secret('octo', { accessToken: 'TOKEN-octo-2' });
+    world.refused.add('TOKEN-octo');
+  };
+  assert.deepEqual(numbers(await run()), { ok: true, found: 2, known: 0, created: 2, failed: 0, left: 0, stoppedBy: null });
+  assert.equal((await read('github_accounts/octo')).status, 'ok');
+});
+
+test('a sign-in that ends during the run: another account takes over what it can', async () => {
+  await account('bea');
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(3) };
+  world.lists.bea = { collaborator: [raw(1)] };
+  world.onDraft = () => { world.refused.add('TOKEN-octo'); };
+  const result = await run();
+  assert.deepEqual(numbers(result), { ok: false, found: 3, known: 0, created: 2, failed: 0, left: 1, stoppedBy: null });
+  assert.equal((await read('review_items/repo_1')).relationship, 'collaborator');
+  assert.match(result.summary, /octo needs a new sign-in/);
+});
+
+test('without any usable account the run says why', async () => {
+  await workflow();
+  const none = await run();
+  assert.deepEqual(numbers(none), { ok: false, found: 0, known: 0, created: 0, failed: 0, left: 0, stoppedBy: null });
+  assert.equal(none.summary, 'No GitHub account is connected.');
+  await account('octo');
+  world.lists.octo = { owner: 503 };
+  const down = await run();
+  assert.deepEqual([down.ok, down.stoppedBy, down.summary], [false, 'github', 'Nothing was added to Review; the repositories of octo could not be read.']);
+  world.status = () => LIMITED();
+  assert.equal((await run()).stoppedBy, 'rate-limit');
+  assert.equal((await read('github_accounts/octo')).status, 'ok');
+  world.status = null;
+  world.refused.add('TOKEN-octo');
+  const auth = await run();
+  assert.deepEqual([auth.ok, auth.stoppedBy, auth.summary], [false, 'auth', 'Nothing was added to Review; octo needs a new sign-in.']);
+});
+
+test('one account that cannot be listed does not stop the others', async () => {
+  await account('bea');
+  await account('octo');
+  await workflow();
+  world.lists.bea = { owner: 500 };
+  world.lists.octo = { owner: [raw(1)] };
+  const result = await run();
+  assert.deepEqual(numbers(result), { ok: false, found: 1, known: 0, created: 1, failed: 0, left: 0, stoppedBy: null });
+  assert.equal(result.summary, 'Added 1 repository to Review; the repositories of bea could not be read.');
+});
+
+test('a new sign-in made meanwhile is not undone', async () => {
+  await account('octo');
+  await workflow();
+  let refusals = 0;
+  world.status = ({ token }) => {
+    if (token !== 'TOKEN-octo') return null;
+    refusals += 1;
+    // Signed in again after the run took its second client.
+    return refusals < 2 ? answer(401) : secret('octo', { accessToken: 'TOKEN-octo-9' }).then(() => answer(401));
+  };
+  await run();
+  assert.equal((await read('github_accounts/octo')).status, 'ok');
+  assert.equal((await read('server_secrets/github_octo')).accessToken, 'TOKEN-octo-9');
+});
+
+/* ---------- the lease ---------- */
+
+test('two runs at once: one runs, the other is told so', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: [raw(1)] };
+  let other;
+  world.onDraft = async () => { other = await call('runWorkflow', { id: 'wf' }); };
+  const mine = await call('runWorkflow', { id: 'wf' });
+  assert.deepEqual([mine.status, mine.body.created, mine.body.trigger], [200, 1, 'manual']);
+  assert.deepEqual([other.status, other.body.error], [409, 'already-running']);
+  assert.equal((await ids('workflow_runs')).length, 1);
+  // Started at the same moment: whoever gets the lease waits for GitHub until the other has its answer.
+  let release;
+  const answered = new Promise((resolve) => { release = resolve; });
+  world.status = ({ path }) => (path === '/user/repos' ? answered : null);
+  const both = [1, 2].map(() => call('runWorkflow', { id: 'wf' }));
+  assert.equal((await Promise.race(both)).status, 409);
+  release(null);
+  assert.deepEqual((await Promise.all(both)).map(({ status }) => status).sort(), [200, 409]);
+});
+
+test('an abandoned lease is taken over after 15 minutes, and the old run changes nothing', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: [raw(1)] };
+  let newer;
+  world.onDraft = async () => {
+    world.onDraft = null;
+    clock += 15 * MIN - 1;
+    await refuses('runWorkflow', { id: 'wf' }, 'already-running', 409);
+    clock += 1;
+    // The newer run is still going when the old one ends.
+    await db.doc('workflows/wf').update({ leaseId: 'newer', leaseUntil: new Date(clock + 15 * MIN), lastRun: { runId: 'newer' } });
+    newer = await read('workflows/wf');
+  };
+  const old = await run();
+  assert.equal(old.created, 1);
+  assert.deepEqual(await read('workflows/wf'), newer);
+  assert.equal((await read(`workflow_runs/${old.runId}`)).created, 1);
+  clock += 15 * MIN;
+  assert.equal((await run()).known, 1);
+});
+
+test('a run in progress is visible, and editing the workflow meanwhile is kept', async () => {
+  await account('octo');
+  await workflow({}, { enabled: true, nextRunAt: new Date(T0 - HOUR) });
+  world.lists.octo = { owner: [raw(1)] };
+  world.onDraft = async () => {
+    const [runId] = await ids('workflow_runs');
+    const going = await read(`workflow_runs/${runId}`);
+    assert.deepEqual([going.finishedAt, going.ok, going.workflowId, going.trigger], [null, null, 'wf', 'manual']);
+    const held = await read('workflows/wf');
+    assert.equal(held.leaseUntil.toMillis(), T0 + 15 * MIN);
+    // Set at the start, so a crash does not bring the same run back every hour.
+    assert.equal(held.nextRunAt.toMillis(), T0 + 30 * MIN);
+    await refuses('deleteWorkflow', { id: 'wf' }, 'already-running', 409);
+    const saved = await call('saveWorkflow', { id: 'wf', workflow: input({}, { name: 'Renamed' }) });
+    assert.equal(saved.status, 200);
+    assert.equal((await read('workflows/wf')).leaseId, held.leaseId);
+  };
+  await run();
+  const after = await read('workflows/wf');
+  assert.deepEqual([after.name, after.leaseId, after.lastRun.ok, after.enabled, after.nextRunAt], ['Renamed', null, true, false, null]);
+});
+
+/* ---------- runs that cannot start ---------- */
+
+test('an invalid stored workflow gives a failed run', async () => {
+  await account('octo');
+  const id = await workflow({}, { steps: [{ type: 'content.publish' }], enabled: true, nextRunAt: new Date(T0) });
+  const result = await run(id);
+  assert.deepEqual(numbers(result), { ok: false, found: 0, known: 0, created: 0, failed: 0, left: 0, stoppedBy: null });
+  assert.equal(result.summary, 'The settings of this workflow are not valid. Open it, correct it and save it again.');
+  assert.equal(world.asked.length, 0);
+  assert.ok((await read(`workflows/${id}`)).nextRunAt.toMillis() > T0);
+});
+
+test('project changes are not available yet', async () => {
+  await account('octo');
+  await call('prepareWorkflows');
+  const res = await call('runWorkflow', { id: 'keep-projects-current' });
+  assert.deepEqual([res.status, res.body.ok, res.body.summary], [200, false, 'This kind of workflow is not available yet.']);
+  assert.equal((await read('workflows/keep-projects-current')).lastRun.ok, false);
+});
+
+test('an unexpected error ends the run, with no detail', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: [raw(1)] };
+  const broken = { ...deps(), db: new Proxy(db, { get: (target, key) => {
+    if (key === 'collection') return (name) => { if (name === 'github_accounts') throw new TypeError('README WORDS'); return target.collection(name); };
+    const value = target[key];
+    return typeof value === 'function' ? value.bind(target) : value;
+  } }) };
+  const result = await run('wf', broken);
+  assert.deepEqual([result.ok, result.summary], [false, 'Something went wrong, so this run ended early.']);
+  assert.ok(logs.some(([level, , { summary }]) => level === 'ERROR' && summary.includes('TypeError')));
+  assert.ok(!JSON.stringify([result, logs]).includes('README'));
+  assert.equal((await read('workflows/wf')).leaseUntil, null);
+});
+
+/* ---------- the schedule ---------- */
+
+const due = (over = {}) => ({ enabled: true, nextRunAt: new Date(T0), ...over });
+
+test('only enabled workflows that are due run on schedule', async () => {
+  await account('octo');
+  world.lists.octo = { owner: [raw(1)] };
+  await workflow({}, due(), 'due');
+  await workflow({}, due({ enabled: false }), 'off');
+  await workflow({}, due({ nextRunAt: new Date(T0 + 1) }), 'later');
+  await runDue(deps());
+  const runs = (await db.collection('workflow_runs').get()).docs.map((doc) => doc.data());
+  assert.deepEqual(runs.map(({ workflowId, trigger, created }) => [workflowId, trigger, created]), [['due', 'schedule', 1]]);
+  assert.equal((await read('workflows/due')).nextRunAt.toMillis(), T0 + 30 * MIN);
+  assert.equal((await run('off')).ok, true);
+  assert.equal((await read('workflows/off')).nextRunAt, null);
+  // Nothing is due any more.
+  await runDue(deps());
+  assert.equal((await ids('workflow_runs')).length, 2);
+});
+
+test('the next run moves forward when a run fails', async () => {
+  await workflow({}, due());
+  await runDue(deps());
+  const { nextRunAt, lastRun } = await read('workflows/wf');
+  assert.deepEqual([nextRunAt.toMillis(), lastRun.ok], [T0 + 30 * MIN, false]);
+});
+
+test('a broken workflow does not stop the others, nor come back every hour', async () => {
+  await account('octo');
+  world.lists.octo = { owner: [raw(1)] };
+  await workflow({}, due({ schedule: { kind: 'hourly' }, nextRunAt: new Date(T0 - 2) }), 'a-schedule');
+  await workflow({}, due({ nextRunAt: 'soon' }), 'b-date');
+  await workflow({}, due({ steps: null, nextRunAt: new Date(T0 - 1) }), 'c-steps');
+  await workflow({}, due(), 'd-good');
+  await db.doc('workflows/e-empty').set({ enabled: true });
+  await runDue(deps());
+  const state = {};
+  for (const id of ['a-schedule', 'b-date', 'c-steps', 'd-good', 'e-empty']) {
+    const { nextRunAt, lastRun } = await read(`workflows/${id}`);
+    assert.ok(nextRunAt.toMillis() > T0 && nextRunAt.toMillis() <= T0 + DAY, id);
+    state[id] = lastRun.ok;
+  }
+  assert.deepEqual(state, { 'a-schedule': false, 'b-date': true, 'c-steps': false, 'd-good': true, 'e-empty': false });
+});
+
+test('an error thrown by one workflow does not stop the next', async () => {
+  await account('octo');
+  world.lists.octo = { owner: [raw(1)] };
+  await workflow({}, due({ nextRunAt: new Date(T0 - 1) }), 'first');
+  await workflow({}, due(), 'second');
+  let failures = 0;
+  const flaky = new Proxy(db, { get: (target, key) => {
+    if (key === 'runTransaction') return (work) => { failures += 1; if (failures === 1) throw new Error('README WORDS'); return target.runTransaction(work); };
+    const value = target[key];
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  await call('prepareWorkflows');
+  await runDue({ ...deps(), db: flaky });
+  assert.deepEqual([(await read('workflows/first')).lastRun, (await read('workflows/second')).lastRun.ok], [null, true]);
+  assert.ok(logs.some(([level]) => level === 'ERROR') && !JSON.stringify(logs).includes('README'));
+});
+
+test('one after another within one function call: none starts after 240 seconds', async () => {
+  await account('octo');
+  world.lists.octo = { owner: many(3) };
+  for (const [i, id] of ['a', 'b', 'c'].entries()) await workflow({}, due({ nextRunAt: new Date(T0 - 10 + i) }), id);
+  world.onDraft = () => { clock += 100e3; };
+  // a: drafts at 0, 100 and 200 seconds. Time is up at 300.
+  await runDue(deps());
+  assert.equal((await read('workflows/a')).lastRun.ok, true);
+  for (const id of ['b', 'c']) {
+    const left = await read(`workflows/${id}`);
+    assert.ok(left.lastRun === null && left.nextRunAt.toMillis() < T0, id);
+  }
+  // The 240 seconds are shared, so a later workflow stops when they are over.
+  world.lists.octo.owner.push(...many(3, 4));
+  await workflow({ find: { nameContains: 'r4' } }, due({ nextRunAt: new Date(T0 - 10) }), 'a');
+  await db.doc('workflows/c').update({ enabled: false });
+  await runDue(deps());
+  const { lastRun } = await read('workflows/b');
+  assert.deepEqual(numbers(await read(`workflow_runs/${lastRun.runId}`)), { ok: true, found: 6, known: 4, created: 2, failed: 0, left: 0, stoppedBy: null });
+  world.lists.octo.owner.push(...many(4, 7));
+  await workflow({ find: { nameContains: 'r7' } }, due({ nextRunAt: new Date(T0 - 10) }), 'a');
+  await workflow({}, due(), 'b');
+  await runDue(deps());
+  const second = await read(`workflow_runs/${(await read('workflows/b')).lastRun.runId}`);
+  assert.deepEqual(numbers(second), { ok: true, found: 10, known: 7, created: 2, failed: 0, left: 1, stoppedBy: 'time' });
+});
+
+test('housekeeping: templates, old sign-ins and runs older than 90 days', async () => {
+  const old = db.batch();
+  for (let i = 0; i < 450; i += 1) old.set(db.doc(`workflow_runs/old${i}`), { workflowId: 'x', startedAt: new Date(T0 - 90 * DAY - 1 - i) });
+  old.set(db.doc('workflow_runs/kept'), { workflowId: 'x', startedAt: new Date(T0 - 90 * DAY) });
+  await old.commit();
+  await db.doc('server_secrets/github_device_x').set({ kind: 'device', deviceCode: 'D', expiresAt: new Date(T0 - 1) });
+  await runDue(deps());
+  assert.deepEqual(await ids('workflow_runs'), ['kept']);
+  assert.deepEqual(await ids('server_secrets'), []);
+  assert.deepEqual(await ids('workflows'), ['keep-projects-current', 'new-github-projects']);
+});
+
+test('failing housekeeping stops nothing else', async () => {
+  await account('octo');
+  world.lists.octo = { owner: [raw(1)] };
+  await workflow({}, due());
+  await db.doc('workflow_runs/old').set({ startedAt: new Date(T0 - 91 * DAY) });
+  // A device record without a date breaks its cleanup.
+  await db.doc('server_secrets/github_device_x').set({ kind: 'device' });
+  const broken = new Proxy(db, { get: (target, key) => {
+    if (key === 'getAll') return () => { throw new Error('README WORDS'); };
+    const value = target[key];
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  await runDue({ ...deps(), db: broken });
+  assert.equal((await read('workflows/wf')).lastRun.ok, true);
+  assert.equal((await db.doc('workflow_runs/old').get()).exists, false);
+  assert.ok(logs.filter(([level]) => level === 'ERROR').length >= 2 && !JSON.stringify(logs).includes('README'));
+});
+
+/* ---------- saving ---------- */
+
+test('templates are made once, as they ship, and never overwritten', async () => {
+  assert.deepEqual(await call('prepareWorkflows'), { status: 200, body: { ok: true } });
+  for (const { id, ...template } of TEMPLATES) {
+    assert.deepEqual(await read(`workflows/${id}`), { ...template, nextRunAt: null, leaseUntil: null, leaseId: null, lastRun: null });
+  }
+  await db.doc('workflows/new-github-projects').update({ name: 'Changed' });
+  await db.doc('workflows/keep-projects-current').delete();
+  await Promise.all([call('prepareWorkflows'), call('prepareWorkflows'), call('saveWorkflow', { workflow: input() })]);
+  assert.equal((await read('workflows/new-github-projects')).name, 'Changed');
+  assert.equal((await ids('workflows')).length, 3);
+});
+
+test('a new workflow gets its own ID and belongs to the owner', async () => {
+  const res = await call('saveWorkflow', { workflow: { ...input({}, { enabled: true, createdBy: 'system' }), lastRun: 1, leaseUntil: 5 }, createdBy: 'agent' });
+  assert.equal(res.status, 200);
+  const { id } = res.body;
+  assert.match(id, /^\w{20}$/);
+  const { nextRunAt, ...stored } = await read(`workflows/${id}`);
+  assert.equal(nextRunAt.toMillis(), T0 + 30 * MIN);
+  assert.deepEqual([stored.createdBy, stored.lastRun, stored.leaseUntil, stored.leaseId, stored.enabled], ['owner', null, null, null, true]);
+  assert.deepEqual(res.body, { id, nextRunAt: nextRunAt.toDate(), workflow: { name: 'Mine', enabled: true, schedule: stored.schedule, steps: stored.steps } });
+  // The agent's tools call the function itself.
+  const byAgent = await saveWorkflow(deps(), { workflow: input(), createdBy: 'agent' });
+  assert.equal((await read(`workflows/${byAgent.id}`)).createdBy, 'agent');
+  await assert.rejects(saveWorkflow(deps(), { workflow: input(), createdBy: 'system' }), { code: 'invalid-request' });
+});
+
+test('editing keeps who made it, its last run and its lease', async () => {
+  const lastRun = { runId: 'r', at: new Date(T0), ok: true, summary: 's' };
+  await workflow({}, { createdBy: 'agent', lastRun, leaseId: 'l', leaseUntil: new Date(T0 + 1), enabled: true, nextRunAt: new Date(T0) });
+  const { enabled: _, ...withoutSwitch } = input({}, { name: 'New name', schedule: { kind: 'weekly', hour: 6, weekday: 0 } });
+  await call('saveWorkflow', { id: 'wf', workflow: withoutSwitch, createdBy: 'owner' });
+  const saved = await read('workflows/wf');
+  assert.deepEqual([saved.name, saved.createdBy, saved.lastRun.runId, saved.leaseId, saved.leaseUntil.toMillis()], ['New name', 'agent', 'r', 'l', T0 + 1]);
+  // Left out, the switch stays as it was. Sunday 06:00 in India.
+  assert.deepEqual([saved.enabled, saved.nextRunAt.toMillis()], [true, T0 + DAY + 30 * MIN]);
+  await call('saveWorkflow', { id: 'wf', workflow: input() });
+  assert.deepEqual([(await read('workflows/wf')).enabled, (await read('workflows/wf')).nextRunAt], [false, null]);
+});
+
+test('switching on sets the next run, switching off removes it', async () => {
+  await workflow();
+  assert.deepEqual(await call('setWorkflowEnabled', { id: 'wf', enabled: true }), { status: 200, body: { id: 'wf', enabled: true, nextRunAt: new Date(T0 + 30 * MIN) } });
+  assert.deepEqual([(await read('workflows/wf')).enabled, (await read('workflows/wf')).nextRunAt.toMillis()], [true, T0 + 30 * MIN]);
+  assert.deepEqual((await call('setWorkflowEnabled', { id: 'wf', enabled: false })).body, { id: 'wf', enabled: false, nextRunAt: null });
+  assert.equal((await read('workflows/wf')).nextRunAt, null);
+  for (const enabled of [undefined, 'true', 1, null]) await refuses('setWorkflowEnabled', { id: 'wf', enabled }, 'invalid-request', 400);
+  await workflow({}, { steps: [], enabled: true });
+  await refuses('setWorkflowEnabled', { id: 'wf', enabled: true }, 'invalid-workflow', 400);
+  assert.equal((await call('setWorkflowEnabled', { id: 'wf', enabled: false })).status, 200);
+});
+
+test('what cannot be saved, and unknown workflows', async () => {
+  const { errors } = await refuses('saveWorkflow', { workflow: input({}, { name: '', steps: [{ type: 'content.publish' }] }) }, 'invalid-workflow', 400);
+  assert.ok(errors.length >= 2 && errors.every((text) => typeof text === 'string'));
+  for (const value of [undefined, null, 'x', []]) await refuses('saveWorkflow', { workflow: value }, 'invalid-workflow', 400);
+  for (const id of ['nope', '', 'a/b', '__x__', '..', 7, {}]) {
+    await refuses('saveWorkflow', { id, workflow: input() }, 'workflow-not-found', 404);
+    for (const action of ['runWorkflow', 'deleteWorkflow']) await refuses(action, { id }, 'workflow-not-found', 404);
+    await refuses('setWorkflowEnabled', { id, enabled: true }, 'workflow-not-found', 404);
+  }
+  for (const action of ['runWorkflow', 'deleteWorkflow']) await refuses(action, {}, 'workflow-not-found', 404);
+  assert.ok((await ids('workflows')).every((id) => TEMPLATES.some((template) => template.id === id)));
+});
+
+test('at most 20 workflows, the ready-made ones included', async () => {
+  for (let i = 0; i < 17; i += 1) await workflow({}, {}, `w${i}`);
+  const results = await Promise.all([1, 2, 3].map(() => call('saveWorkflow', { workflow: input() })));
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409, 409]);
+  assert.equal((await ids('workflows')).length, 20);
+  await refuses('saveWorkflow', { workflow: input() }, 'workflow-limit', 409);
+  assert.equal((await call('saveWorkflow', { id: 'w1', workflow: input() })).status, 200);
+});
+
+test('deleting keeps past runs; ready-made workflows stay', async () => {
+  await workflow();
+  const { runId } = await run();
+  assert.deepEqual(await call('deleteWorkflow', { id: 'wf' }), { status: 200, body: { ok: true } });
+  assert.deepEqual([await read('workflows/wf'), !!(await read(`workflow_runs/${runId}`))], [undefined, true]);
+  await call('prepareWorkflows');
+  for (const { id } of TEMPLATES) await refuses('deleteWorkflow', { id }, 'workflow-is-template', 409);
+});
+
+/* ---------- links use a connected account ---------- */
+
+test('a pasted link and drafting again use a connected sign-in, or none when it fails', async () => {
+  world.repos['octo/r1'] = raw(1);
+  const link = (extra) => call('draftFromLink', { url: 'https://github.com/octo/r1', ...extra });
+  const tokens = () => [...new Set(world.asked.splice(0).map(({ token }) => token))];
+
+  await account('org', 'watched');
+  await account('stale', 'signed-in', { status: 'reconnect' });
+  assert.equal((await link()).body.outcome, 'created');
+  assert.deepEqual(tokens(), ['']);
+
+  await account('octo');
+  assert.equal((await call('draftAgain', { id: 'repo_1' })).body.outcome, 'drafted');
+  assert.deepEqual(tokens(), ['TOKEN-octo']);
+
+  world.refused.add('TOKEN-octo');
+  assert.equal((await call('draftAgain', { id: 'repo_1' })).body.outcome, 'drafted');
+  assert.deepEqual(tokens(), ['TOKEN-octo', '']);
+
+  await db.doc('server_secrets/github_octo').delete();
+  assert.equal((await call('draftAgain', { id: 'repo_1' })).body.outcome, 'drafted');
+  assert.deepEqual(tokens(), ['']);
+
+  await account('bea');
+  world.repos['octo/hidden'] = raw(9, { private: true });
+  await refuses('draftFromLink', { url: 'https://github.com/octo/hidden' }, 'github-not-found', 404);
+  assert.deepEqual(tokens(), ['TOKEN-bea']);
+  await account('bea', 'signed-in');
+  await call('rejectItems', { ids: ['repo_1'] });
+  tokens();
+  assert.equal((await call('restoreItem', { id: 'repo_1' })).body.outcome, 'drafted');
+  assert.deepEqual(tokens(), ['TOKEN-bea']);
+});
