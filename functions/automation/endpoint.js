@@ -23,7 +23,8 @@ const SECRET_PATTERNS = [
   /\b((?:token|basic)\s+)(?=\S*\d)[\w.~+/=-]{16,}/gi,
   /\b()(?:gh[a-z]_|github_pat_|sk-|AIza)[\w-]+/g,
   // name=value, name: 'value' and "name":"value", including JSON escaped inside JSON.
-  /((?:access_token|refresh_token|device_code|client_secret|api[_-]?key)\\*["']?\s*[:=]\s*)(?:\\*"[^"]*"?|\\*'[^']*'?|[^&\s"',}]+)/gi,
+  // Names match in snake_case and camelCase.
+  /((?:access_?token|refresh_?token|device_?code|client_?secret|api[_-]?key)\\*["']?\s*[:=]\s*)(?:\\*"[^"]*"?|\\*'[^']*'?|[^&\s"',}]+)/gi,
   /\b(key=)[^&\s"']+/gi,
 ];
 

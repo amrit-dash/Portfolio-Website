@@ -34,6 +34,21 @@ beforeEach(async () => {
 });
 
 const deps = (fetchImpl) => ({ db, FieldValue, fetchImpl, now: () => new Date(clock), alog: (...args) => logs.push(args) });
+const noSleep = async () => {};
+// The real database, with chosen runTransaction calls (counted from 1) failing.
+function flakyDb(failing) {
+  const flaky = {
+    transactions: 0,
+    collection: (name) => db.collection(name),
+    batch: () => db.batch(),
+    async runTransaction(fn) {
+      flaky.transactions += 1;
+      if (failing.includes(flaky.transactions)) throw new Error('write failed ACCESS-2 REFRESH-2');
+      return db.runTransaction(fn);
+    },
+  };
+  return flaky;
+}
 const read = async (path) => (await db.doc(path).get()).data();
 const deviceDocs = async () => (await db.collection('server_secrets').get()).docs.filter((d) => d.id.startsWith('github_device_'));
 const started = () => reply({ device_code: 'DEVICE-SECRET', user_code: 'AB-CD', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 });
@@ -94,6 +109,26 @@ test('a token with scopes, or with unknown scopes, is rejected and not stored', 
     await assert.rejects(accounts.connectPoll({ id }), (e) => e.code === 'github-auth' && /permission/.test(e.message));
     assert.equal((await db.collection('server_secrets').get()).size, 0);
     assert.equal((await db.collection('github_accounts').get()).size, 0);
+  }
+});
+
+test('a brief GitHub failure after sign-in does not waste it', async () => {
+  const down = () => reply({}, { status: 503 });
+  const gh = fakeGithub({ [DEVICE]: started(), [TOKEN]: expiring(1), [VIEWER]: [down(), down(), viewer()] });
+  const accounts = createAccounts({ ...deps(gh.fetchImpl), sleep: noSleep });
+  const { id } = await accounts.connectStart();
+  assert.equal((await accounts.connectPoll({ id })).state, 'done');
+  assert.equal((await read('server_secrets/github_octo')).accessToken, 'ACCESS-1');
+});
+
+test('reading the signed-in account stops after three failures, and at once when refused', async () => {
+  for (const [status, code, tries] of [[503, 'github-unavailable', 3], [401, 'github-auth', 1]]) {
+    const gh = fakeGithub({ [DEVICE]: started(), [TOKEN]: expiring(1), [VIEWER]: () => reply({}, { status }) });
+    const accounts = createAccounts({ ...deps(gh.fetchImpl), sleep: noSleep });
+    const { id } = await accounts.connectStart();
+    await assert.rejects(accounts.connectPoll({ id }), { code });
+    assert.equal(gh.calls.filter((c) => c.url.pathname === '/user').length, tries);
+    assert.equal((await db.collection('server_secrets').get()).size, 0);
   }
 });
 
@@ -160,9 +195,11 @@ test('a lease left by a crashed refresh expires', async () => {
 test('a live lease is waited for, not ignored', async () => {
   await seed({ expiresAt: new Date(T0), refreshLease: { id: 'other', until: new Date(T0 + 30e3) } });
   const gh = fakeGithub({ ...LANGS, [TOKEN]: expiring(2) });
-  const waiting = createAccounts(deps(gh.fetchImpl)).clientFor('octo');
+  const counted = flakyDb([]);
+  const waiting = createAccounts({ ...deps(gh.fetchImpl), db: counted }).clientFor('octo');
   await new Promise((r) => setTimeout(r, 800));
   assert.equal(gh.calls.length, 0);
+  assert.equal(counted.transactions, 1, 'waiting uses plain reads');
   clock += 31e3;
   assert.equal(await bearer(gh, await waiting), 'Bearer ACCESS-2');
 });
@@ -175,6 +212,61 @@ test('a refused refresh asks for a new sign-in', async () => {
   assert.equal((await read('github_accounts/octo')).status, 'reconnect');
   await assert.rejects(accounts.clientFor('octo'), { code: 'github-auth' });
   assert.equal(gh.calls.length, 1);
+});
+
+test('a refreshed pair is saved even when the first writes fail', async () => {
+  await seed({ expiresAt: new Date(T0) });
+  const gh = fakeGithub({ ...LANGS, [TOKEN]: [expiring(2)] });
+  // Call 1 claims the lease; 2 and 3 are the first two saves.
+  const accounts = createAccounts({ ...deps(gh.fetchImpl), db: flakyDb([2, 3]), sleep: noSleep });
+  assert.equal(await bearer(gh, await accounts.clientFor('octo')), 'Bearer ACCESS-2');
+  assert.equal((await read('server_secrets/github_octo')).refreshToken, 'REFRESH-2');
+});
+
+test('a pair that cannot be saved is reported without quoting it', async () => {
+  await seed({ expiresAt: new Date(T0) });
+  const gh = fakeGithub({ [TOKEN]: [expiring(2)] });
+  const flaky = flakyDb([2, 3, 4, 5, 6, 7, 8, 9]);
+  const accounts = createAccounts({ ...deps(gh.fetchImpl), db: flaky, sleep: noSleep });
+  await assert.rejects(accounts.clientFor('octo'), (e) => e.code === 'github-unavailable' && !/ACCESS|REFRESH/.test(e.stack));
+  assert.equal(flaky.transactions, 5);
+});
+
+test('a refused refresh uses a newer stored pair instead of asking for a new sign-in', async () => {
+  // The second case is a pair stored while this caller still holds the lease.
+  for (const keepLease of [false, true]) {
+    await seed({ expiresAt: new Date(T0) });
+    const gh = fakeGithub({
+      ...LANGS,
+      [TOKEN]: [async () => {
+        await db.doc('server_secrets/github_octo').update({
+          accessToken: 'ACCESS-9', refreshToken: 'REFRESH-9', expiresAt: new Date(T0 + 8 * HOUR),
+          ...(keepLease ? {} : { refreshLease: null }),
+        });
+        return reply({ error: 'bad_refresh_token' });
+      }],
+    });
+    assert.equal(await bearer(gh, await createAccounts(deps(gh.fetchImpl)).clientFor('octo')), 'Bearer ACCESS-9');
+    assert.equal((await read('github_accounts/octo')).status, 'ok');
+    assert.equal((await read('server_secrets/github_octo')).refreshLease, null);
+  }
+});
+
+test('a refused refresh waits when another instance now holds the lease', async () => {
+  await seed({ expiresAt: new Date(T0) });
+  const secret = db.doc('server_secrets/github_octo');
+  const gh = fakeGithub({
+    ...LANGS,
+    [TOKEN]: [async () => {
+      await secret.update({ refreshLease: { id: 'other', until: new Date(T0 + 30e3) } });
+      return reply({ error: 'bad_refresh_token' });
+    }],
+  });
+  const sleep = () => secret.update({
+    accessToken: 'ACCESS-9', refreshToken: 'REFRESH-9', expiresAt: new Date(T0 + 8 * HOUR), refreshLease: null,
+  });
+  const accounts = createAccounts({ ...deps(gh.fetchImpl), sleep });
+  assert.equal(await bearer(gh, await accounts.clientFor('octo')), 'Bearer ACCESS-9');
 });
 
 test('GitHub being down during a refresh keeps the account and frees the lease', async () => {

@@ -45,7 +45,8 @@ async function redacted(t, message) {
 }
 
 test('secrets in quoted JSON, object dumps and key parameters are removed', async (t) => {
-  const names = ['access_token', 'refresh_token', 'device_code', 'client_secret', 'api_key', 'apikey'];
+  const names = ['access_token', 'refresh_token', 'device_code', 'client_secret', 'api_key', 'apikey',
+    'accessToken', 'refreshToken', 'deviceCode', 'clientSecret'];
   for (const name of names) {
     for (const text of [
       `{"${name}":"opaqueValue"}`,
@@ -72,7 +73,7 @@ test('authorization values are removed', async (t) => {
 });
 
 test('ordinary wording is left alone', async (t) => {
-  for (const text of ['token exchange failed', 'Basic knowledge of the token endpoint', 'the refresh_token was refused', 'missing key: projects']) {
+  for (const text of ['token exchange failed', 'Basic knowledge of the token endpoint', 'the refresh_token was refused', 'the refreshToken was refused', 'missing key: projects']) {
     assert.equal(await redacted(t, text), text);
   }
 });

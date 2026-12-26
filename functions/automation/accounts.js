@@ -14,11 +14,15 @@ const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 // Longer than one refresh request can take, so a lease only outlives a crash.
 const LEASE_MS = 60 * 1000;
 const LEASE_POLL_MS = 250;
+// Pauses before each further try.
+const SAVE_RETRY_MS = [200, 1000, 3000];
+const VIEWER_RETRY_MS = [500, 2000];
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const realSleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-function createAccounts({ db, fetchImpl, now }) {
+// `sleep` is replaceable so tests need not wait.
+function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
   const secrets = db.collection('server_secrets');
   const secretRef = (login) => secrets.doc(`github_${login.toLowerCase()}`);
   const accountRef = (login) => db.collection('github_accounts').doc(login.toLowerCase());
@@ -36,6 +40,18 @@ function createAccounts({ db, fetchImpl, now }) {
   });
   const publicClient = () => createGithubClient({ fetchImpl });
   const signInAgain = () => githubError('github-auth', 'This GitHub account needs to be signed in again.');
+
+  async function withRetries(run, delays, retryable = () => true) {
+    for (const ms of delays) {
+      try {
+        return await run();
+      } catch (e) {
+        if (!retryable(e)) throw e;
+        await sleep(ms);
+      }
+    }
+    return run();
+  }
 
   // Removes sign-ins that were started and never finished.
   async function cleanupDeviceSignIns() {
@@ -69,7 +85,8 @@ function createAccounts({ db, fetchImpl, now }) {
     await ref.delete();
     if (result.state !== 'done') return result;
 
-    const viewer = await createGithubClient({ fetchImpl, token: tokens.accessToken }).getViewer();
+    const signedIn = createGithubClient({ fetchImpl, token: tokens.accessToken });
+    const viewer = await withRetries(signedIn.getViewer, VIEWER_RETRY_MS, (e) => e.code === 'github-unavailable');
     if (!viewer.scopes) {
       throw githubError('github-auth', 'GitHub did not say which permissions this sign-in has, so it was not saved.');
     }
@@ -131,21 +148,35 @@ function createAccounts({ db, fetchImpl, now }) {
     });
   }
 
+  // A plain read, so waiting callers do not contend with the one that is saving.
+  async function leaseHeld(login) {
+    const { refreshLease } = (await secretRef(login).get()).data() || {};
+    return !!refreshLease && msLeft(refreshLease.until) > 0;
+  }
+
   // Saves the new pair unless the account was disconnected or signed in again
   // meanwhile. It does not check the lease: the old pair is dead either way.
-  function saveRefreshed(login, used, tokens) {
-    return db.runTransaction(async (tx) => {
+  // Retried because the new pair exists only here until it is stored.
+  async function saveRefreshed(login, used, tokens) {
+    const save = () => db.runTransaction(async (tx) => {
       const secret = (await tx.get(secretRef(login))).data();
       if (secret && secret.refreshToken === used) tx.set(secretRef(login), tokenFields(tokens));
     });
+    try {
+      await withRetries(save, SAVE_RETRY_MS);
+    } catch {
+      // The database error is dropped: it could quote what was being written.
+      throw githubError('github-unavailable', 'The renewed GitHub sign-in could not be saved.');
+    }
   }
 
-  // Gives up the lease; when GitHub refused the token, also asks for a new sign-in.
-  function endRefresh(login, leaseId, refused) {
+  // Gives up the lease. When GitHub refused `refused` and that token is still
+  // the stored one, also asks for a new sign-in.
+  function endRefresh(login, leaseId, refused = null) {
     return db.runTransaction(async (tx) => {
       const secret = (await tx.get(secretRef(login))).data();
       if (!secret || !secret.refreshLease || secret.refreshLease.id !== leaseId) return;
-      if (refused) {
+      if (refused && secret.refreshToken === refused) {
         tx.delete(secretRef(login));
         tx.update(accountRef(login), { status: 'reconnect' });
       } else {
@@ -160,19 +191,30 @@ function createAccounts({ db, fetchImpl, now }) {
     assertLogin(login);
     const leaseId = crypto.randomUUID();
     const attempts = (2 * LEASE_MS) / LEASE_POLL_MS;
+    let waiting = false;
     for (let i = 0; i < attempts; i += 1) {
+      if (waiting) {
+        await sleep(LEASE_POLL_MS);
+        if (await leaseHeld(login)) continue;
+      }
       const claim = await claimToken(login, leaseId);
       if (claim.signIn) throw signInAgain();
-      if (claim.wait) {
-        await sleep(LEASE_POLL_MS);
-      } else if (claim.refresh) {
+      waiting = !!claim.wait;
+      if (waiting) continue;
+      if (claim.refresh) {
         let tokens;
         try {
           if (!clientId()) throw githubError('github-not-configured', 'The GitHub OAuth App client ID is not set.');
           tokens = await refreshToken({ fetchImpl, clientId: clientId(), refreshToken: claim.refresh });
         } catch (e) {
-          await endRefresh(login, leaseId, e.code === 'github-auth');
-          throw e;
+          if (e.code !== 'github-auth') {
+            await endRefresh(login, leaseId);
+            throw e;
+          }
+          // The next pass uses a newer stored pair, waits for whoever holds the
+          // lease now, or asks for a new sign-in.
+          await endRefresh(login, leaseId, claim.refresh);
+          continue;
         }
         // The next pass reads back whatever is stored now.
         await saveRefreshed(login, claim.refresh, tokens);
