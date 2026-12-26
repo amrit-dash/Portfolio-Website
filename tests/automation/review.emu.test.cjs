@@ -453,7 +453,7 @@ test('a change to a linked project is approved without asking about other links'
   await ok('approveItem', { id });
   assert.equal((await projects())[0].desc, 'New text.');
   const entry = await ledger();
-  assert.deepEqual([entry.status, entry.itemId, entry.decidedChangeKeys, world.asked], ['linked', null, ['abc123'], []]);
+  assert.deepEqual([entry.status, entry.itemId, entry.decidedChangeKeys, world.asked], ['linked', null, [], []]);
   await ok('undoApproval', { id });
   assert.equal((await projects())[0].desc, 'Old text.');
   assert.deepEqual([(await ledger()).status, (await ledger()).decidedChangeKeys], ['linked', []]);
@@ -475,7 +475,7 @@ test('approving a change moves the baseline to the state it was drafted from, an
   world.github['octo/demo'] = rawRepo({ homepage: 'https://even-later.example.com' });
   for (let i = 0; i < 2; i += 1) {
     await ok('approveItem', { id });
-    assert.deepEqual(await memory(), { baseline: AFTER, decidedChangeKeys: ['abc123', changeKeyOf(AFTER)] });
+    assert.deepEqual(await memory(), { baseline: AFTER, decidedChangeKeys: [] });
     await ok('undoApproval', { id });
     assert.deepEqual(await memory(), { baseline: BEFORE, decidedChangeKeys: [] });
   }
@@ -483,12 +483,36 @@ test('approving a change moves the baseline to the state it was drafted from, an
   assert.deepEqual(world.asked, []);
 });
 
-test('undoing an older change leaves the newer baseline', async () => {
+test('approvals can be undone in any order; the baseline is that of the approvals left', async () => {
+  // BEFORE -> AFTER -> BEFORE -> AFTER again, all approved.
+  const states = [[BEFORE, AFTER], [AFTER, BEFORE], [BEFORE, AFTER]];
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  for (const order of orders) {
+    const first = await seedState();
+    const { change, ...rest } = await item(first);
+    const itemIds = [first, 'repo_42_back', `${first}_2`];
+    await Promise.all(itemIds.slice(1).map((id, i) => {
+      const [before, after] = states[i + 1];
+      return db.doc(`review_items/${id}`).set({ ...rest, changeKey: i ? rest.changeKey : 'back', change: { ...change, before, after } });
+    }));
+    await db.doc('github_repos/42').update({ decidedChangeKeys: ['older'], baselineItemId: null });
+    for (const id of itemIds) await ok('approveItem', { id });
+    const left = [0, 1, 2];
+    for (const n of order) {
+      await ok('undoApproval', { id: itemIds[n] });
+      left.splice(left.indexOf(n), 1);
+      const expected = left.length ? states[left.at(-1)][1] : BEFORE;
+      assert.deepEqual(await memory(), { baseline: expected, decidedChangeKeys: ['older'] }, `${order} after ${n}`);
+    }
+  }
+});
+
+test('a baseline that moved without an approval stays when an older approval is undone', async () => {
   const id = await seedState();
   await ok('approveItem', { id });
-  await db.doc('github_repos/42').update({ baseline: LATER, decidedChangeKeys: ['abc123', changeKeyOf(AFTER), changeKeyOf(LATER)] });
+  await db.doc('github_repos/42').update({ baseline: LATER, baselineItemId: null });
   await ok('undoApproval', { id });
-  assert.deepEqual(await memory(), { baseline: LATER, decidedChangeKeys: [changeKeyOf(LATER)] });
+  assert.deepEqual(await memory(), { baseline: LATER, decidedChangeKeys: [] });
 });
 
 test('rejecting a change keeps the baseline and silences the state it was drafted from', async () => {

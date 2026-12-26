@@ -870,6 +870,36 @@ test('undoing an approval leaves the change open, and rejecting it then silences
   assert.deepEqual([await ids('review_items'), world.prompts.length], [[id], 1]);
 });
 
+test('a change that comes back after an approval is proposed again; a rejected one is not', async () => {
+  await current(1);
+  const to = (name) => { setRepo(1, { homepage: `https://${name}.example.com` }); return itemIdOf(1, { homepage: `https://${name}.example.com` }); };
+  const there = to('there');
+  await run();
+  await call('approveItem', { id: there });
+  const back = to('h1');
+  assert.equal((await run()).created, 1);
+  await call('approveItem', { id: back });
+  const old = await read(`review_items/${there}`);
+  to('there');
+  assert.equal((await run()).created, 1);
+  const again = `${there}_2`;
+  assert.deepEqual(await ids('review_items'), [back, there, again].sort());
+  assert.deepEqual([await read(`review_items/${there}`), (await read(`review_items/${again}`)).status], [old, 'pending']);
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+  // Both the old and the new one can be decided by their ID.
+  assert.equal((await call('undoApproval', { id: there })).status, 200);
+  assert.deepEqual((await entryOf(1)).baseline, stateOf(1));
+  assert.equal((await call('approveItem', { id: there })).status, 200);
+  assert.deepEqual((await call('rejectItems', { ids: [again] })).body.rejected, [again]);
+  assert.deepEqual((await entryOf(1)).decidedChangeKeys, [changeKeyOf(stateOf(1, { homepage: 'https://there.example.com' }))]);
+  // Back once more, a new item each time; then the rejected state stays silent.
+  to('h1');
+  assert.equal((await run()).created, 1);
+  await call('approveItem', { id: `${back}_2` });
+  to('there');
+  assert.deepEqual(numbers(await run()), { ...none, found: 1, known: 1 });
+});
+
 test('a new release and a new description count; a README edit, a push or a topic does not', async () => {
   await current(3);
   setRepo(1, { pushed_at: new Date(T0).toISOString(), topics: ['new'], language: 'Rust', default_branch: 'next' });
@@ -937,6 +967,9 @@ test('two projects of one repository are left out without a word', async () => {
   await setProjects([project(1), project(2), twin({ label: 'Code', href: 'https://github.com/octo/renamed' })]);
   assert.deepEqual(numbers(await run()), { ...none, found: 2, known: 1, failed: 1 });
   assert.deepEqual(await ids('review_items'), []);
+  // A name that failed is asked for and listed once; the second project with it is left.
+  await setProjects([project(2), project(3, { links: [{ label: 'x', href: 'https://github.com/octo/renamed' }] }), project(4, { links: [{ label: 'x', href: 'https://github.com/octo/renamed' }] })]);
+  assert.deepEqual(numbers(await run()), { ...none, found: 3, known: 1, failed: 1, left: 1 });
 });
 
 test('a repository that is gone, private or unreadable keeps its baseline', async () => {

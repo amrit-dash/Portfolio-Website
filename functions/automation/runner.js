@@ -311,7 +311,8 @@ async function findProjectChanges(run) {
   let read = 0;
   const lookUp = async ({ repoId, names }) => {
     for (const name of names) {
-      if (!repos.has(name) && !unread.has(name)) {
+      if (unread.has(name)) return { outcome: 'left' }; // listed or left with the first project that has it
+      if (!repos.has(name)) {
         const answer = await throughAccounts(run, run.chosen.map((account) => ({ account })), async (client) => {
           if (isTimeUp(run)) return { outcome: 'time' };
           const repo = await client.getRepo(name).catch((error) => {
@@ -327,7 +328,7 @@ async function findProjectChanges(run) {
         }
       }
       const found = repos.get(name);
-      if (unread.has(name) || (found && (repoId === null || found.repoId === repoId))) break;
+      if (found && (repoId === null || found.repoId === repoId)) break;
     }
     read += 1;
     return { outcome: 'read' };

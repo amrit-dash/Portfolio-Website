@@ -79,22 +79,23 @@ function probableMatch({ site, repo, entry }) {
 const isStillApplied = (item, site) => !!item && item.status === 'approved' && !!item.applied
   && site.all.some((project) => project.id === item.applied.projectId);
 
-// The result for a repository, or a change to it, that was dealt with before; null when
-// it still has to be drafted. Force never replaces a pending item, nor an approved one
+// The result for a repository that was dealt with before; null when it still has to be
+// drafted. Force never replaces a pending item, nor an approved one
 // whose project is on the site.
-function earlierResult({ entry, item, site, itemId, changeKey, force }) {
+function earlierResult({ entry, item, site, itemId, force }) {
   if (item && item.status === 'pending') return result('known', { itemId });
-  const settled = changeKey
-    ? (item && item.status) || (entry && entry.decidedChangeKeys.includes(changeKey))
-    : entry && entry.status;
+  const settled = entry && entry.status;
   if (!settled || (force && !isStillApplied(item, site))) return null;
   return result(settled === 'rejected' ? 'rejected-before' : 'known', { itemId: item ? itemId : null });
 }
 
-// -> whether another update of this project waits in Review
-async function hasOpenUpdate(tx, db, { projectId, exceptId }) {
+// A project has one update at a time in Review, whatever repository it comes from.
+// -> the result that names the one that waits, or null. A project without an ID has none.
+async function openUpdate(tx, db, { projectId, exceptId }) {
+  if (!projectId) return null;
   const { docs } = await tx.get(db.collection('review_items').where('targetProjectId', '==', projectId));
-  return docs.some((doc) => doc.id !== exceptId && doc.data().status === 'pending' && doc.data().kind === 'update');
+  const open = docs.find((doc) => doc.id !== exceptId && doc.data().status === 'pending' && doc.data().kind === 'update');
+  return open ? result('known', { itemId: open.id }) : null;
 }
 
 // The project a draft would change keeps the pictures it has.
@@ -129,11 +130,12 @@ async function draftFromRepo(deps, { repo, itemId, client, site, target, guidanc
 // Drafts a claimed repository and saves the item. If that fails, or it turns out that no item
 // is needed, the claim is released and the images stored here are deleted.
 // `previous` is the item being replaced, if any.
-// `change`: { before, after, names, isAgain } when this is about a change to a repository that
+// `isAgain`: the owner asked for this item, which exists already.
+// `change`: { before, after, names } when this is about a change to a repository that
 // belongs to the project `target`; `before` and `after` are states of project-changes.js.
 async function draftClaimed(deps, {
   claimId, previous, itemId, repo, client, site, target, change = null, changeKey = null, relationship, workflowId,
-  guidance, maxImages, deadline, acceptFields,
+  guidance, maxImages, deadline, acceptFields, isAgain = false,
 }) {
   const { db, generateDraft } = deps;
   const ledger = createLedger(deps);
@@ -155,7 +157,7 @@ async function draftClaimed(deps, {
 
     const suggested = change ? UPDATE_FIELDS.filter((field) => !isDeepStrictEqual(proposal[field], target[field])) : acceptFields || ['links'];
     // After a failure the model has not seen the change, so the owner hears of it.
-    const needsNoEdit = !!change && !change.isAgain && !suggested.length && !failed;
+    const needsNoEdit = !!change && !isAgain && !suggested.length && !failed;
     item = {
       kind: target ? 'update' : 'new',
       status: 'pending',
@@ -185,7 +187,7 @@ async function draftClaimed(deps, {
       const entry = await ledger.readClaimed(tx, held);
       const stored = (await tx.get(itemRef)).data();
       const current = await loadSite(tx, db);
-      const isOpen = !!change && !change.isAgain && await hasOpenUpdate(tx, db, { projectId: target.id, exceptId: itemId });
+      const open = target && !isAgain ? await openUpdate(tx, db, { projectId: target.id, exceptId: itemId }) : null;
       if (!entry) throw busy('Another call took over this repository. Try again.');
       const found = change ? null : exactMatch({ projects: current.all, repo, entry });
       if (found) return result('already-project', found);
@@ -193,8 +195,9 @@ async function draftClaimed(deps, {
       if (statusOf(stored) !== statusOf(previous) || isStillApplied(stored, current)) {
         throw busy('This item was decided while it was being drafted.');
       }
-      const isGone = !!change && !change.isAgain && !current.editable.some((project) => project.id === target.id);
-      if (isOpen || isGone) return result('known');
+      if (open) return open;
+      const isGone = !!change && !isAgain && !current.editable.some((project) => project.id === target.id);
+      if (isGone) return result('known');
       if (needsNoEdit) {
         ledger.writeHandled(tx, { entry, repo, names, baseline: change.after });
         return result('known', { projectId: target.id });
@@ -263,54 +266,84 @@ async function undo(deps, { ledger, held, itemRef, images }) {
   await deleteUnsaved(deps, { itemRef, images });
 }
 
+function requirePublic(repo) {
+  if (!repo || repo.private !== false) throw githubError('github-not-found', 'That repository is not public.');
+}
+
 // -> { outcome: 'created'|'known'|'rejected-before'|'already-project'|'cap', itemId, projectId }
-// `inProgress: true` is added to 'known' while another call is working on the repository.
-// `change`: { projectId, after, names } proposes an update to the project the repository belongs
-// to. `after` is the state it is in now, compared with the baseline in the ledger; `names` are
-// names of the repository found in links of the project.
+// `itemId` with 'known' can be another item: the open update of the project this repository
+// probably is. `inProgress: true` is added to 'known' while another call is working on the repository.
 // `force` brings back what was rejected or is no longer on the site.
 async function processRepo(deps, {
-  repo, relationship = 'link', workflowId = null, guidance = '', maxImages, change = null, force = false,
-  client = publicClient(deps), deadline,
+  repo, relationship = 'link', workflowId = null, guidance = '', maxImages, force = false, client = publicClient(deps), deadline,
 }) {
-  if (!repo || repo.private !== false) throw githubError('github-not-found', 'That repository is not public.');
-  const changeKey = change ? changeKeyOf(change.after) : null;
-  const itemId = `repo_${repo.repoId}${changeKey ? `_${changeKey}` : ''}`;
+  requirePublic(repo);
+  const itemId = `repo_${repo.repoId}`;
   const ledger = createLedger(deps);
   const itemRef = itemRefFor(deps, itemId);
 
-  // -> { refused } when there is nothing to draft, else { site, target }
+  // -> { refused } when there is nothing to draft, else { site }
   const look = ({ entry, item, site }) => {
-    const target = change && site.editable.find((p) => p.id === change.projectId);
-    // Without a baseline nobody knows what changed.
-    const hasChanged = !!change && !!entry && !!entry.baseline && !isSameState(entry.baseline, change.after);
-    if (change && (!target || !hasChanged)) return { refused: result('known') };
-    const onSite = change ? null : exactMatch({ projects: site.all, repo, entry });
+    const onSite = exactMatch({ projects: site.all, repo, entry });
     if (onSite) return { refused: result('already-project', onSite) };
-    return { refused: earlierResult({ entry, item, site, itemId, changeKey, force }), site, target, entry };
+    return { refused: earlierResult({ entry, item, site, itemId, force }), site };
   };
 
   // What was handled before needs no answer from GitHub about other projects' links.
-  const handled = change || force ? null : await ledger.getEntry(repo.repoId);
+  const handled = force ? null : await ledger.getEntry(repo.repoId);
   if (handled) {
     const { refused } = look({ entry: handled, item: (await itemRef.get()).data(), site: await loadSite(deps.db, deps.db) });
     if (refused) return refused;
   }
 
-  const unresolved = change ? [] : await resolveSiteLinks(deps, { repo, client });
+  const unresolved = await resolveSiteLinks(deps, { repo, client });
   const check = async (entry, item, tx) => {
-    const found = look({ entry, item, site: await loadSite(tx, deps.db) });
-    if (found.refused) return found;
-    if (change) return await hasOpenUpdate(tx, deps.db, change) ? { refused: result('known') } : found;
+    const { refused, site } = look({ entry, item, site: await loadSite(tx, deps.db) });
+    if (refused) return { refused };
     requireConfirmed(unresolved);
-    return { ...found, target: probableMatch({ site: found.site, repo, entry }) };
+    const target = probableMatch({ site, repo, entry });
+    // Nothing is written then, so a later run tries again.
+    const open = target && await openUpdate(tx, deps.db, { projectId: target.id, exceptId: itemId });
+    return open ? { refused: open } : { site, target };
   };
   const claim = await ledger.claim({ repoId: repo.repoId, itemRef, check });
   if (claim.refused) return claim.refused;
   if (claim.inProgress) return { ...result('known'), inProgress: true };
   return draftClaimed(deps, {
     claimId: claim.claimId, previous: claim.item, itemId, repo, client, site: claim.site, target: claim.target,
-    change: change && { before: claim.entry.baseline, after: change.after, names: change.names }, changeKey, relationship, workflowId, guidance, maxImages, deadline,
+    relationship, workflowId, guidance, maxImages, deadline,
+  });
+}
+
+// Proposes an update to the project a repository belongs to. `after` is the state it is in now,
+// compared with the baseline in the ledger; `names` are names of the repository found in links
+// of the project. Results as for processRepo.
+// The item's ID is repo_<repoId>_<changeKey>. When that state was approved before and the
+// repository has been in another one since, the older item stays, and the ID ends in _2, _3...
+async function proposeChange(deps, { repo, projectId, after, names, client, relationship = 'link', workflowId = null, guidance = '' }) {
+  requirePublic(repo);
+  const changeKey = changeKeyOf(after);
+  const check = async (entry, _, tx) => {
+    const site = await loadSite(tx, deps.db);
+    const target = site.editable.find((project) => project.id === projectId);
+    // Without a baseline nobody knows what changed.
+    if (!target || !entry || !entry.baseline || isSameState(entry.baseline, after)) return { refused: result('known') };
+    const open = await openUpdate(tx, deps.db, { projectId });
+    if (open) return { refused: open };
+    if (entry.decidedChangeKeys.includes(changeKey)) return { refused: result('rejected-before') };
+    const { docs } = await tx.get(deps.db.collection('review_items').where('changeKey', '==', changeKey));
+    const taken = new Set(docs.map(({ id }) => id));
+    const first = `repo_${repo.repoId}_${changeKey}`;
+    let itemId = first;
+    for (let n = 2; taken.has(itemId); n += 1) itemId = `${first}_${n}`;
+    return { site, target, itemId, before: entry.baseline };
+  };
+  const claim = await createLedger(deps).claim({ repoId: repo.repoId, check });
+  if (claim.refused) return claim.refused;
+  if (claim.inProgress) return { ...result('known'), inProgress: true };
+  const { claimId, itemId, site, target, before } = claim;
+  return draftClaimed(deps, {
+    claimId, previous: null, itemId, repo, client, site, target, change: { before, after, names }, changeKey, relationship, workflowId, guidance,
   });
 }
 
@@ -322,7 +355,7 @@ async function processChange(deps, { repo, projectId, names, client, ...options 
   const { baseline } = await ledger.getEntry(repo.repoId) || {};
   if (!baseline) await ledger.startBaseline({ repo, names, baseline: after });
   if (!baseline || isSameState(baseline, after)) return result('known', { projectId });
-  return processRepo(deps, { repo, client, change: { projectId, after, names }, ...options });
+  return proposeChange(deps, { repo, projectId, after, names, client, ...options });
 }
 
 // Looks a repository up with a connected account, which GitHub allows far more requests
@@ -389,10 +422,10 @@ async function draftAgain(deps, { id, client: given, deadline }) {
   const latest = targetProjectId && site.editable.find((p) => p.id === targetProjectId);
   const target = kind === 'update' ? latest || current : null;
   const before = (entry && entry.baseline) || (claim.item.change && claim.item.change.before) || after;
-  const change = changeKey ? { before, after, names: entry ? entry.names : [], isAgain: true } : null;
+  const change = changeKey ? { before, after, names: entry ? entry.names : [] } : null;
   const drafted = await draftClaimed(deps, {
     claimId: claim.claimId, previous: claim.item, itemId: id, repo, client, site, target, change, changeKey,
-    relationship, workflowId, acceptFields, deadline,
+    relationship, workflowId, acceptFields, deadline, isAgain: true,
   });
   return { ...drafted, itemId: id, outcome: drafted.outcome === 'created' ? 'drafted' : drafted.outcome };
 }
@@ -407,7 +440,7 @@ const actions = {
 };
 
 module.exports = {
-  processRepo, processChange, draftFromLink, draftAgain, actions,
+  processRepo, proposeChange, processChange, draftFromLink, draftAgain, actions,
   // for review.js
   loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient, deleteUnshown, mayBePublished,
 };

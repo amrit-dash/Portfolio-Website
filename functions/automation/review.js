@@ -173,7 +173,7 @@ async function approveItem(deps, { id, client = publicClient(deps) }) {
     // Turned into a new project meanwhile: then its former target counts as well.
     if (found.item.targetProjectId !== exceptId) throw reviewError('review-busy', 'This item has just been changed. Try again.');
     if (!item.changeKey) requireNotOnSite({ ...found, confirmed, exceptId });
-    const { baseline } = found.entry;
+    const { baseline, baselineItemId = null } = found.entry;
     const { projects, applied, changed, target } = found.item.kind === 'update' ? updateProject(found) : addProject(found);
     if (changed) {
       found.tx.update(found.ref, { ...compareWith(found.item, target), updatedAt: deps.now() });
@@ -182,7 +182,7 @@ async function approveItem(deps, { id, client = publicClient(deps) }) {
     writeProjects(deps, found, projects);
     // The images that were not chosen stay, because undoing brings the item back.
     // Approving a change moves the baseline of its repository; undoing needs the old one.
-    writeStatus(deps, found, { status: 'approved', applied: found.item.change ? { ...applied, baseline } : applied });
+    writeStatus(deps, found, { status: 'approved', applied: found.item.change ? { ...applied, baseline, baselineItemId } : applied });
     return { outcome: 'approved', itemId: id, projectId: applied.projectId };
   });
   // Thrown out here, because inside it would cancel the refreshed item.
@@ -222,8 +222,8 @@ function restoreFields({ applied: { before, after }, project }) {
 // -> { outcome: 'undone', itemId, projectId, removed, restored: [], kept: [], published }
 // `published`: visitors still see what was undone until the owner publishes.
 function undoApproval(deps, { id, confirm }) {
-  return decide(deps, { id, status: 'approved' }, (found) => {
-    const { item, site } = found;
+  return decide(deps, { id, status: 'approved' }, async (found) => {
+    const { item, site, tx } = found;
     const { applied } = item;
     const { projectId, before, after } = applied;
     const drafted = site.draft ? site.editable : [];
@@ -232,6 +232,9 @@ function undoApproval(deps, { id, confirm }) {
     const isNew = before === null;
     const result = { outcome: 'undone', itemId: id, projectId, removed: false, restored: [], kept: [], published: !!live };
     const changes = { applied: null, wasApproved: true };
+    // The approval that followed this one now follows the one before it.
+    const followers = item.change
+      ? (await tx.get(deps.db.collection('review_items').where('applied.baselineItemId', '==', id))).docs : [];
 
     if (project && isNew) {
       removeProject({ applied, project, confirm });
@@ -245,6 +248,9 @@ function undoApproval(deps, { id, confirm }) {
     }
     if (live && !isNew) result.published = result.restored.some((field) => !isSame(before[field], after[field]) && isSame(live[field], after[field]));
     writeStatus(deps, found, { status: 'pending', ...changes });
+    for (const { ref } of followers) {
+      tx.update(ref, { 'applied.baseline': applied.baseline, 'applied.baselineItemId': applied.baselineItemId });
+    }
     return result;
   });
 }

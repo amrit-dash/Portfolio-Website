@@ -17,9 +17,10 @@ const TEXT_FIELDS = ['title', 'cat', 'type', 'desc', 'tags', 'skills'];
 /* ---------- untrusted text ---------- */
 
 // Every run of three or more angle brackets is shortened, so no marker can be formed.
+const withoutMarkers = (text) => text.replace(/<{3,}/g, '<<').replace(/>{3,}/g, '>>');
+
 function wrapRepoText(text) {
-  const body = String(text || '').slice(0, README_CHARS).toWellFormed()
-    .replace(/<{3,}/g, '<<').replace(/>{3,}/g, '>>');
+  const body = withoutMarkers(String(text || '').slice(0, README_CHARS).toWellFormed());
   return `<<<REPO_DATA>>>\n${body}\n<<<END_REPO_DATA>>>`;
 }
 
@@ -321,5 +322,5 @@ function createGenerateDraft({
 module.exports = {
   wrapRepoText, validateDraft, draftProject, createGenerateDraft, repoLinks, mergeLinks, mergeLinkEdits, slugify,
   // for project-changes.js
-  webAddress, parseObject, namesIn, clean, cleanDraft, isSameHref, LIVE_LABEL,
+  withoutMarkers, webAddress, parseObject, namesIn, clean, cleanDraft, isSameHref, LIVE_LABEL,
 };

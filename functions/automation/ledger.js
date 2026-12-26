@@ -6,11 +6,13 @@
 // A project link that leads nowhere is remembered as github_repos/missing_<owner>~<name>
 // with status 'missing' and no repoId, so it is not looked up on every run.
 // `baseline` is the state (see project-changes.js) the repository's project was last brought
-// in line with. `decidedChangeKeys` are the changes that were approved or rejected.
+// in line with, and `baselineItemId` the item whose approval did that, if one did.
+// `decidedChangeKeys` are the changes that were rejected: those stay silent. An approved one
+// can come back, once the repository has been in another state.
 
 const crypto = require('node:crypto');
 const { githubNamesIn } = require('./repo-identity');
-const { isSameState, keysOf } = require('./project-changes');
+const { keysOf } = require('./project-changes');
 
 const CLAIM_MS = 10 * 60 * 1000; // longer than a function call can last
 const RECHECK_MS = 7 * 24 * 3600 * 1000; // a missing repository may become public again
@@ -94,15 +96,16 @@ function createLedger({ db, now }) {
 
   const isLive = (held) => !!held && held.until.toMillis() > now().getTime();
 
+  // `itemRef` is left out when `check` has to find out which item it is about.
   // `check(entry, item, tx)` may read more. It returns { refused } when no work is needed;
   // otherwise the repository is claimed and what it returned is passed on.
   // -> { refused } | { inProgress: true } | { claimId, item, ...checked }
   function claim({ repoId, itemRef, check }) {
     const claimId = crypto.randomUUID();
     return db.runTransaction(async (tx) => {
-      const [entrySnap, itemSnap] = await tx.getAll(entryRef(repoId), itemRef);
+      const [entrySnap, itemSnap] = await tx.getAll(entryRef(repoId), ...(itemRef ? [itemRef] : []));
       const data = entrySnap.data() || { repoId };
-      const item = itemSnap.data() || null;
+      const item = (itemSnap && itemSnap.data()) || null;
       const checked = await check(data.status ? data : null, item, tx);
       if (checked.refused) return checked;
       if (isLive(data.claim)) return { inProgress: true };
@@ -148,7 +151,7 @@ function createLedger({ db, now }) {
   // Inside a transaction: records that the project needs no edit for this state. Ends the claim.
   function writeHandled(tx, { entry, repo, names, baseline }) {
     tx.set(entryRef(repo.repoId), {
-      ...entry, status: entry.status || 'linked', names: union(entry.names, names, lower(repo.fullName)), baseline, updatedAt: now(),
+      ...entry, status: entry.status || 'linked', names: union(entry.names, names, lower(repo.fullName)), baseline, baselineItemId: null, updatedAt: now(),
     });
   }
 
@@ -165,13 +168,17 @@ function createLedger({ db, now }) {
     const { changeKey, change, repo } = item;
     const keys = keysOf(item);
     const others = entry.decidedChangeKeys.filter((key) => !keys.includes(key));
+    const silent = { approved: others, rejected: [...others, ...keys], proposed: entry.decidedChangeKeys }[status];
     // A change is about a project on the site, so what is known of the repository stays.
     const decided = changeKey
-      ? { status: entry.status || 'linked', decidedChangeKeys: status === 'proposed' ? others : [...others, ...keys] }
+      ? { status: entry.status || 'linked', decidedChangeKeys: silent }
       : { status, itemId };
-    if (change && status === 'approved') decided.baseline = change.after;
-    // Undone. A baseline that moved on since then stays.
-    if (change && status === 'proposed' && isSameState(entry.baseline, change.after)) decided.baseline = item.applied.baseline;
+    if (change && status === 'approved') Object.assign(decided, { baseline: change.after, baselineItemId: itemId });
+    // Undone. A baseline that something else moved since then stays.
+    if (change && status === 'proposed' && entry.baselineItemId === itemId) {
+      const { baseline, baselineItemId } = item.applied;
+      Object.assign(decided, { baseline, baselineItemId });
+    }
     tx.set(entryRef(item.repoId), {
       ...entry, ...decided, names: union(entry.names, lower(repo.fullName)), updatedAt: now(),
     });
