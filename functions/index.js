@@ -513,7 +513,7 @@ const { undoLastChange, revertPath } = require('./agent/content-ops');
 // like chat/models/track. A browser can't auth at the Cloud Run IAM layer with a
 // Firebase token, so this is the only way to call it from the admin — declaring
 // it here stops a future deploy from silently dropping the allUsers binding.
-const AGENT_SECONDS = 300;
+const AGENT_SECONDS = 540; // drafting a project from a repository can take six minutes
 exports.agent = onRequest({ invoker: 'public', timeoutSeconds: AGENT_SECONDS, memory: '512MiB' }, async (req, res) => {
   const endsAt = Date.now() + AGENT_SECONDS * 1000;
   cors(req, res);

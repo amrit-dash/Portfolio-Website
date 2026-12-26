@@ -153,7 +153,7 @@ async function openAdmin({ draft = START, published = START, isEchoFirst = false
   const { React, render } = fakeReact();
   const fb = {
     db: server.db, serverTimestamp: () => null,
-    auth: { currentUser: {}, onAuthStateChanged: (cb) => { setImmediate(() => cb({})); return () => {}; } },
+    auth: { currentUser: { getIdToken: async () => 'T' }, onAuthStateChanged: (cb) => { setImmediate(() => cb({})); return () => {}; } },
   };
   const window = { fb, PORTFOLIO_DEFAULTS: {}, PORTFOLIO_DATA: {}, LLM_PROVIDERS: [] };
   const context = vm.createContext({
@@ -164,9 +164,12 @@ async function openAdmin({ draft = START, published = START, isEchoFirst = false
     clearTimeout: (id) => timers.delete(id),
     setInterval: (run) => { admin.everyFewSeconds = run; return 0; },
     clearInterval: () => {},
+    fetch: (...args) => admin.fetch(...args),
   });
   const admin = {
-    server, focused: null,
+    server, focused: null, Store: null, fetch: null,
+    // Moves the clock that the admin code sees.
+    wait: (ms) => vm.runInContext(`{ const now = Date.now; Date.now = () => now() + ${ms}; }`, context),
     get hook() { return render(window.ADMIN_STORE.useContent); },
     get draft() { return server.docs['content/draft'].content; },
     get hero() { return admin.hook.content.hero.name; },
@@ -196,6 +199,7 @@ async function openAdmin({ draft = START, published = START, isEchoFirst = false
   window.window = window;
   for (const file of ['shared-schema.js', 'admin/draft-merge.js']) vm.runInContext(readFileSync(join(PUBLIC, file), 'utf8'), context);
   vm.runInContext(STORE, context);
+  admin.Store = window.ADMIN_STORE.Store;
   admin.hook;
   await settle();
   assert.equal(admin.hook.synced, isLoaded);
@@ -729,4 +733,33 @@ shared('the notice names what was changed on both sides, and a deleted project',
   assert.match(lines[0], /Yours was kept. Check: Hero & intro\./);
   assert.match(lines[1], /"Two" \(Projects\) was deleted elsewhere/);
   assert.deepEqual([admin.hero, admin.projects], ['Mine', ['p1']]);
+});
+
+/* ---------- an agent request that is dropped ---------- */
+
+test('a dropped agent request says what is known, by how long it took', async () => {
+  const admin = await openAdmin();
+  const dropAfter = (ms) => { admin.fetch = async () => { admin.wait(ms); throw new TypeError('Failed to fetch'); }; };
+  dropAfter(61e3);
+  const late = await admin.Store.agentTurn({ message: 'go' });
+  assert.equal(late.error, 'connection-lost');
+  assert.match(late.message, /may still be working/);
+  assert.match(late.message, /reload/);
+  assert.doesNotMatch(late.message, /deploy|reach/);
+  assert.equal((await admin.Store.automation('runWorkflow')).error, 'unreachable'); // the other pages have their own words
+  dropAfter(1e3);
+  assert.equal((await admin.Store.agentTurn({ message: 'go' })).error, 'unreachable');
+});
+
+shared('what a turn commits after its request was dropped is joined with later edits', async (open) => {
+  const admin = await open();
+  await admin.hook.flushDraftNow();
+  admin.hook.setAgentBusy(true);
+  admin.hook.setAgentBusy(false); // dropped, while the server goes on
+  admin.type('Typed after');
+  admin.approveOnServer(); // stands for the commit of the turn
+  await admin.autosave();
+  await admin.autosave();
+  assert.deepEqual([admin.draft.hero.name, admin.draft.projects.map(({ id }) => id)], ['Typed after', ['new', 'p1']]);
+  assert.deepEqual([admin.hero, admin.projects], ['Typed after', ['new', 'p1']]);
 });

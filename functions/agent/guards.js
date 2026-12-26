@@ -6,6 +6,7 @@
    and the admin agent now has its OWN keys in config/agent — never editable by a
    tool either, since config/* is not a content/draft path). */
 
+const crypto = require('node:crypto');
 const { parseRepoUrl } = require('../automation/repo-identity');
 
 const BLOCKLIST_PATTERNS = [
@@ -63,18 +64,45 @@ function filterToolsForMode(tools, { inboxMode } = {}) {
 /* ---------- projects from GitHub: only through Review ---------- */
 
 // GitHub's own pages. No account can have these names, so what follows is not a repository.
-const GITHUB_PAGES = /^(?:orgs|users|topics|sponsors|collections|marketplace|apps|features|settings|stars)\//i;
+const GITHUB_PAGES = new RegExp(`^(?:${[
+  'about', 'account', 'advisories', 'apps', 'codespaces', 'collections', 'contact', 'customer-stories', 'dashboard',
+  'enterprise', 'events', 'explore', 'features', 'issues', 'join', 'login', 'logout', 'marketplace', 'new', 'notifications',
+  'organizations', 'orgs', 'pricing', 'pulls', 'resources', 'search', 'security', 'sessions', 'settings', 'signup', 'site',
+  'solutions', 'sponsors', 'stars', 'topics', 'trending', 'users',
+].join('|')})/`, 'i');
 
 const textsIn = (value) => {
   if (typeof value === 'string') return [value];
   return value && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : [];
 };
 
-/* 'owner/name', in lower case, of every repository a project links to. The agent can write
-   links in any shape, so every text inside `links` counts. */
+/* A github.com address as a browser would open it: without user name, last dot of the host,
+   percent-encoding and double slashes, all of which parseRepoUrl refuses. */
+function plainGithubAddress(text) {
+  const address = text.replace(/^git@github\.com:/i, 'github.com/').replace(/^\/\//, '');
+  try {
+    const url = new URL(/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(address) ? address : `https://${address}`);
+    const host = url.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+    return host === 'github.com' ? `https://github.com${decodeURIComponent(url.pathname).replace(/\/{2,}/g, '/')}` : null;
+  } catch {
+    return null;
+  }
+}
+
+// -> 'owner/name' in lower case, or null. The whole text has to be an address: one that only
+// mentions a repository is no link.
+function repoAt(text) {
+  const address = text.trim();
+  if (!address || /\s/.test(address)) return null;
+  const name = parseRepoUrl(plainGithubAddress(address)) || parseRepoUrl(address);
+  return name && !GITHUB_PAGES.test(name) ? name.toLowerCase() : null;
+}
+
+/* 'owner/name' of every repository a project links to. The agent can put a link into any
+   field and shape, so every text counts, except the pictures. */
 function githubReposOf(project) {
-  const names = textsIn(project && project.links).map(parseRepoUrl).filter((name) => name && !GITHUB_PAGES.test(name));
-  return [...new Set(names.map((name) => name.toLowerCase()))];
+  const { image, gallery, ...rest } = project || {};
+  return [...new Set(textsIn(rest).map(repoAt).filter(Boolean))];
 }
 
 function countOf(values) {
@@ -99,6 +127,19 @@ function newGithubProjects(before, after) {
     && githubReposOf(project).some((name) => isMore(repos, oldRepos, name)));
 }
 
+/* `before` as a baseline for what comes next: a project that `after` does not have any more
+   gives up its ID and title, so that a new project cannot pass as an edit of it. Its links
+   stay, so the project itself can be put back. */
+function forgetRemoved(before, after) {
+  const left = countOf(projectsIn(after).map(keyOf));
+  return projectsIn(before).map((project) => {
+    const key = keyOf(project);
+    const count = left.get(key) || 0;
+    left.set(key, count - 1);
+    return count > 0 ? project : { ...project, id: `removed ${crypto.randomUUID()}` };
+  });
+}
+
 module.exports = {
   BLOCKLIST_PATTERNS,
   UNSAFE_KEY,
@@ -111,4 +152,5 @@ module.exports = {
   filterToolsForMode,
   githubReposOf,
   newGithubProjects,
+  forgetRemoved,
 };

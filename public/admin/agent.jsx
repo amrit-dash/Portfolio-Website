@@ -697,7 +697,8 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
             : <div className="agentmsg__reveal">{mdInline ? mdInline(displayText) : displayText}</div>}
         {msg.bounded && <div className="helptext" style={{ marginTop: 4 }}>⚠ stopped at the tool-iteration limit.</div>}
 
-        {!!msg.error && !msg.pending && (
+        {/* After a lost connection the turn may still be running: a retry would do it twice. */}
+        {!!msg.error && !msg.pending && msg.errorCode !== 'connection-lost' && (
           <div className="agentmsg__retry" onMouseDown={(e) => e.stopPropagation()}>
             <Btn sm kind="ghost" icon="reset" disabled={quickReplyDisabled} onClick={() => onRetry && onRetry(msgIndex)}>
               Retry

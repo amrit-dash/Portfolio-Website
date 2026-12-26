@@ -1090,6 +1090,7 @@ const Store = {
     const tok = await this._ownerToken();
     if (!tok) return { error: 'not-signed-in', message: 'Sign in as the owner to use the agent.' };
     const url = base + path;
+    const sentAt = Date.now();
     let r;
     try {
       r = await fetch(url, {
@@ -1098,6 +1099,13 @@ const Store = {
         body: JSON.stringify(payload || {}),
       });
     } catch (e) {
+      // Browsers give up on a long wait, but the turn goes on. It stores its messages at the end.
+      if (path === '/agent' && Date.now() - sentAt > 60e3) {
+        return {
+          error: 'connection-lost',
+          message: 'The connection ended before the agent answered. It may still be working. If it finishes, its answer is in this chat after you reload the page. Wait a few minutes and reload before you ask again.',
+        };
+      }
       return {
         error: 'unreachable',
         message: `Couldn't reach ${url} (${(e && e.message) || 'network error'}). `

@@ -72,7 +72,7 @@ const automation = (over = {}) => ({
 async function turn(over = {}) {
   const session = new DraftSession({ db, FieldValue, chatId: 't' });
   await session.load();
-  const ctx = { session, db, FieldValue, chatId: 't', automation: automation(), endsAt: T0 + 5 * MIN, inboxMode: false, ...over };
+  const ctx = { session, db, FieldValue, chatId: 't', automation: automation(), endsAt: T0 + 9 * MIN, inboxMode: false, ...over };
   const use = (name, args = {}) => executeTool(name, args, ctx);
   return { ctx, session, use };
 }
@@ -178,6 +178,9 @@ test('an edit that cannot be saved, or changes nothing, leaves the workflow on',
   assert.equal((await use('updateWorkflow', { id, schedule: { hour: 99 } })).error, 'invalid-workflow');
   assert.equal((await use('updateWorkflow', { id, enabled: false })).error, 'no-fields');
   assert.equal((await use('updateWorkflow', { id, name: null, schedule: null, steps: null })).error, 'no-fields');
+  for (const empty of [{ steps: [] }, { schedule: {} }, { steps: '[]', schedule: '{}' }]) {
+    assert.equal((await use('updateWorkflow', { id, ...empty })).error, 'no-fields');
+  }
   assert.equal((await use('updateWorkflow', { id: 'gone', name: 'X' })).error, 'workflow-not-found');
   assert.equal((await use('updateWorkflow', { name: 'X' })).error, 'workflow-not-found');
   assert.deepEqual(await read(`workflows/${id}`), earlier);
@@ -278,14 +281,24 @@ test('at most one draft per turn, but a repository known already does not count'
 });
 
 test('no draft is started that could not finish in this turn', async () => {
-  for (const [endsAt, expected] of [[T0 + 269e3, 'not-enough-time'], [undefined, 'not-enough-time'], [T0 + 270e3, undefined]]) {
+  for (const [endsAt, expected] of [[T0 + 344e3, 'not-enough-time'], [undefined, 'not-enough-time'], [T0 + 345e3, undefined]]) {
     const { use } = await turn({ endsAt });
     const result = await use('draftProjectFromRepo', { url: REPO });
     assert.equal(result.error, expected);
     if (!expected) continue;
-    assert.match(result.message, /Workflows page/);
+    assert.match(result.message, /six minutes.*Workflows page/);
     assert.deepEqual([world.asked.length, world.caps], [0, 0]);
   }
+});
+
+test('no draft is started after an edit in the same turn', async () => {
+  const { use, session } = await turn();
+  await use('setContentPath', { path: 'hero.title', value: 'Hello' });
+  const result = await use('draftProjectFromRepo', { url: REPO });
+  assert.deepEqual([result.ok, result.error], [false, 'unsaved-edits']);
+  assert.match(result.message, /new message/);
+  assert.equal((await use('addItem', { collection: 'projects', item: linked(REPO) })).error, 'unsaved-edits');
+  assert.deepEqual([world.asked.length, session.content.hero.title], [0, 'Hello']);
 });
 
 test('a rejected repository stays rejected, and one that waits is not drafted twice', async () => {
@@ -335,6 +348,29 @@ test('addItem with a repository link goes to Review and leaves the draft alone',
   assert.deepEqual([session.dirty, session.changedPaths, session.content.projects], [false, [], SITE]);
 });
 
+test('addItem finds the link in any field, and says which shape links have', async () => {
+  for (const item of [{ url: REPO, github: REPO }, { links: [{ label: 'GitHub', href: 'https://me@github.com./oct%6F/demo' }] }]) {
+    await db.recursiveDelete(db.collection('review_items'));
+    await db.recursiveDelete(db.collection('github_repos'));
+    const { use, session } = await turn();
+    const result = await use('addItem', { collection: 'projects', item: JSON.stringify({ id: 'p9', title: 'Nine', ...item }) });
+    assert.deepEqual([result.ok, result.sentToReview, session.dirty], [true, true, false]);
+  }
+  assert.match(JSON.stringify(ALL_TOOLS.find(({ name }) => name === 'addItem')), /links\?: \[\{label, href\}\]/);
+});
+
+test('texts that only mention a repository, pictures and pages of GitHub itself are no link', async () => {
+  const { use, session } = await turn();
+  const item = {
+    id: 'p3', title: 'Three', tags: ['a'], desc: 'github.com/octo/demo/ holds the code. See https://github.com/octo/demo',
+    image: 'https://github.com/octo/demo/raw/main/a.png', gallery: 'https://github.com/octo/demo/raw/main/b.png',
+    links: ['enterprise/contact', 'solutions/x', 'resources/x', 'security/x', 'login/oauth', 'search/advanced', 'orgs/acme', 'features/actions', 'octo'].map((path) => ({ label: 'x', href: `https://github.com/${path}` })),
+  };
+  assert.equal((await use('addItem', { collection: 'projects', item })).ok, true);
+  assert.equal(session.content.projects.length, 3);
+  assert.equal(world.asked.length, 0);
+});
+
 test('addItem in inbox mode neither adds nor drafts a repository', async () => {
   const { use, session } = await turn({ inboxMode: true });
   const result = await use('addItem', { collection: 'projects', item: linked(REPO) });
@@ -351,6 +387,13 @@ test('every other way to add a repository project is refused and changes nothing
     ['projects', [...SITE, linked('https://github.com/octo/one')]], // a repository linked by another
     ['projects', [...SITE, { id: 'p9', title: 'Nine', links: [REPO] }]],
     ['projects', [...SITE, { id: 'p9', title: 'Nine', links: [{ label: 'Code', url: `${REPO}/blob/main/x.md` }] }]],
+    // Outside `links`, or written so that the shared parser does not read it.
+    ...['url', 'github', 'repo', 'link', 'href', 'desc'].map((field) => ['projects.2', { id: 'p9', title: 'Nine', [field]: REPO }]),
+    ['projects.1', { id: 'p9', title: 'Nine', repo: REPO, url: REPO, link: REPO }],
+    ['projects.2', { id: 'p9', title: 'Nine', meta: { code: [{ at: ` ${REPO} ` }] } }],
+    ...['https://me@github.com/octo/demo', 'me:pw@github.com/octo/demo', 'https://github.com./octo/demo', 'https://github.com/oct%6F/demo', 'https://github.com//octo/demo',
+      'https:/github.com/octo/demo', 'git@github.com:octo/demo.git', 'ssh://git@github.com/octo/demo.git', '//github.com/octo/demo',
+    ].map((href) => ['projects.2', linked(href)]),
     ['projects.2', linked(REPO)],
     ['projects.7', linked(REPO)],
     ['projects.1', linked(REPO)], // in the place of another project
@@ -400,6 +443,35 @@ test('projects without a repository, and edits of existing ones, work as before'
   assert.equal(world.asked.length, 0);
 });
 
+test('an ID freed in this turn does not stand for a new project', async () => {
+  const { use, session } = await turn();
+  const [one] = SITE;
+  assert.equal((await use('removeItem', { collection: 'projects', id: 'p1' })).ok, true);
+  const refused = await use('setContentPath', { path: 'projects', value: JSON.stringify([SITE[1], linked(REPO, { id: 'p1' })]) });
+  assert.equal(refused.error, 'github-project-needs-review');
+  assert.deepEqual(session.content.projects, [SITE[1]]);
+  // The project itself can come back.
+  assert.equal((await use('setContentPath', { path: 'projects', value: JSON.stringify([SITE[1], one]) })).ok, true);
+});
+
+test('renaming a project that got its link in this turn is left for a new message', async () => {
+  const { use } = await turn();
+  assert.equal((await use('setContentPath', { path: 'projects.1.links', value: JSON.stringify([{ label: 'GitHub', href: REPO }]) })).ok, true);
+  const result = await use('setContentPath', { path: 'projects.1.id', value: 'zwei' });
+  assert.equal(result.error, 'github-project-needs-review');
+  assert.match(result.message, /already exists.*new message/);
+});
+
+test('after a sync, a repository project that was in the draft can be put back', async () => {
+  await db.doc('content/published').set({ content: { projects: [linked(REPO)] } });
+  const { use, session } = await turn();
+  assert.equal((await use('syncDraftFromPublished')).ok, true);
+  assert.equal((await use('setContentPath', { path: 'projects', value: JSON.stringify([...session.content.projects, SITE[0]]) })).ok, true);
+  const other = linked('https://github.com/octo/two', { id: 'p1' });
+  assert.equal((await use('setContentPath', { path: 'projects', value: JSON.stringify([linked(REPO), SITE[0], { ...other, id: 'p8' }]) })).error, 'github-project-needs-review');
+  assert.deepEqual(session.content.projects.map(({ id }) => id), ['p9', 'p1']);
+});
+
 test('syncing from published and undoing can bring repository projects back', async () => {
   await db.doc('content/published').set({ content: { projects: [linked(REPO)] } });
   const { use, session } = await turn();
@@ -435,7 +507,7 @@ test('a turn hands its time, mode and automation to the tools', async (t) => {
     providers.generate = async (_, request) => { asked.push(request); return answers.shift(); };
     return runAgentTurn({
       db, FieldValue, agentConfig: { active: 'fake', byProvider: { fake: { model: 'm' } } }, providerKey: 'k', providerCatalog: { fake: { endpoint: '' } },
-      message: 'go', chatId: 't', settings: {}, automation: automation({ now: () => new Date() }), endsAt: Date.now() + 5 * MIN, ...over,
+      message: 'go', chatId: 't', settings: {}, automation: automation({ now: () => new Date() }), endsAt: Date.now() + 9 * MIN, ...over,
     });
   };
   const add = { name: 'addItem', args: { collection: 'projects', item: linked(REPO) } };
@@ -453,4 +525,31 @@ test('a turn hands its time, mode and automation to the tools', async (t) => {
   const inbox = await runTurn([add, { name: 'createWorkflow', args: { name: 'X', schedule: DAILY } }], { inboxMode: true });
   assert.deepEqual(inbox.body.toolCalls.map(({ result }) => result.error), ['github-project-needs-review', 'unknown-tool']);
   assert.ok(!NEW_TOOLS.some((name) => asked[0].tools.some((tool) => tool.name === name) || asked[0].systemPrompt.includes(name)));
+});
+
+test('a turn that fails after drafting names the draft that waits in Review', async (t) => {
+  const { generate } = providers;
+  t.after(() => { providers.generate = generate; });
+  const run = (answers) => {
+    providers.generate = async () => { const next = answers.shift(); if (next instanceof Error) throw next; return typeof next === 'function' ? next() : next; };
+    return runAgentTurn({
+      db, FieldValue, agentConfig: { active: 'fake', byProvider: { fake: { model: 'm' } } }, providerKey: 'k', providerCatalog: { fake: { endpoint: '' } },
+      message: 'go', chatId: 't', settings: {}, automation: automation({ now: () => new Date() }), endsAt: Date.now() + 9 * MIN,
+    });
+  };
+  const draft = { text: '', toolCalls: [{ id: 'a', name: 'draftProjectFromRepo', args: { url: REPO } }] };
+  const down = await run([draft, new Error('Provider is down.')]);
+  assert.deepEqual([down.status, down.body.error, down.body.reviewItem], [502, 'provider-error', { id: 'repo_42', title: 'Model title' }]);
+  assert.match(down.body.message, /^Provider is down\. .*"Model title".*waits in Review/);
+
+  for (const name of ['review_items', 'github_repos']) await db.recursiveDelete(db.collection(name));
+  const edit = { text: '', toolCalls: [{ id: 'b', name: 'setContentPath', args: { path: 'hero.title', value: 'Hello' } }] };
+  // The owner saves while the turn runs.
+  const save = async () => { await db.doc('content/draft').update({ updatedAt: new Date(T0 + MIN) }); return edit; };
+  const stale = await run([draft, save, { text: 'Done.', toolCalls: [] }]);
+  assert.deepEqual([stale.status, stale.body.error, stale.body.reviewItem], [409, 'stale-draft', { id: 'repo_42', title: 'Model title' }]);
+  assert.match(stale.body.message, /waits in Review/);
+
+  const quiet = await run([new Error('Provider is down.')]);
+  assert.deepEqual([quiet.body.message, quiet.body.reviewItem], ['Provider is down.', undefined]);
 });

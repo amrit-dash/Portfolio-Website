@@ -61,6 +61,18 @@ const AUTOMATION_SYSTEM = [
   'A project from a GitHub repository is never added to the draft directly: its draft has to wait in Review until the owner approves it.',
 ].join(' ');
 
+/* For a turn that fails after it put a draft into Review: that draft is stored all the same. */
+function withReviewItem(body, toolLog) {
+  const { result } = toolLog.find((call) => call.result && call.result.sentToReview) || {};
+  if (!result) return body;
+  const { id, title } = result.item || {};
+  return {
+    ...body,
+    message: `${body.message}${/[.!?]$/.test(body.message) ? '' : '.'} The project draft${title ? ` "${title}"` : ''} was finished before that and waits in Review.`,
+    ...(id ? { reviewItem: { id, title } } : {}),
+  };
+}
+
 async function loadChatMeta(db, chatId) {
   const snap = await db.doc(`agent_chats/${chatId}`).get();
   return snap.exists ? (snap.data() || {}) : {};
@@ -199,7 +211,7 @@ async function runAgentTurn({
       });
     } catch (e) {
       const msg = (e && e.message) ? String(e.message) : 'Provider request failed';
-      return { status: 502, body: { error: 'provider-error', provider: providerId, message: msg } };
+      return { status: 502, body: withReviewItem({ error: 'provider-error', provider: providerId, message: msg }, toolLog) };
     }
 
     reply = gen.text || reply;
@@ -240,7 +252,7 @@ async function runAgentTurn({
 
   const commitResult = await session.commit();
   if (!commitResult.ok && commitResult.reason === 'stale-precondition') {
-    return { status: 409, body: { error: 'stale-draft', message: 'Draft changed during the turn — retry.' } };
+    return { status: 409, body: withReviewItem({ error: 'stale-draft', message: 'Draft changed during the turn — retry.' }, toolLog) };
   }
   if (commitResult.ok && commitResult.changed) {
     await archiveDraftSnapshot({ db, FieldValue, content: session.content, source: 'agent' });
