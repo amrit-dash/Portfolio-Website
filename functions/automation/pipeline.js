@@ -190,9 +190,11 @@ async function deleteUnshown(deps, { images, keepUrls = [] }) {
   await deleteImages({ bucket: deps.bucket, images, keepUrls: [...keepUrls, ...shown] });
 }
 
-// Those of an approved item stay: earlier versions of the site can still show them.
+// Earlier versions of the site can still show the images of an item that was approved once.
+const mayBePublished = (item) => item.status === 'approved' || !!item.wasApproved;
+
 async function deleteReplaced(deps, { previous, images }) {
-  if (!previous || previous.status === 'approved') return;
+  if (!previous || mayBePublished(previous)) return;
   await deleteUnshown(deps, { images: previous.images, keepUrls: images.map(({ url }) => url) });
 }
 
@@ -322,5 +324,5 @@ const actions = {
 module.exports = {
   processRepo, draftFromLink, draftAgain, actions,
   // for review.js
-  loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient, deleteUnshown,
+  loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient, deleteUnshown, mayBePublished,
 };

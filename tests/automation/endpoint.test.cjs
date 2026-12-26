@@ -16,33 +16,46 @@ test('a known action gets the body and deps', async (t) => {
   assert.deepEqual(await handle({ action: 'echo', value: 'a' }), { status: 200, body: { got: 'a', at: 5 } });
 });
 
-test('a thrown error becomes a logged 500 with tokens removed', async (t) => {
+test('an unexpected error gives a fixed message, and only its code or class is logged', async (t) => {
   t.after(() => { delete ACTIONS.boom; });
-  const secrets = ['ghu_abcDEF1234567890', 'github_pat_11AA_bbCC', 'sk-proj-abc123def456', 'AIzaSyA-abc123', 'xyz.opaque-token', 'qs-secret'];
-  ACTIONS.boom = async () => {
-    throw new Error(`failed ${secrets.slice(0, 4).join(' ')} Bearer ${secrets[4]} https://x.test/?key=${secrets[5]}`);
-  };
-  const logs = [];
-  const handle = createAutomationHandler({ alog: (...args) => logs.push(args) });
-  const res = await handle({ action: 'boom' });
-  assert.equal(res.status, 500);
-  assert.equal(res.body.error, 'internal');
-  assert.match(res.body.message, /^failed /);
-  assert.equal(logs.length, 1);
-  assert.equal(logs[0][0], 'ERROR');
-  const out = JSON.stringify([res, logs]);
-  for (const s of secrets) assert.ok(!out.includes(s), `leaked ${s}`);
+  const cases = [
+    [new TypeError('README TEXT'), 'TypeError'],
+    [Object.assign(new Error('README TEXT'), { code: 5 }), '5'],
+    [Object.assign(new Error('README TEXT'), { code: 'ECONNRESET' }), 'ECONNRESET'],
+    [Object.assign(new Error('x'), { code: 'README TEXT', name: 'README TEXT' }), 'unknown'],
+    ['README TEXT', 'unknown'],
+    [undefined, 'unknown'],
+  ];
+  const messages = new Set();
+  for (const [thrown, label] of cases) {
+    ACTIONS.boom = async () => { throw thrown; };
+    const logs = [];
+    const res = await createAutomationHandler({ alog: (...args) => logs.push(args) })({ action: 'boom' });
+    assert.deepEqual([res.status, res.body.error], [500, 'internal']);
+    messages.add(res.body.message);
+    assert.deepEqual(logs, [['ERROR', 'automation', { ok: false, action: 'boom', summary: `boom failed: ${label}` }]]);
+    assert.ok(!JSON.stringify(res).includes('README'));
+  }
+  assert.equal(messages.size, 1);
 });
 
-// Runs one message through the handler and returns what the caller would see.
+// Runs one expected failure through the handler and returns what the caller would see.
 async function redacted(t, message) {
   t.after(() => { delete ACTIONS.boom; });
-  ACTIONS.boom = async () => { throw new Error(message); };
+  ACTIONS.boom = async () => { throw Object.assign(new Error(message), { code: 'github-unavailable' }); };
   const logs = [];
   const res = await createAutomationHandler({ alog: (...args) => logs.push(args) })({ action: 'boom' });
+  assert.equal(res.status, 502);
   assert.ok(logs[0][2].summary.endsWith(res.body.message));
   return res.body.message;
 }
+
+test('tokens are removed from the message of an expected failure', async (t) => {
+  const secrets = ['ghu_abcDEF1234567890', 'github_pat_11AA_bbCC', 'sk-proj-abc123def456', 'AIzaSyA-abc123', 'xyz.opaque-token', 'qs-secret'];
+  const out = await redacted(t, `failed ${secrets.slice(0, 4).join(' ')} Bearer ${secrets[4]} https://x.test/?key=${secrets[5]}`);
+  assert.match(out, /^failed /);
+  for (const s of secrets) assert.ok(!out.includes(s), `leaked ${s}`);
+});
 
 test('secrets in quoted JSON, object dumps and key parameters are removed', async (t) => {
   const names = ['access_token', 'refresh_token', 'device_code', 'client_secret', 'api_key', 'apikey',

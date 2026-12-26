@@ -3,6 +3,7 @@
 // answer is used unless it passes validateDraft. Links always come from the repository.
 // No Firebase or provider imports: the model call arrives as `generateDraft`.
 
+const { isDeepStrictEqual } = require('node:util');
 const { parseRepoUrl } = require('./repo-identity');
 
 const README_CHARS = 12000;
@@ -81,6 +82,17 @@ function mergeLinks(existing, added) {
   const kept = listOf(existing);
   const have = new Set(kept.map(linkKey));
   return [...kept, ...added.filter((link) => !have.has(linkKey(link)))];
+}
+
+// Applies to `live` what `proposed` changed compared with `base`, the links it was made from.
+// Links that others added or renamed since then stay.
+function mergeLinkEdits({ live, base, proposed }) {
+  const [now, was, next] = [live, base, proposed].map(listOf);
+  if (isDeepStrictEqual(now, was)) return next;
+  const has = (links, link) => links.some((one) => isDeepStrictEqual(one, link));
+  const hasAddress = (links, link) => links.some((one) => linkKey(one) === linkKey(link));
+  const isDropped = (link) => (has(was, link) && !has(next, link)) || (hasAddress(was, link) && !hasAddress(next, link));
+  return mergeLinks(now.filter((link) => !isDropped(link)), next.filter((link) => !has(was, link)));
 }
 
 /* ---------- validation ---------- */
@@ -263,5 +275,5 @@ function createGenerateDraft({
 }
 
 module.exports = {
-  wrapRepoText, validateDraft, draftProject, createGenerateDraft, repoLinks, mergeLinks, slugify,
+  wrapRepoText, validateDraft, draftProject, createGenerateDraft, repoLinks, mergeLinks, mergeLinkEdits, slugify,
 };

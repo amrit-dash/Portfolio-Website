@@ -6,11 +6,12 @@
 const { isDeepStrictEqual } = require('node:util');
 const { deepClone, firestoreSafeValue } = require('../agent/content-ops');
 const { githubNamesIn } = require('./repo-identity');
-const { repoLinks, slugify } = require('./drafter');
+const { repoLinks, mergeLinkEdits, slugify } = require('./drafter');
 const { createLedger } = require('./ledger');
 const { FIELDS, applyEdits, readAcceptFields, readRoleLine } = require('./proposal-fields');
 const {
-  draftAgain, loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient, deleteUnshown,
+  draftAgain, loadSite, exactMatch, requireConfirmed, findItemRef, notFound, reviewError, publicClient,
+  deleteUnshown, mayBePublished,
 } = require('./pipeline');
 
 const MAX_IDS = 100;
@@ -49,12 +50,9 @@ function writeStatus(deps, { tx, ref, item, entry }, { status, ...changes }) {
   createLedger(deps).writeDecision(tx, { entry, item, itemId: ref.id, status: status === 'pending' ? 'proposed' : status });
 }
 
-// Changes only the projects of the draft. Without a draft, one is made from the published site.
-function writeProjects(deps, { tx, site }, projects) {
-  const ref = deps.db.doc('content/draft');
-  const updatedAt = deps.FieldValue.serverTimestamp();
-  if (site.draft) tx.update(ref, { 'content.projects': projects, updatedAt });
-  else tx.set(ref, { content: { ...site.published, projects }, updatedAt });
+// Changes only the projects of the draft, which has to exist.
+function writeProjects(deps, { tx }, projects) {
+  tx.update(deps.db.doc('content/draft'), { 'content.projects': projects, updatedAt: deps.FieldValue.serverTimestamp() });
 }
 
 /* ---------- duplicates ---------- */
@@ -74,6 +72,11 @@ function requireNotOnSite({ site, item, entry, confirmed, exceptId }) {
   const projects = without(site.all, exceptId);
   const found = exactMatch({ projects, repo: item.repo, entry });
   if (found) throw alreadyProject(found.projectId);
+  // A project added from another repository can link to this one as well. The pipeline then
+  // proposes an update of it, but here it means that the repository is on the site.
+  const names = [item.repo.fullName.toLowerCase(), ...entry.names];
+  const linked = projects.find((project) => githubNamesIn(project).some((name) => names.includes(name)));
+  if (linked) throw alreadyProject(linked.id ?? null);
   requireConfirmed(projects.flatMap(githubNamesIn).filter((name) => !confirmed.has(name)));
 }
 
@@ -100,11 +103,11 @@ function requireFilled(project, fields) {
 
 // Both return { projects, applied }: the new project list, and what undoApproval needs.
 function addProject({ item, site }) {
-  const { proposal, roleLine, repoId } = item;
+  const { proposal, roleLine, repo, repoId } = item;
   requireFilled(proposal, REQUIRED);
   const project = firestoreSafeValue(deepClone({
     ...proposal,
-    id: freeId(proposal.id, site.all),
+    id: freeId(slugify(proposal.title, repo.name), site.all),
     title: proposal.title.trim(),
     desc: withRoleLine(proposal.desc, roleLine),
     gallery: proposal.gallery || proposal.image,
@@ -113,18 +116,32 @@ function addProject({ item, site }) {
   return { projects: [project, ...site.editable], applied: { projectId: project.id, before: null, after: project } };
 }
 
+const editedLinks = ({ proposal, current }, target) => mergeLinkEdits({
+  live: target.links, base: (current || {}).links, proposed: proposal.links,
+});
+
+// What an item stores to be compared with its target as it is now. The proposed links are
+// moved along: otherwise a link the target gained would look like one the owner removed.
+const compareWith = (item, target) => ({ current: target, proposal: { ...item.proposal, links: editedLinks(item, target) } });
+
+// Returns { changed, target } instead when fields to accept were edited in the draft since
+// the owner could last see them here.
 function updateProject({ item, site }) {
-  const { proposal, roleLine, targetProjectId } = item;
+  const { roleLine, targetProjectId, current } = item;
   const target = targetProjectId && site.editable.find((project) => project.id === targetProjectId);
   if (!target) throw fail('target-missing', 'The project this would update is not in the draft any more.');
   const fields = FIELDS.filter((field) => item.acceptFields.includes(field));
   if (!fields.length) throw fail('nothing-selected', 'Tick at least one field to update.');
-  requireFilled(proposal, REQUIRED.filter((field) => fields.includes(field)));
+  requireFilled(item.proposal, REQUIRED.filter((field) => fields.includes(field)));
 
   const pick = (project) => Object.fromEntries(fields.filter((field) => project[field] !== undefined).map((field) => [field, project[field]]));
-  const after = firestoreSafeValue(deepClone(pick(proposal)));
-  if (fields.includes('desc')) after.desc = withRoleLine(proposal.desc, roleLine);
+  const after = firestoreSafeValue(deepClone(pick({ ...item.proposal, links: editedLinks(item, target) })));
+  if (fields.includes('desc')) after.desc = withRoleLine(after.desc, roleLine);
   if (fields.includes('gallery') && !after.gallery) after.gallery = after.image || target.image || '';
+
+  const changed = fields.filter((field) => field !== 'links'
+    && !isSame(target[field], (current || {})[field]) && !isSame(target[field], after[field]));
+  if (changed.length) return { changed, target };
   return {
     projects: site.editable.map((project) => (project === target ? { ...project, ...after } : project)),
     applied: { projectId: target.id, before: pick(target), after },
@@ -139,16 +156,27 @@ async function approveItem(deps, { id, client = publicClient(deps) }) {
   const exceptId = item.targetProjectId;
   const confirmed = item.changeKey ? null : await confirmLinks(deps, { item, client, exceptId });
 
-  return decide(deps, { id, status: 'pending' }, (found) => {
+  const result = await decide(deps, { id, status: 'pending' }, (found) => {
+    // A draft made here would lack the bot keys, and publishing it would save them empty.
+    if (!found.site.draft) throw fail('draft-missing', 'There is no draft of the site to put this in.');
     // Turned into a new project meanwhile: then its former target counts as well.
     if (found.item.targetProjectId !== exceptId) throw reviewError('review-busy', 'This item has just been changed. Try again.');
     if (!item.changeKey) requireNotOnSite({ ...found, confirmed, exceptId });
-    const { projects, applied } = found.item.kind === 'update' ? updateProject(found) : addProject(found);
+    const { projects, applied, changed, target } = found.item.kind === 'update' ? updateProject(found) : addProject(found);
+    if (changed) {
+      found.tx.update(found.ref, { ...compareWith(found.item, target), updatedAt: deps.now() });
+      return { changed };
+    }
     writeProjects(deps, found, projects);
     // The images that were not chosen stay, because undoing brings the item back.
     writeStatus(deps, found, { status: 'approved', applied });
     return { outcome: 'approved', itemId: id, projectId: applied.projectId };
   });
+  // Thrown out here, because inside it would cancel the refreshed item.
+  if (result.changed) {
+    throw fail('changed-since', 'The project was edited after this was proposed. Check the new values, then approve again.', { fields: result.changed });
+  }
+  return result;
 }
 
 /* ---------- undo ---------- */
@@ -190,7 +218,7 @@ function undoApproval(deps, { id, confirm }) {
     const live = ((site.published || {}).projects || []).find((one) => one && one.id === projectId);
     const isNew = before === null;
     const result = { outcome: 'undone', itemId: id, projectId, removed: false, restored: [], kept: [], published: !!live };
-    const changes = { applied: null };
+    const changes = { applied: null, wasApproved: true };
 
     if (project && isNew) {
       removeProject({ applied, project, confirm });
@@ -200,7 +228,7 @@ function undoApproval(deps, { id, confirm }) {
       const { next, restored, kept } = restoreFields({ applied, project });
       if (restored.length) writeProjects(deps, found, drafted.map((one) => (one === project ? next : one)));
       Object.assign(result, { restored, kept });
-      changes.current = next; // what the page compares the proposal with
+      Object.assign(changes, compareWith(item, next));
     }
     if (live && !isNew) result.published = result.restored.some((field) => !isSame(before[field], after[field]) && isSame(live[field], after[field]));
     writeStatus(deps, found, { status: 'pending', ...changes });
@@ -226,7 +254,7 @@ async function rejectItems(deps, { ids }) {
         return found.item;
       });
       rejected.push(id);
-      images.push(...item.images);
+      if (!mayBePublished(item)) images.push(...item.images);
     } catch (error) {
       const isExpected = /^review-/.test(error.code);
       if (!isExpected) deps.alog('ERROR', 'automation', { ok: false, summary: 'rejecting an item failed unexpectedly' });
@@ -251,7 +279,7 @@ async function restoreItem(deps, { id, client, deadline }) {
 
 const withImageFlag = (flags, proposal) => [...flags.filter((flag) => flag !== 'needs-images'), ...(proposal.image ? [] : ['needs-images'])];
 
-// Stores the owner's edits; what is left out stays. -> { outcome: 'saved', itemId }
+// Stores the owner's edits; what is left out stays. -> { outcome: 'saved', itemId, proposal }
 function saveItem(deps, { id, proposal: edits, acceptFields, roleLine }) {
   return decide(deps, { id, status: 'pending' }, ({ tx, ref, item, site }) => {
     const changes = {};
@@ -272,7 +300,7 @@ function saveItem(deps, { id, proposal: edits, acceptFields, roleLine }) {
     invalid.push(...Object.keys(changes).filter((key) => changes[key] === undefined));
     if (invalid.length) throw fail('invalid-fields', 'Some fields hold a value that cannot be saved.', { fields: invalid });
     tx.update(ref, { ...changes, updatedAt: deps.now() });
-    return { outcome: 'saved', itemId: id };
+    return { outcome: 'saved', itemId: id, proposal: changes.proposal || item.proposal };
   });
 }
 
@@ -280,13 +308,14 @@ function saveItem(deps, { id, proposal: edits, acceptFields, roleLine }) {
 async function convertToNew(deps, { id, client = publicClient(deps) }) {
   const item = (await findItemRef(deps, id).get()).data();
   requireStatus(item, 'pending');
+  const result = { outcome: 'converted', itemId: id };
+  if (item.kind === 'new') return result;
   if (item.changeKey) throw alreadyProject(item.targetProjectId);
   const confirmed = await confirmLinks(deps, { item, client });
 
   return decide(deps, { id, status: 'pending' }, (found) => {
-    const { tx, ref, item: { kind, proposal, repo, repoId } } = found;
-    const result = { outcome: 'converted', itemId: id };
-    if (kind === 'new') return result;
+    const { tx, ref, item: { kind, proposal, repo } } = found;
+    if (kind === 'new') return result; // converted by another call meanwhile
     requireNotOnSite({ ...found, confirmed });
     tx.update(ref, {
       kind: 'new',
@@ -294,7 +323,7 @@ async function convertToNew(deps, { id, client = publicClient(deps) }) {
       current: null,
       acceptFields: [],
       // The links were joined with those of the project it is not.
-      proposal: { ...proposal, id: slugify(proposal.title, repo.name), links: repoLinks(repo), repoId },
+      proposal: { ...proposal, links: repoLinks(repo) },
       updatedAt: deps.now(),
     });
     return result;

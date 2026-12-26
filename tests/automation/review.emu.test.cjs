@@ -244,6 +244,23 @@ test('a repository that became a project meanwhile is not added again', async ()
   await fails('approveItem', { id }, 'already-project', 409, { projectId: 'there' });
 });
 
+test('a repository linked from a project of another repository gets no second project', async () => {
+  const names = { entry: { names: ['octo/app-api', 'octo/api-old'] }, repoId: 43, name: 'octo/app-api' };
+  await db.doc('github_repos/42').set({ repoId: 42, names: ['octo/app'], status: 'linked', itemId: null, baseline: null, decidedChangeKeys: [], updatedAt: new Date(T0) });
+  for (const href of ['Octo/App-API', 'octo/api-old']) {
+    for (const where of ['draft', 'published']) {
+      const mono = project({ id: 'app', repoId: 42, links: [link('octo/app'), link(href)] });
+      const id = await seedNew({}, names);
+      await site({ [where]: [mono] });
+      await unchanged(() => fails('approveItem', { id }, 'already-project', 409, { projectId: 'app' }));
+      await seedNew({ kind: 'update', targetProjectId: 'app', current: mono, acceptFields: ['desc'] }, names);
+      await fails('convertToNew', { id }, 'already-project', 409, { projectId: 'app' });
+      assert.equal((await item(id)).kind, 'update');
+      if (where === 'draft') await ok('approveItem', { id }); // its own target does not block it
+    }
+  }
+});
+
 test('while a project link cannot be confirmed nothing is approved', async () => {
   const id = await seedNew();
   await site({ published: [project({ links: [link('octo/other')] })] });
@@ -263,17 +280,20 @@ test('a link added after the links were looked up is not trusted', async () => {
   assert.equal((await item()).status, 'pending');
 });
 
-test('a draft without updatedAt works, and a draft that is missing starts from the published site', async () => {
+test('a draft without updatedAt works, but a missing draft is never made up', async () => {
   const id = await seedNew();
   await db.doc('content/draft').set({ content: { projects: [project()] } });
   await ok('approveItem', { id });
   assert.ok((await read('content/draft')).updatedAt);
-  await db.doc('content/draft').delete();
-  await db.doc('content/published').set({ content: { hero: { name: 'Live' }, projects: [project()] } });
+  // The published site has no bot keys, so a draft made from it would lose them.
   await seedNew();
-  await ok('approveItem', { id });
-  const content = await draft();
-  assert.deepEqual([content.hero, content.projects.map((p) => p.id)], [{ name: 'Live' }, ['demo-app', 'p1']]);
+  for (const remove of [() => db.doc('content/draft').set({ updatedAt: new Date(T0) }), () => db.doc('content/draft').delete()]) {
+    await remove();
+    await unchanged(() => fails('approveItem', { id }, 'draft-missing', 409));
+  }
+  const update = await seedUpdate();
+  await db.doc('content/draft').delete();
+  await unchanged(() => fails('approveItem', { id: update }, 'draft-missing', 409));
 });
 
 test('a taken project ID gets a number', async () => {
@@ -284,17 +304,25 @@ test('a taken project ID gets a number', async () => {
   assert.equal((await item()).applied.projectId, 'demo-app-3');
 });
 
+test('the project ID comes from the title at approval', async () => {
+  const id = await seedNew({ proposal: { title: ' Live House ' } });
+  assert.equal((await ok('approveItem', { id })).projectId, 'live-house');
+  assert.deepEqual([(await projects())[0].id, (await projects())[0].title], ['live-house', 'Live House']);
+});
+
 test('an item being drafted again cannot be decided or edited', async () => {
   const id = await seedNew({}, { entry: liveClaim() });
   await unchanged(async () => {
     await fails('approveItem', { id }, 'review-busy', 409);
     await fails('saveItem', { id, roleLine: 'x' }, 'review-busy', 409);
-    await fails('convertToNew', { id }, 'review-busy', 409);
     const { failed } = await ok('rejectItems', { ids: [id] });
     assert.equal(failed[0].error, 'review-busy');
   });
   clock += 60e3;
   await ok('approveItem', { id });
+  await seedUpdate();
+  await db.doc('github_repos/42').update({ claim: { id: 'other', until: new Date(clock + 1) } });
+  await fails('convertToNew', { id }, 'review-busy', 409);
 });
 
 test('unknown items and wrong states', async () => {
@@ -352,6 +380,71 @@ test('an update needs a field to accept, and accepted fields must be filled', as
   await setItem({ acceptFields: ['gallery'] });
   await ok('approveItem', { id });
   assert.equal((await projects())[1].gallery, 'assets/projects/i.svg');
+});
+
+test('a field edited in the draft meanwhile is shown first and approved after that', async () => {
+  const id = await seedUpdate({ acceptFields: ['desc', 'cat', 'tags', 'links'], proposal: { desc: 'New text.', cat: 'New cat', tags: ['T'] } });
+  // `tags` was edited to what is proposed, `title` is not accepted.
+  await setProject(1, { desc: 'Edited.', tags: ['T'], title: 'Edited title', links: [link('octo/first'), link('octo/second')] });
+  world.github['octo/second'] = rawRepo({ id: 10, full_name: 'octo/second' });
+  const was = [await read('content/draft'), await read('content/published'), await ledger()];
+  await fails('approveItem', { id }, 'changed-since', 409, { fields: ['desc'] });
+  assert.deepEqual([await read('content/draft'), await read('content/published'), await ledger()], was);
+  const live = (await projects())[1];
+  const saved = await item();
+  assert.deepEqual([saved.status, saved.current, saved.applied], ['pending', live, null]);
+  await ok('approveItem', { id });
+  assert.deepEqual((await projects())[1], {
+    ...live, desc: 'New text.', cat: 'New cat', links: ['octo/first', 'octo/second', 'octo/demo'].map(link),
+  });
+});
+
+test('two updates of one project keep each other\'s links', async () => {
+  const first = await seedUpdate();
+  const second = await seedNew({
+    kind: 'update', targetProjectId: 'mine', current: target(), acceptFields: ['links'],
+    proposal: { links: [link('octo/first'), link('octo/two')] },
+  }, { repoId: 43, name: 'octo/two' });
+  await ok('approveItem', { id: first });
+  await ok('approveItem', { id: second });
+  const hrefs = async () => (await projects())[1].links.map((l) => l.href.split('/').slice(3).join('/'));
+  assert.deepEqual(await hrefs(), ['octo/first', 'octo/demo', 'octo/two']);
+  // The first one no longer has the links it left, so they stay as they are.
+  assert.deepEqual((await ok('undoApproval', { id: first })).kept, ['links']);
+  assert.deepEqual((await ok('undoApproval', { id: second })).restored, ['links']);
+  assert.deepEqual(await hrefs(), ['octo/first', 'octo/demo']);
+  await ok('approveItem', { id: first });
+  await ok('approveItem', { id: second });
+  assert.deepEqual(await hrefs(), ['octo/first', 'octo/demo', 'octo/two']);
+});
+
+test('a link the owner removed or renamed in the form changes, others stay', async () => {
+  const [a, b, c, added] = ['a', 'b', 'c', 'added'].map((n) => ({ label: n, href: `https://${n}.example.com` }));
+  const renamed = { ...b, label: 'Renamed' };
+  const current = target({ links: [a, b, c] });
+  const cases = [
+    [[a, b, c], [c, renamed, link('octo/demo')]], // nothing changed meanwhile: exactly what the form shows
+    [[a, b, c, added], [c, added, renamed, link('octo/demo')]],
+    [[{ ...a, label: 'relabelled' }, c], [c, renamed, link('octo/demo')]],
+  ];
+  for (const [live, expected] of cases) {
+    const id = await seedUpdate({ current, proposal: { links: [c, renamed, link('octo/demo')] } });
+    await setProject(1, { links: live });
+    await ok('approveItem', { id });
+    assert.deepEqual((await projects())[1].links, expected);
+  }
+});
+
+test('undoing merged links keeps those added by others, also when approved again', async () => {
+  const id = await seedUpdate();
+  const other = { label: 'Docs', href: 'https://docs.example.com' };
+  await setProject(1, { links: [link('octo/first'), other] });
+  for (let i = 0; i < 2; i += 1) {
+    await ok('approveItem', { id });
+    assert.deepEqual((await projects())[1].links, [link('octo/first'), other, link('octo/demo')]);
+    assert.deepEqual((await ok('undoApproval', { id })).restored, ['links']);
+    assert.deepEqual((await projects())[1].links, [link('octo/first'), other]);
+  }
 });
 
 test('a change to a linked project is approved without asking about other links', async () => {
@@ -419,8 +512,8 @@ test('undoing when the project was deleted already', async () => {
 });
 
 test('undoing an update restores only fields that were not edited since', async () => {
-  const id = await seedUpdate({ acceptFields: ['desc', 'links', 'cat'], proposal: { desc: 'New text.', cat: 'New cat' } });
   const { cat: _, ...withoutCat } = target();
+  const id = await seedUpdate({ acceptFields: ['desc', 'links', 'cat'], proposal: { desc: 'New text.', cat: 'New cat' }, current: withoutCat });
   await site({ draft: [project(), withoutCat], published: [withoutCat] });
   await ok('approveItem', { id });
   await setProject(1, { desc: 'My own words.', title: 'Renamed' });
@@ -497,6 +590,20 @@ test('images a project shows survive a rejection, and a failed delete is only lo
   assert.deepEqual((await ok('rejectItems', { ids: [id] })).rejected, [id]);
 });
 
+test('images of an item that was approved once are kept', async () => {
+  const id = await seedNew();
+  await ok('approveItem', { id });
+  await ok('undoApproval', { id });
+  await ok('saveItem', { id, roleLine: 'x' });
+  await ok('rejectItems', { ids: [id] });
+  world.github['octo/demo'] = rawRepo();
+  await ok('restoreItem', { id });
+  assert.deepEqual(world.deleted, []);
+  await db.doc(`review_items/${id}`).update({ images: [imageOf(id, 'ccc')] }); // drafted after the approval
+  await ok('rejectItems', { ids: [id] });
+  assert.deepEqual(world.deleted, [`public/review/${id}/ccc.png`]);
+});
+
 test('rejecting a change remembers it and leaves the repository status alone', async () => {
   const id = await seedChange();
   await db.doc('github_repos/42').update({ decidedChangeKeys: ['older'] });
@@ -524,7 +631,11 @@ test('an update can become a new project with only its own links', async () => {
   assert.deepEqual([saved.kind, saved.targetProjectId, saved.current, saved.acceptFields, saved.status], ['new', null, null, [], 'pending']);
   assert.deepEqual(saved.proposal.links, [link('octo/demo'), { label: 'Live Site', href: 'https://demo.example.com/' }]);
   assert.deepEqual([saved.proposal.title, saved.proposal.repoId], ['Demo App', 42]);
+  world.asked = [];
+  await setProject(0, { links: [link('octo/unknown')] });
   await unchanged(() => ok('convertToNew', { id }));
+  assert.deepEqual(world.asked, []);
+  await setProject(0, { links: [] });
   await ok('approveItem', { id });
   assert.deepEqual((await projects()).map((p) => p.id), ['demo-app', 'p1', 'mine']);
 });
@@ -557,10 +668,11 @@ test('edits are saved field by field', async () => {
     title: 'New Name', cat: 'Tools', type: '.tool', desc: 'Two\nlines.', tags: [' A ', 'A', '', 'B'], skills: ['rag'],
     links: [{ label: ' Live ', href: ' https://x.example.com ', extra: 1 }, { label: '', href: '' }], image: own,
   };
-  assert.deepEqual(await ok('saveItem', { id, proposal: edits, roleLine: 'I helped.' }), { outcome: 'saved', itemId: id });
+  const result = await ok('saveItem', { id, proposal: edits, roleLine: 'I helped.' });
   const saved = await item();
+  assert.deepEqual(result, { outcome: 'saved', itemId: id, proposal: saved.proposal });
   assert.deepEqual(saved.proposal, {
-    ...edits, id: 'new-name', tags: ['A', 'B'], links: [{ label: 'Live', href: 'https://x.example.com' }], gallery: own, repoId: 42,
+    ...edits, id: 'demo-app', tags: ['A', 'B'], links: [{ label: 'Live', href: 'https://x.example.com' }], gallery: own, repoId: 42,
   });
   assert.deepEqual([saved.roleLine, saved.updatedAt.toMillis(), saved.status, saved.flags], ['I helped.', T0 + 1000, 'pending', ['draft-failed']]);
   await ok('saveItem', { id, proposal: { image: '', title: '' } });
@@ -570,9 +682,11 @@ test('edits are saved field by field', async () => {
 test('the whole proposal can be sent back, but nothing else can be set', async () => {
   const id = await seedNew();
   const { proposal } = await item();
-  await ok('saveItem', { id, proposal: { ...proposal, title: 'X' } });
+  const edited = { ...proposal, title: 'Live House' };
+  for (const sent of [edited, edited, { ...edited, id: 'other' }]) await ok('saveItem', { id, proposal: sent });
+  assert.deepEqual((await item()).proposal, edited);
   await unchanged(async () => {
-    for (const over of [{ repoId: 7 }, { id: 'other' }, { status: 'approved' }, { applied: {} }, { images: [] }, { targetProjectId: 'p1' }]) {
+    for (const over of [{ repoId: 7 }, { status: 'approved' }, { applied: {} }, { images: [] }, { targetProjectId: 'p1' }]) {
       await fails('saveItem', { id, proposal: over }, 'invalid-fields', 400, { fields: Object.keys(over) });
     }
     await fails('saveItem', JSON.parse(`{"id":"${id}","proposal":{"__proto__":{"a":1}}}`), 'invalid-fields', 400, { fields: ['__proto__'] });

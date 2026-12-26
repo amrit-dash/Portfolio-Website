@@ -1,7 +1,6 @@
 // What the owner may type into a review item. Pure: no Firebase, no network.
 
 const { isDeepStrictEqual } = require('node:util');
-const { slugify } = require('./drafter');
 
 const MAX = {
   title: 120, cat: 120, type: 20, desc: 3000, tag: 60, tags: 30, links: 12, label: 60, href: 2000, image: 2000, roleLine: 300,
@@ -88,6 +87,7 @@ function readField(field, value, { item, bucketName, skills }) {
 
 // `edits` may be the whole proposal or a part of it. A value that is stored already is
 // always fine; anything else has to be a field the owner can edit, with a valid value.
+// `id` is ignored: a new project gets one from its title when it is approved.
 // -> { proposal, invalid: field names }
 function applyEdits({ item, edits, bucketName, skills }) {
   const { proposal: stored, current } = item;
@@ -95,15 +95,13 @@ function applyEdits({ item, edits, bucketName, skills }) {
   const invalid = [];
   for (const [field, value] of Object.entries(edits)) {
     const isSame = (project) => !!project && Object.hasOwn(project, field) && isDeepStrictEqual(project[field], value);
-    if (isSame(stored)) continue;
+    if (field === 'id' || isSame(stored)) continue;
     const accepted = FIELDS.includes(field)
       ? isSame(current) ? value : readField(field, value, { item, bucketName, skills })
       : undefined;
     if (accepted === undefined) invalid.push(field);
     else proposal[field] = accepted;
   }
-  // Visitors see the ID of a new project, so it follows the title.
-  if (item.kind === 'new' && proposal.title !== stored.title) proposal.id = slugify(proposal.title, item.repo.name);
   return { proposal, invalid };
 }
 
