@@ -593,6 +593,7 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
   const Store = window.ADMIN_STORE.Store;
   const [diffOpen, setDiffOpen] = useState(false);
   const [publishErr, setPublishErr] = useState('');
+  const [undoNote, setUndoNote] = useState(null); // { ok, text }
 
   if (msg.role === 'assistant' && msg.publishNotice) {
     return (
@@ -644,8 +645,8 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
   const toolLinks = collectToolLinks(msg.toolCalls);
 
   const revertOne = async (pu, i) => {
-    if (!('before' in pu) || (pu.before && pu.before._truncated)) return;
-    const r = await Store.agentRevertPath(pu.path, pu.before);
+    const r = await Store.agentRevertPath('default', msg.turnId, pu.path);
+    setUndoNote({ ok: !!(r && r.ok), text: agentErrorText(r) });
     if (r && r.ok) {
       agentChat.patchMessage(msgIndex, {
         revertedPaths: { ...reverted, [i]: true },
@@ -657,7 +658,8 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
     }
   };
   const undoTurn = async () => {
-    const r = await Store.agentUndo('default');
+    const r = await Store.agentUndo('default', msg.turnId);
+    setUndoNote({ ok: !!(r && r.ok), text: agentErrorText(r) });
     if (r && r.ok) {
       agentChat.patchMessage(msgIndex, { undone: true });
       try {
@@ -757,13 +759,10 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
             {(msg.perPathUndo || msg.changedPaths.map((p) => ({ path: p }))).map((pu, i) => (
               <li key={i}>
                 <code>{pu.path}</code>
-                {'before' in pu && !pu.before?._truncated && (
+                {'before' in pu && !!msg.turnId && (
                   reverted[i]
                     ? <span className="helptext"> reverted ✓</span>
                     : <button type="button" className="linkbtn" onClick={() => revertOne(pu, i)}>revert</button>
-                )}
-                {'before' in pu && pu.before && pu.before._truncated && (
-                  <span className="helptext" title="Before-value too large to restore from audit"> · audit only</span>
                 )}
               </li>
             ))}
@@ -823,7 +822,10 @@ function MessageBubble({ msg, msgIndex, canUndoTurn, go, openPreview, compact, o
           )}
         </div>
       )}
-      {msg.undone && <div className="helptext" style={{ marginTop: 6 }}>↩ turn undone.</div>}
+      {msg.undone && !undoNote && <div className="helptext" style={{ marginTop: 6 }}>↩ turn undone.</div>}
+      {!!undoNote && (
+        <div className={undoNote.ok ? 'helptext' : 'login__err'} role="status" style={{ marginTop: 6 }}>{undoNote.ok ? '↩' : '⚠'} {undoNote.text}</div>
+      )}
       {!msg.pending && !msg.error && (msg.provider || msg.durationMs || msg.repliedAt || msg.ts) && (
         <div className="agentchat__meta">
           <span>{msg.provider ? `${msg.provider} · ${msg.model || ''}` : ''}</span>

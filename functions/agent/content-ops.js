@@ -6,12 +6,16 @@
      object. Do NOT "simplify" this back to the client shape.
    - Prototype-pollution guarded (__proto__/constructor/prototype rejected).
    - Every write path is checked against the blocklist before it lands.
-   - commit() writes content/draft once per turn behind an updatedAt precondition
-     so a stale client whole-doc .set() cannot silently clobber the agent. */
+   - commit() writes content/draft behind an updatedAt precondition
+     so a stale client whole-doc .set() cannot silently clobber the agent.
+   - The same transaction stores what undo.js needs to take the change back. */
 
 const path = require('path');
+const crypto = require('crypto');
 const { isBlocklisted, normalizePath, pathString, UNSAFE_KEY } = require('./guards');
 const { coerceImpactArray, validateImpactWrite } = require(path.join(__dirname, '../shared-schema'));
+const { isSame, mergeDraftEdits } = require('../draft-merge');
+const { pack } = require('./pack');
 
 const SNAPSHOT_RING = 10;
 
@@ -150,26 +154,82 @@ function buildOutline(content) {
   return outline;
 }
 
+/* Gives projects and cards without an ID one, as the admin does when it saves the draft.
+   Otherwise an undo could not recognise them after that. */
+function withIds(content) {
+  const next = { ...content };
+  for (const [key, prefix] of [['projects', 'proj_'], ['cards', 'card_']]) {
+    const list = next[key];
+    if (!Array.isArray(list)) continue;
+    const used = new Set(list.map((entry) => entry && entry.id));
+    next[key] = list.map((entry, i) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.id) return entry;
+      let n = i;
+      while (used.has(prefix + n)) n += 1;
+      used.add(prefix + n);
+      return { ...entry, id: prefix + n };
+    });
+  }
+  return next;
+}
+
+const isIndex = (key) => /^\d+$/.test(key);
+
+/* The path with { id } in place of each index, so that it still finds the entry when the list
+   has shifted; null when an entry on the way has no ID. */
+function pathByIds(content, keys) {
+  let node = content;
+  const found = [];
+  for (const key of keys) {
+    const isEntry = Array.isArray(node) && isIndex(key);
+    node = node == null || UNSAFE_KEY(key) ? undefined : node[key];
+    if (isEntry && !(node && node.id != null)) return null;
+    found.push(isEntry ? { id: String(node.id) } : key);
+  }
+  return found;
+}
+
 class DraftSession {
-  constructor({ db, FieldValue, chatId }) {
+  constructor({ db, FieldValue, chatId, turnId }) {
     this.db = db;
     this.FieldValue = FieldValue;
     this.chatId = chatId || 'default';
+    this.turnId = turnId || ('turn_' + crypto.randomBytes(8).toString('hex'));
     this.draftRef = db.doc('content/draft');
     this.content = null;
+    this.before = null; // the draft as this turn found it
+    this.stored = null; // the draft as it is in Firestore, as far as this turn knows
     this.priorUpdateTime = null;
     this.changedPaths = [];
     this.pathBefore = {};
+    this.pathIds = {};
     this.dirty = false;
-    this.snapshotId = null;
+    this.hasUndone = false;
   }
 
   async load() {
     const snap = await this.draftRef.get();
     const data = snap.exists ? snap.data() : {};
-    this.content = deepClone(data.content || {});
+    this.content = withIds(deepClone(data.content || {}));
+    this.before = deepClone(this.content);
+    this.stored = this.before;
     this.priorUpdateTime = data.updatedAt || null;
     return this.content;
+  }
+
+  /* After the undo tool changed the stored draft: goes on from there, with what this turn
+     had edited but not stored yet on top. */
+  async reload() {
+    const { before, content } = this;
+    await this.load();
+    if (!this.dirty) return;
+    this.content = mergeDraftEdits(before, content, this.content);
+    this.hasUndone = true;
+  }
+
+  /* After this turn itself wrote the draft. */
+  async noteOwnWrite() {
+    this.priorUpdateTime = ((await this.draftRef.get()).data() || {}).updatedAt || null;
   }
 
   readPath(path) {
@@ -179,10 +239,19 @@ class DraftSession {
   /* Capture pre-mutation value for per-path undo (used when setPath blocklist is bypassed). */
   trackPathChange(path) {
     const p = pathString(path);
+    this.noteBefore(path);
+    if (!this.changedPaths.includes(p)) this.changedPaths.push(p);
+  }
+
+  noteBefore(path) {
+    const p = pathString(path);
+    const ids = pathByIds(this.content, normalizePath(path));
     if (!(p in this.pathBefore)) {
       this.pathBefore[p] = deepClone(getAtPath(this.content, path));
+      this.pathIds[p] = ids;
+    } else if (!isSame(this.pathIds[p], ids)) {
+      this.pathIds[p] = null; // the same path was used for two entries
     }
-    if (!this.changedPaths.includes(p)) this.changedPaths.push(p);
   }
 
   setPath(path, value) {
@@ -190,9 +259,7 @@ class DraftSession {
     if (isBlocklisted(path)) {
       return { ok: false, error: 'blocklisted', path: p };
     }
-    if (!(p in this.pathBefore)) {
-      this.pathBefore[p] = deepClone(getAtPath(this.content, path));
-    }
+    this.noteBefore(path);
     try {
       const keys = normalizePath(path);
       let v = value;
@@ -216,17 +283,28 @@ class DraftSession {
     }
   }
 
-  async saveSnapshot(turnId) {
-    const id = turnId || ('turn_' + Date.now());
-    this.snapshotId = id;
-    const ref = this.db.doc(`agent_snapshots/${this.chatId}/turns/${id}`);
-    await ref.set({
-      content: deepClone(this.content),
-      priorUpdateTime: this.priorUpdateTime,
-      createdAt: this.FieldValue.serverTimestamp(),
-    });
-    await this.evictOldSnapshots();
-    return id;
+  /* Where each changed path is in the drafts before and after the turn, for reverting it
+     alone: its own keys, or IDs when the turn also changed the list around it. null when the
+     entry cannot be told. */
+  changedPlaces() {
+    const changed = this.changedPaths.map(normalizePath);
+    const isWithin = (keys, outer) => outer.every((key, i) => key === keys[i]);
+    const isAllNew = this.hasUndone || this.changedPaths.some((p) => p.startsWith('('));
+    return Object.fromEntries(this.changedPaths.filter((p) => !p.startsWith('(')).map((p) => {
+      const keys = normalizePath(p);
+      const last = keys.findLastIndex(isIndex);
+      const isShifted = last >= 0 && (isAllNew || changed.some((outer) => outer.length <= last && isWithin(keys, outer)));
+      return [p, isShifted ? this.pathIds[p] : keys];
+    }));
+  }
+
+  /* Only the sections that differ. Packed, because two drafts as plain fields could go over
+     Firestore's limits for the size and the index entries of a document. */
+  snapshot(before, after) {
+    const sections = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((key) => !isSame(before[key], after[key]));
+    const pick = (content) => Object.fromEntries(sections.filter((key) => key in content).map((key) => [key, content[key]]));
+    const states = pack({ before: pick(before), after: pick(after), places: this.changedPlaces() });
+    return { ...(states ? { states } : { tooLarge: true }), createdAt: this.FieldValue.serverTimestamp() };
   }
 
   async evictOldSnapshots() {
@@ -238,22 +316,38 @@ class DraftSession {
     await batch.commit();
   }
 
+  /* Can run more than once in a turn; the snapshot then covers all of it. */
   async commit() {
     if (!this.dirty) return { ok: true, changed: false };
-    const next = { content: firestoreSafeValue(this.content), updatedAt: this.FieldValue.serverTimestamp() };
-    if (this.priorUpdateTime) {
-      const result = await this.db.runTransaction(async (tx) => {
-        const snap = await tx.get(this.draftRef);
-        const cur = snap.exists ? snap.data().updatedAt : null;
-        if (cur && this.priorUpdateTime && !timestampsEqual(cur, this.priorUpdateTime)) {
-          return { ok: false, reason: 'stale-precondition' };
-        }
-        tx.set(this.draftRef, next);
-        return { ok: true };
-      });
-      return { ...result, changed: result.ok };
-    }
-    await this.draftRef.set(next);
+    const before = firestoreSafeValue(this.before);
+    const after = firestoreSafeValue(withIds(this.content));
+    const isUnchanged = isSame(before, after);
+    if (isUnchanged) this.changedPaths = [];
+    if (isSame(this.stored, after)) return { ok: true, changed: false };
+
+    const next = { content: after, updatedAt: this.FieldValue.serverTimestamp() };
+    const snapshotRef = this.db.doc(`agent_snapshots/${this.chatId}/turns/${this.turnId}`);
+    const commitId = crypto.randomUUID();
+    const snapshot = isUnchanged ? null : { ...this.snapshot(before, after), commitId };
+    const result = await this.db.runTransaction(async (tx) => {
+      const [snap, own] = await tx.getAll(this.draftRef, snapshotRef);
+      // Stored already, but the answer got lost and the transaction runs again.
+      if (own.exists && own.data().commitId === commitId) return { ok: true };
+      const cur = snap.exists ? snap.data().updatedAt : null;
+      if (cur && this.priorUpdateTime && !timestampsEqual(cur, this.priorUpdateTime)) {
+        return { ok: false, reason: 'stale-precondition' };
+      }
+      tx.set(this.draftRef, next);
+      if (snapshot) tx.set(snapshotRef, snapshot);
+      else tx.delete(snapshotRef);
+      return { ok: true };
+    });
+    if (!result.ok) return { ...result, changed: false };
+    this.content = after;
+    this.stored = after;
+    this.dirty = false;
+    // The change is stored. Old snapshots that stay a little longer do no harm.
+    await this.evictOldSnapshots().catch((e) => console.error('[agent/snapshots]', e && e.message));
     return { ok: true, changed: true };
   }
 
@@ -275,28 +369,6 @@ function timestampsEqual(a, b) {
   return ams === bms;
 }
 
-async function undoLastChange({ db, FieldValue, chatId }) {
-  const col = db.collection(`agent_snapshots/${chatId || 'default'}/turns`);
-  const snap = await col.orderBy('createdAt', 'desc').limit(1).get();
-  if (snap.empty) return { ok: false, error: 'no-snapshot' };
-  const doc = snap.docs[0];
-  const { content, priorUpdateTime } = doc.data();
-  const draftRef = db.doc('content/draft');
-  await draftRef.set({ content: deepClone(content), updatedAt: FieldValue.serverTimestamp() });
-  await doc.ref.delete();
-  return { ok: true, restoredFrom: doc.id, priorUpdateTime };
-}
-
-async function revertPath({ db, FieldValue, path, beforeValue }) {
-  const draftRef = db.doc('content/draft');
-  const snap = await draftRef.get();
-  const data = snap.exists ? snap.data() : {};
-  let content = deepClone(data.content || {});
-  content = setAtPath(content, path, beforeValue);
-  await draftRef.set({ content: firestoreSafeValue(content), updatedAt: FieldValue.serverTimestamp() });
-  return { ok: true, path: pathString(path) };
-}
-
 module.exports = {
   SNAPSHOT_RING,
   deepClone,
@@ -306,7 +378,5 @@ module.exports = {
   outlineEntry,
   buildOutline,
   DraftSession,
-  undoLastChange,
-  revertPath,
   timestampsEqual,
 };

@@ -83,6 +83,8 @@ if (existsSync(join(pub, 'shared-schema.js'))) {
   cpSync(join(pub, 'shared-schema.js'), fnSchema);
   console.log('✓ synced functions/shared-schema.js ← public/shared-schema.js');
 }
+// Undoing an agent change joins drafts the same way the admin does.
+cpSync(join(pub, 'admin', 'draft-merge.js'), join(root, 'functions', 'draft-merge.js'));
 
 // ---------------------------------------------------------------------------
 // 1. Compile every *.jsx in dist → minified *.js (classic React global runtime)

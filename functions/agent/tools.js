@@ -107,7 +107,8 @@ const { TEMPLATES } = require('../automation/workflow-schema');
 const { ensureTemplates, saveWorkflow, mergeSteps, editWorkflow } = require('../automation/workflow-store');
 const { draftFromLink } = require('../automation/pipeline');
 const { labelOf } = require('../automation/error-label');
-const { deepClone, getAtPath, undoLastChange } = require('./content-ops');
+const { deepClone, getAtPath } = require('./content-ops');
+const { undoLastChange } = require('./undo');
 const { agentPublish } = require('./publish');
 const multimodal = require('./multimodal');
 const { fetchUrlText } = require('./url-fetch');
@@ -337,7 +338,7 @@ const STRUCTURED_TOOLS = [
   },
   { name: 'publish', description: 'Publish the current draft to the live site. Strips API keys from the public copy. Use only when the owner explicitly asks to ship.',
     parameters: { type: 'object', properties: {} }, mutates: false, sideEffect: true },
-  { name: 'undoLastChange', description: 'Restore content/draft from the most recent pre-turn snapshot.',
+  { name: 'undoLastChange', description: 'Take back the latest earlier turn that changed the draft. What was changed after it stays; tell the owner what the message says was left as it is.',
     parameters: { type: 'object', properties: {} }, mutates: false, sideEffect: true },
   { name: 'syncDraftFromPublished', description: 'Discard draft edits and reload content from the live published snapshot (preserves bot API keys from current draft).',
     parameters: { type: 'object', properties: {} }, mutates: true, sideEffect: true },
@@ -864,13 +865,19 @@ async function execSetLimits(a, ctx) {
 
 async function execPublish(ctx) {
   const { session, db, FieldValue } = ctx;
-  return agentPublish({ db, FieldValue, content: session.content });
+  // Publishing writes the draft too. Stored first, the edits of this turn can be undone, and a
+  // draft the owner changed meanwhile is not overwritten.
+  const saved = await session.commit();
+  if (!saved.ok) return { ok: false, error: 'stale-draft', message: 'The draft was changed during this turn. Nothing was published. Ask again in a new message.' };
+  const result = await agentPublish({ db, FieldValue, content: session.content });
+  await session.noteOwnWrite();
+  return result;
 }
 
 async function execUndo(ctx) {
   const { session, db, FieldValue, chatId } = ctx;
-  const result = await undoLastChange({ db, FieldValue, chatId });
-  if (result.ok) await session.load();
+  const result = await undoLastChange({ db, FieldValue, chatId, exceptTurnId: session.turnId });
+  if (result.ok) await session.reload();
   return result;
 }
 
@@ -1584,7 +1591,7 @@ async function executeTool(name, args, ctx) {
   const projects = () => session.content && session.content.projects;
   if (!ctx.knownProjects) ctx.knownProjects = [projects()];
   const { content, dirty, changedPaths, pathBefore } = session;
-  const earlier = { content, dirty, changedPaths: [...changedPaths], pathBefore: { ...pathBefore } };
+  const earlier = { content, dirty, changedPaths: [...changedPaths], pathBefore: { ...pathBefore }, pathIds: { ...session.pathIds } };
 
   const result = await runTool(name, args, ctx);
   if (session.content === content) return result;

@@ -506,7 +506,7 @@ function resolveImageGenConfig(fullConfig) {
 /*  /agent — owner-only agentic tool loop                */
 /* ===================================================== */
 const { runAgentTurn } = require('./agent/loop');
-const { undoLastChange, revertPath } = require('./agent/content-ops');
+const { undoLastChange, revertPath } = require('./agent/undo');
 
 // invoker:'public' = the Cloud Run service ACCEPTS the request; auth is still
 // enforced in-code by verifyOwner() (Firebase ID token === OWNER_EMAIL), exactly
@@ -524,13 +524,13 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: AGENT_SECONDS, me
   if (!owner) return res.status(403).json({ error: 'forbidden' });
 
   const body = req.body || {};
-  const { action, chatId, path: revertPathStr, before } = body;
+  const { action, chatId, turnId, path: revertPathStr } = body;
 
   // Lightweight, non-LLM actions: turn-level undo and per-path revert.
   if (action === 'undo') {
     try {
-      const result = await undoLastChange({ db, FieldValue, chatId: chatId || 'default' });
-      return res.status(result.ok ? 200 : 404).json(result);
+      const result = await undoLastChange({ db, FieldValue, chatId: chatId || 'default', turnId });
+      return res.status(result.ok ? 200 : 409).json(result);
     } catch (e) {
       console.error('[agent/undo]', e && e.message);
       return res.status(500).json({ error: 'internal', message: e && e.message });
@@ -540,8 +540,8 @@ exports.agent = onRequest({ invoker: 'public', timeoutSeconds: AGENT_SECONDS, me
   if (action === 'revert-path') {
     if (!revertPathStr || typeof revertPathStr !== 'string') return res.status(400).json({ error: 'no-path' });
     try {
-      const result = await revertPath({ db, FieldValue, path: revertPathStr, beforeValue: before });
-      return res.status(result.ok ? 200 : 400).json(result);
+      const result = await revertPath({ db, FieldValue, chatId: chatId || 'default', turnId, path: revertPathStr });
+      return res.status(result.ok ? 200 : 409).json(result);
     } catch (e) {
       console.error('[agent/revert]', e && e.message);
       return res.status(500).json({ error: 'internal', message: e && e.message });

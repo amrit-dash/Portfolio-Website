@@ -130,3 +130,42 @@ test('two different new projects with one ID are both kept', () => {
   const merged = mergeDraftEdits([], [project('x', { title: 'Mine' })], [project('x', { title: 'Theirs' })]);
   assert.deepEqual(merged.map(({ id, title }) => `${id} ${title}`).sort(), ['x Theirs', 'x-2 Mine']);
 });
+
+/* ---------- undoing: `local` is the draft as it is now, and it is never touched ---------- */
+
+const undo = (after, before, now, told = []) => mergeDraftEdits(after, now, before, (one) => told.push(one), [], true);
+
+test('undoing: an ID in the draft now is never renamed, the one that comes back is', () => {
+  const merged = undo([], [project('x', { title: 'Old' })], [project('x', { title: 'Approved' })]);
+  assert.deepEqual(merged.map(({ id, title }) => `${id} ${title}`).sort(), ['x Approved', 'x-2 Old']);
+});
+
+test('undoing: an added entry goes, unless it was edited since', () => {
+  const [p1, p2] = base.projects;
+  const told = [];
+  assert.deepEqual(undo([p1, p2], [p1], [project('new'), p1, p2], told), [project('new'), p1]);
+  assert.deepEqual(told, []);
+  assert.deepEqual(undo({ projects: [p1, p2] }, { projects: [p1] }, { projects: [p1, { ...p2, desc: 'typed' }] }, told).projects, [p1, { ...p2, desc: 'typed' }]);
+  assert.deepEqual(told, [{ kind: 'removed-there', path: ['projects'], name: 'p2' }]);
+});
+
+test('undoing: what was deleted since stays deleted, with or without an ID', () => {
+  const told = [];
+  assert.deepEqual(undo([qa('one', 'agent'), qa('two')], [qa('one'), qa('two')], [qa('two')], told), [qa('two')]);
+  assert.deepEqual(undo([project('p1', { desc: 'agent' })], [project('p1')], [], told), []);
+  assert.deepEqual(told.map(({ kind }) => kind), ['removed-here', 'removed-here']);
+});
+
+test('undoing: a later order stays and is reported', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => project(id));
+  const told = [];
+  assert.deepEqual(ids(undo([c, a, b], [a, b, c], [c, a, b], told)), ['a', 'b', 'c']);
+  assert.deepEqual(told, []);
+  assert.deepEqual(ids(undo([c, a, b], [a, b, c], [b, c, a], told)), ['b', 'c', 'a']);
+  assert.deepEqual(told, [{ kind: 'both', path: [] }]);
+});
+
+test('the copy for the functions is the same file', () => {
+  const read = (file) => require('node:fs').readFileSync(require('node:path').join(__dirname, '../..', file), 'utf8');
+  assert.equal(read('functions/draft-merge.js'), read('public/admin/draft-merge.js'));
+});

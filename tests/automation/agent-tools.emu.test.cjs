@@ -497,14 +497,18 @@ test('after a sync, a repository project that was in the draft can be put back',
 
 test('syncing from published and undoing can bring repository projects back', async () => {
   await db.doc('content/published').set({ content: { projects: [linked(REPO)] } });
+  const two = linked('https://github.com/octo/two', { id: 'two', title: 'Repo two' });
+  await db.doc('content/draft').set({ content: { projects: [...SITE, two] }, updatedAt: new Date(T0) });
+  const earlier = await turn();
+  assert.equal((await earlier.use('removeItem', { collection: 'projects', id: 'two' })).ok, true);
+  assert.equal((await earlier.session.commit()).ok, true);
   const { use, session } = await turn();
   assert.equal((await use('syncDraftFromPublished')).ok, true);
   assert.equal((await use('setContentPath', { path: 'projects.0.title', value: 'Neun' })).ok, true);
   assert.deepEqual(session.content.projects.map(({ title }) => title), ['Neun']);
-  await db.doc('agent_snapshots/t/turns/a').set({ content: { projects: [...SITE, linked('https://github.com/octo/two')] }, createdAt: new Date(T0) });
   assert.equal((await use('undoLastChange')).ok, true);
-  assert.equal(session.content.projects.length, 3);
-  assert.equal((await use('setContentPath', { path: 'projects.2.desc', value: 'x' })).ok, true);
+  assert.deepEqual(session.content.projects.map(({ title }) => title).sort(), ['Neun', 'Repo two']);
+  assert.equal((await use('setContentPath', { path: 'projects.1.desc', value: 'x' })).ok, true);
 });
 
 test('newGithubProjects tells new projects from moved and edited ones', () => {

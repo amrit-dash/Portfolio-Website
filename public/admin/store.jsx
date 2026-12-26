@@ -1248,11 +1248,12 @@ const Store = {
     }
     return this._agentFetch('/agent', payload);
   },
-  agentUndo(chatId) {
-    return this._agentFetch('/agent', { action: 'undo', chatId: chatId || 'default' });
+  // Both take back only what that turn changed. `message` says what was left as it is.
+  agentUndo(chatId, turnId) {
+    return this._agentFetch('/agent', { action: 'undo', chatId: chatId || 'default', turnId: turnId || '' });
   },
-  agentRevertPath(path, before) {
-    return this._agentFetch('/agent', { action: 'revert-path', path, before });
+  agentRevertPath(chatId, turnId, path) {
+    return this._agentFetch('/agent', { action: 'revert-path', chatId: chatId || 'default', turnId: turnId || '', path });
   },
   // Inbox junk purge — rules-only cleanup (single-word, repeated-word, duplicates).
   inboxPurge(ids) {

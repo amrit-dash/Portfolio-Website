@@ -48,7 +48,8 @@
     "source": "functions",
     "runtime": "nodejs24",
     "predeploy": [
-      "cp \"$PROJECT_DIR/public/shared-schema.js\" \"$RESOURCE_DIR/shared-schema.js\""
+      "cp \"$PROJECT_DIR/public/shared-schema.js\" \"$RESOURCE_DIR/shared-schema.js\"",
+      "cp \"$PROJECT_DIR/public/admin/draft-merge.js\" \"$RESOURCE_DIR/draft-merge.js\""
     ]
   },
   "firestore": {

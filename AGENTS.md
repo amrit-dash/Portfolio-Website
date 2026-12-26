@@ -44,7 +44,7 @@ flowchart TB
   AU -.->|owner-only| A
 ```
 
-**Draft vs publish:** The admin edits `content/draft`. The public site streams `content/published`. The agent writes **only to draft**, snapshots before each turn (undo), and never publishes unless the owner explicitly invokes `publish` (tool or UI). `localStorage` (`amritos.*`) remains an offline cache and instant first-paint fallback; Firestore is the durable source of truth.
+**Draft vs publish:** The admin edits `content/draft`. The public site streams `content/published`. The agent writes **only to draft**, keeps a snapshot of each turn that changed it (undo), and never publishes unless the owner explicitly invokes `publish` (tool or UI). `localStorage` (`amritos.*`) remains an offline cache and instant first-paint fallback; Firestore is the durable source of truth.
 
 **Owner-only auth:** Google sign-in restricted to the owner email (`OWNER_EMAIL` in `functions/index.js`, mirrored in `firestore.rules`). All admin/agent endpoints verify a Firebase ID token server-side.
 
@@ -68,7 +68,9 @@ flowchart TB
 - `agent/loop.js` — provider-agnostic tool loop (canonical messages, sequential mutating tools, caps)
 - `agent/tools.js` — tool registry + executors
 - `agent/providers/` — native adapters (Gemini, Anthropic, OpenAI-compatible)
-- `agent/content-ops.js` — array-aware path set, blocklist, snapshot ring(10), undo
+- `agent/content-ops.js` — array-aware path set, blocklist, draft session, snapshot ring(10)
+- `agent/undo.js` — undo of one turn or one path: joins the way back with the current draft, using `draft-merge.js`
+- `agent/pack.js` — compressed JSON for records Firestore could not hold as fields
 - `agent/guards.js` — path blocklist, inbox injection guard, restricted tool sets
 - `agent/publish.js`, `agent/audit.js`, `agent/messages.js`, `agent/multimodal.js`, `agent/inbox-triage.js`
 
@@ -142,7 +144,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 | `ratelimits/{key}` | Per-IP throttle bookkeeping (server-only) |
 | `agent_chats/{chatId}` | Agent thread metadata |
 | `agent_chats/{chatId}/messages/{id}` | Canonical chat + tool turns |
-| `agent_snapshots/{chatId}/turns/{turnId}` | Pre-turn draft copies (ring 10, undo) |
+| `agent_snapshots/{chatId}/turns/{turnId}` | The sections one turn changed, before and after, packed (ring 10, undo). Only for turns that changed the draft |
 | `agent_audit/{id}` | Key-redacted turn audit |
 | `agent_daily/{date}` | Daily agent turn counter (server-only); workflow drafts count too |
 | `workflows/{id}` | Workflow settings, schedule, lease, last run (browser: owner read) |
@@ -155,9 +157,9 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 ### Agent architecture
 
 1. Owner sends a message (Agent page or floating dock) → `POST /agent` with Firebase ID token.
-2. Loop loads `config/agent` key server-side, `content/draft` into an in-memory session, saves a snapshot.
+2. Loop loads `config/agent` key server-side, `content/draft` into an in-memory session.
 3. Provider adapter runs a tool loop (≤25 iterations). **Content-mutating tools execute sequentially** against one draft copy.
-4. On success: single `content/draft` write with `updatedAt` precondition; persist canonical messages + audit.
+4. On success: single `content/draft` write with `updatedAt` precondition, and the undo snapshot in the same transaction (`publish` stores the edits made so far first); persist canonical messages + audit.
 5. Admin `onSnapshot` on `content/draft` adopts agent writes live (pauses autosave during turns; preserves focused field).
 6. Response includes `{ reply, toolCalls, changedPaths, reviewLinks, quickReplies }`.
 
@@ -185,7 +187,7 @@ Hybrid catalog: generic `readContent` / `setContentPath` for most edits; structu
 | `generateImage` | yes | Generate raster via Gemini (by default `gemini-nano-banana-3`) or OpenAI (by default `gpt-image-2.6-flare`) → Storage → attach |
 | `setCv` | yes | Set CV PDF path (light/dark) |
 | `publish` | side effect | Ship draft → published; strips keys from public copy |
-| `undoLastChange` | side effect | Restore latest pre-turn snapshot |
+| `undoLastChange` | side effect | Take back the latest earlier turn that changed the draft; what was changed since stays |
 
 #### Core — settings & inbox (implemented)
 
@@ -318,5 +320,6 @@ npm run smoke                   # build + headless load of dist/site; this page 
 
 - JSX in `public/` transpiles in-browser at dev time; production uses esbuild output in `dist/`.
 - Admin live-preview uses cross-origin `?adminpreview=` on the portfolio site (`amritdash.web.app`); draft/published must stay in sync via Firestore, not shared `localStorage`.
-- `shared-schema.js` is copied into `functions/` on functions predeploy — keep browser and server enums in sync.
+- `shared-schema.js` and `admin/draft-merge.js` are copied into `functions/` on build and on functions predeploy. Edit the files in `public/` only, then run the build and commit the copies.
+- **Undo** never writes an old draft back. The admin names the turn (`turnId`); `revert-path` also names the path. A value changed again since stays, and the answer says so. A project in the current draft keeps its ID.
 - See `docs/handover/2026-06-02-admin-agentic-ai-handover.md` for implementation history; `PLAN.md` for the broader production migration roadmap.

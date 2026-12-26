@@ -158,9 +158,8 @@ async function runAgentTurn({
   const cid = chatId || 'default';
   const turnId = newId('turn');
   const turnStartedAt = Date.now();
-  const session = new DraftSession({ db, FieldValue, chatId: cid });
+  const session = new DraftSession({ db, FieldValue, chatId: cid, turnId });
   await session.load();
-  await session.saveSnapshot(turnId);
 
   const outline = buildOutline(session.content);
   const meta = await loadChatMeta(db, cid);
@@ -254,8 +253,13 @@ async function runAgentTurn({
   if (!commitResult.ok && commitResult.reason === 'stale-precondition') {
     return { status: 409, body: withReviewItem({ error: 'stale-draft', message: 'Draft changed during the turn — retry.' }, toolLog) };
   }
+  // The change is stored now. An error from here on would invite a second try, which would make
+  // the change twice, so what cannot be recorded is only logged.
+  const attempt = async (what, job) => {
+    try { return await job(); } catch (e) { console.error(`[agent/${what}]`, e && e.message); return null; }
+  };
   if (commitResult.ok && commitResult.changed) {
-    await archiveDraftSnapshot({ db, FieldValue, content: session.content, source: 'agent' });
+    await attempt('archive', () => archiveDraftSnapshot({ db, FieldValue, content: session.content, source: 'agent' }));
   }
 
   // Persist only the user + final-state canonical messages for this turn.
@@ -263,7 +267,7 @@ async function runAgentTurn({
   //  store the user message, the assistant reply, and a flattened tool log so a
   //  reload reconstructs a coherent thread.)
   const perPathUndo = session.perPathRevertData();
-  const auditId = await persistAudit(db, FieldValue, {
+  const auditId = await attempt('audit', () => persistAudit(db, FieldValue, {
     chatId: cid,
     turnId,
     provider: providerId,
@@ -271,7 +275,7 @@ async function runAgentTurn({
     toolLog,
     changedPaths: session.changedPaths,
     perPathUndo,
-  });
+  }));
   const quickReplies = inferQuickReplies({ reply, toolLog, outline });
   const repliedAt = Date.now();
   const durationMs = repliedAt - turnStartedAt;
@@ -299,7 +303,7 @@ async function runAgentTurn({
     newMessages.push(makeToolResultMessage(toolLog.map((t, i) => ({ id: 'tr_' + i, name: t.name, result: t.result }))));
   }
   stampPersistOrder(newMessages);
-  await persistMessages(db, FieldValue, cid, providerId, newMessages);
+  await attempt('messages', () => persistMessages(db, FieldValue, cid, providerId, newMessages));
 
   return {
     status: 200,
