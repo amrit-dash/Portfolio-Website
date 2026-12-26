@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { imagePrompt, createGenerateImage } = require('../../functions/automation/generated-image');
+const { readPrompt } = require('../../functions/automation/proposal-fields');
 const { PROMPT_LIMIT } = require('../../functions/agent/multimodal');
 
 const proposal = (over = {}) => ({ title: 'Demo', cat: 'Web', desc: 'Shows trains.', ...over });
@@ -26,11 +27,13 @@ test('the default prompt fits every provider with the longest texts, and works w
 });
 
 const gemini = { key: 'KEY-1', model: 'm' };
+let logs = [];
 const make = (generate, keys = { imageGemini: gemini, imageOpenai: null, imagePrefer: 'gemini' }) => createGenerateImage({
   getAgentConfig: async () => 'config',
   resolveImageGenConfig: (config) => { assert.equal(config, 'config'); return keys; },
   generate,
   timeoutMs: 50,
+  alog: (...entry) => logs.push(entry),
 });
 
 test('the image settings of the agent are used', async () => {
@@ -40,9 +43,10 @@ test('the image settings of the agent are used', async () => {
   assert.deepEqual(asked, { gemini, openai: null, prefer: 'gemini', prompt: 'A house.' });
 });
 
-test('any failure with a key gives one message without what the provider said', async () => {
+test('any failure with a key gives one message, and only a fixed reason is logged', async () => {
   const failures = [new Error('Gemini: KEY-1 refused "A house."'), Object.assign(new Error('KEY-1'), { code: 'github-auth' }), 'KEY-1'];
   const messages = new Set();
+  logs = [];
   const runs = [...failures.map((failure) => async () => { throw failure; }), () => new Promise(() => {})];
   for (const run of runs) {
     await assert.rejects(make(run)('A house.'), (error) => {
@@ -52,4 +56,13 @@ test('any failure with a key gives one message without what the provider said', 
     });
   }
   assert.equal(messages.size, 1);
+  assert.deepEqual(logs, ['provider', 'provider', 'provider', 'timeout'].map((reason) => (
+    ['WARNING', 'automation', { ok: false, summary: `generating an image failed: ${reason}` }])));
+});
+
+test('a prompt is one clean line of at most 1,000 characters', () => {
+  for (const [value, expected] of [
+    ['red\tcar', 'red car'], ['red\r\ncar\u2028now', 'red car now'], ['\u0000 \u0000', ''], ['\u0000 a \u202e', 'a'], ['\n\t', ''],
+    [undefined, ''], [null, ''], [` ${'x'.repeat(1000)}\n`, 'x'.repeat(1000)], ['x'.repeat(1001), undefined], [7, undefined], [['a'], undefined],
+  ]) assert.equal(readPrompt(value), expected, JSON.stringify(value));
 });

@@ -27,32 +27,38 @@ function imagePrompt({ proposal: { title, cat, desc }, slot }) {
   ].join('\n');
 }
 
-// The cause is dropped, because a provider's error can quote the prompt or a key.
-const generationFailed = () => reviewError('image-failed', 'The image could not be generated. Try again, or change the prompt.');
+// `reason` is a fixed label: a provider's error can quote the prompt or a key.
+function generationFailed(alog, reason) {
+  alog('WARNING', 'automation', { ok: false, summary: `generating an image failed: ${reason}` });
+  return reviewError('image-failed', 'The image could not be generated. Try again, or change the prompt.');
+}
 
 // Builds `generateImage(prompt) -> Buffer` from what index.js has: the same keys and
 // models as the agent's generateImage tool.
-function createGenerateImage({ getAgentConfig, resolveImageGenConfig, generate, timeoutMs = TIMEOUT_MS }) {
+function createGenerateImage({ getAgentConfig, resolveImageGenConfig, generate, alog, timeoutMs = TIMEOUT_MS }) {
   return async (prompt) => {
     const { imageGemini: gemini, imageOpenai: openai, imagePrefer: prefer } = resolveImageGenConfig(await getAgentConfig());
     let timer;
-    const timeout = new Promise((_, reject) => { timer = setTimeout(reject, timeoutMs, generationFailed()); });
+    const timeout = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs, { timedOut: true }); });
+    let made;
     try {
-      return (await Promise.race([timeout, generate({ gemini, openai, prefer, prompt })])).buffer;
+      made = await Promise.race([timeout, generate({ gemini, openai, prefer, prompt })]);
     } catch (error) {
       // Without a key no provider was asked, so this message is multimodal's own.
-      throw gemini || openai ? generationFailed() : reviewError('no-image-key', error.message);
+      throw gemini || openai ? generationFailed(alog, 'provider') : reviewError('no-image-key', error.message);
     } finally {
       clearTimeout(timer);
     }
+    if (made.timedOut) throw generationFailed(alog, 'timeout');
+    return made.buffer;
   };
 }
 
-function inspect(buffer) {
+function inspect(deps, buffer) {
   try {
     return inspectGenerated(buffer);
   } catch {
-    throw generationFailed();
+    throw generationFailed(deps.alog, 'unusable-output');
   }
 }
 
@@ -67,7 +73,7 @@ async function generateImage(deps, { id, slot, prompt }) {
   if (!(await deps.checkCap()).ok) return { outcome: 'cap', itemId: id, projectId: null };
 
   const buffer = await deps.generateImage(wanted || imagePrompt({ proposal, slot }));
-  const image = await storeGenerated({ bucket: deps.bucket, itemId: id, buffer, kind: inspect(buffer) });
+  const image = await storeGenerated({ bucket: deps.bucket, itemId: id, buffer, kind: inspect(deps, buffer) });
   const result = (item) => ({ outcome: 'generated', itemId: id, image, proposal: item.proposal });
   const isSaved = (item) => item.images.some(({ url }) => url === image.url);
   try {

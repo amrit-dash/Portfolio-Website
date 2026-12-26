@@ -646,7 +646,7 @@ const automation = createAutomationHandler({
     generate: (...args) => agentProviders.generate(...args),
     alog,
   }),
-  generateImage: createGenerateImage({ getAgentConfig, resolveImageGenConfig, generate: generateImage }),
+  generateImage: createGenerateImage({ getAgentConfig, resolveImageGenConfig, generate: generateImage, alog }),
   now: () => new Date(),
   alog,
   getSettings,

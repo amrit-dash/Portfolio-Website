@@ -863,6 +863,20 @@ test('without an image key the existing message is shown and nothing changes', a
   assert.deepEqual(world.saved, []);
 });
 
+test('JPEG and WebP pictures are stored as what they are', async () => {
+  const jpeg = Buffer.from(`ffd8ffe000104a46494600010100000100010000${'ffc00011080200030003012200021101031101'}${'00'.repeat(8)}`, 'hex');
+  const webp = Buffer.concat([Buffer.from('RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0', 'latin1'), Buffer.from('00000000ff0200ff0100', 'hex')]);
+  const id = await seedBare();
+  for (const [output, ext, mime] of [[jpeg, 'jpg', 'image/jpeg'], [webp, 'webp', 'image/webp']]) {
+    world.saved = [];
+    world.output = output;
+    const { image } = await ok('generateImage', { id, slot: 'image' });
+    assert.match(world.saved[0].path, new RegExp(`^public/review/repo_42/[0-9a-f]{24}\\.${ext}$`));
+    assert.equal(world.saved[0].options.contentType, mime);
+    assert.deepEqual([image.name, image.width, image.height], [`generated.${ext}`, 768, 512]);
+  }
+});
+
 test('output that is not a usable PNG, JPEG or WebP is refused', async () => {
   const id = await seedBare();
   const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.from([16, 0, 16, 0]), Buffer.alloc(20)]);
@@ -873,6 +887,7 @@ test('output that is not a usable PNG, JPEG or WebP is refused', async () => {
     }
   });
   assert.deepEqual(world.saved, []);
+  assert.equal(logs.filter(([, , { summary }]) => summary === 'generating an image failed: unusable-output').length, 5);
   assert.ok(!JSON.stringify(logs).includes('SECRET'));
 });
 

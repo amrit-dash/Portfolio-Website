@@ -112,7 +112,12 @@ function readAcceptFields(value, item) {
 }
 
 const readRoleLine = (value) => readText(value, MAX.roleLine);
-// What to draw. '' when the owner wrote nothing.
-const readPrompt = (value) => readText(typeof value === 'string' ? value.trim() : value ?? '', MAX.prompt);
+
+// What to draw, on one line. '' when the owner wrote nothing visible.
+function readPrompt(value) {
+  if (typeof value !== 'string') return value == null ? '' : undefined;
+  const text = value.toWellFormed().replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, ' ').replace(HIDDEN, '').trim();
+  return text.length <= MAX.prompt ? text : undefined;
+}
 
 module.exports = { FIELDS, applyEdits, readAcceptFields, readRoleLine, readPrompt };
