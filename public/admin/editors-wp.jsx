@@ -11,29 +11,68 @@ function formatExpDates(e) {
 }
 
 /* ============ WORK ============ */
+const NEW_ROLE = 'New role';
+
+/* Dates of one sub-role. They are stored as one string, so what is being typed
+   is kept here; a change from elsewhere (undo, agent) replaces it. */
+function SubRoleDates({ date, askPresent, onDate, onPresent }) {
+  const { Field, Input, ToggleRow } = window.ADMIN_UI;
+  const { parseSubRoleDate, formatSubRoleDate } = window.SHARED_SCHEMA;
+  const [typed, setTyped] = useStateWP(() => ({ date, ...parseSubRoleDate(date) }));
+  const range = typed.date === date ? typed : { date, ...parseSubRoleDate(date) };
+  const type = (part) => {
+    const next = { ...range, ...part };
+    next.date = formatSubRoleDate(next);
+    setTyped(next);
+    onDate(next.date);
+  };
+  return (
+    <>
+      {(askPresent || range.current) && (
+        <div className="togrow-wrap--current-role">
+          <ToggleRow title="I'm in this sub-role now" sub="moves it to the first tab with a green dot, no end date needed" value={range.current} onChange={onPresent} />
+        </div>
+      )}
+      <div className="row">
+        <Field label="Started on" hint="Month and year"><Input value={range.startedOn} onChange={(v) => type({ startedOn: v })} placeholder="Month and year" /></Field>
+        <Field label="Ended on" hint="Month and year">
+          {range.current
+            ? <Input value="Present" disabled readOnly />
+            : <Input value={range.endedOn} onChange={(v) => type({ endedOn: v })} placeholder="Month and year" />}
+        </Field>
+      </div>
+    </>
+  );
+}
+
 function WorkItemBody({ e, onChange }) {
   const { Field, Input, TextArea, Btn, BulletEditor, TagInput, ToggleRow, AdminIcon, HoldReorderPills } = window.ADMIN_UI;
-  const [roleTab, setRoleTab] = useStateWP(0);
+  const { orderSubRoles, presentSubRole, setPresentSubRole, parseSubRoleDate } = window.SHARED_SCHEMA;
+  const [roleKey, setRoleKey] = useStateWP(null);
   const hasRoles = Array.isArray(e.roles) && e.roles.length > 0;
   const set = (key, val) => onChange({ ...e, [key]: val });
 
-  const setRole = (i, key, val) => onChange({ ...e, roles: e.roles.map((r, j) => j === i ? { ...r, [key]: val } : r) });
-  const addRole = () => { const roles = [...(e.roles || []), { id: slug('role ' + ((e.roles || []).length + 1)), name: 'New role', date: '', bullets: [] }]; onChange({ ...e, roles }); setRoleTab(roles.length - 1); };
-  const delRole = (i) => {
-    const roles = e.roles.filter((_, j) => j !== i);
-    onChange({ ...e, roles });
-    setRoleTab((t) => {
-      if (!roles.length) return 0;
-      if (t === i) return Math.min(i, roles.length - 1);
-      if (t > i) return t - 1;
-      return t;
-    });
+  // The present sub-role is always first, so the open one is remembered by ID, not by place.
+  const roles = orderSubRoles(e);
+  const keyOf = (r, i) => r.id || i;
+  const roleTab = Math.max(0, roles.findIndex((r, i) => keyOf(r, i) === roleKey));
+  const role = roles[roleTab];
+  const present = presentSubRole(e);
+  const newTitle = present && present.name && present.name !== NEW_ROLE && present.name !== e.role ? present.name : '';
+  const openEnded = present ? roles.filter((r) => r !== present && r.name !== NEW_ROLE && !parseSubRoleDate(r.date).endedOn) : [];
+  const saveRoles = (next) => onChange({ ...e, roles: orderSubRoles({ ...e, roles: next }) });
+
+  const setRole = (key, val) => saveRoles(roles.map((r, j) => j === roleTab ? { ...r, [key]: val } : r));
+  const addRole = () => {
+    let n = roles.length + 1;
+    while (roles.some((r) => r.id === 'role-' + n)) n += 1;
+    saveRoles([...roles, { id: 'role-' + n, name: NEW_ROLE, date: '', bullets: [] }]);
+    setRoleKey('role-' + n);
   };
-  const reorderRoles = (next) => {
-    const activeId = e.roles[roleTab]?.id;
-    onChange({ ...e, roles: next });
-    const ni = activeId != null ? next.findIndex((r) => r.id === activeId) : roleTab;
-    setRoleTab(ni >= 0 ? ni : 0);
+  const delRole = (i) => {
+    const next = roles.filter((_, j) => j !== i);
+    if (i === roleTab) { const at = Math.min(i, next.length - 1); setRoleKey(next[at] ? keyOf(next[at], at) : null); }
+    saveRoles(next);
   };
 
   return (
@@ -43,8 +82,13 @@ function WorkItemBody({ e, onChange }) {
         <Field label="Short label" hint="sidebar tab"><Input value={e.short} onChange={(v) => set('short', v)} /></Field>
       </div>
       <div className="row">
-        <Field label="Role / title"><Input value={e.role} onChange={(v) => set('role', v)} /></Field>
-        <Field label="Subtitle"><Input value={e.sub} onChange={(v) => set('sub', v)} /></Field>
+        <Field label="Role / title">
+          <div className="inp-action">
+            <Input value={e.role} onChange={(v) => set('role', v)} />
+            {newTitle && <button type="button" className="iconbtn" title={`Use present sub-role: ${newTitle}`} aria-label={`Use present sub-role: ${newTitle}`} onClick={() => set('role', newTitle)}><AdminIcon name="sync" size={13} /></button>}
+          </div>
+        </Field>
+        <Field label="Subtitle" hint="not shown on the site"><Input value={e.sub} onChange={(v) => set('sub', v)} /></Field>
       </div>
       <div className="row">
         <Field label="Started on" hint="Month and year"><Input value={e.startedOn || ''} onChange={(v) => set('startedOn', v)} placeholder="Month and year" /></Field>
@@ -56,9 +100,7 @@ function WorkItemBody({ e, onChange }) {
       </div>
       <div className="togrow-wrap--current-role">
         <ToggleRow title="Currently working in this role" value={!!e.current} onChange={(v) => {
-          const next = { ...e, current: v };
-          if (v) next.endedOn = '';
-          onChange(next);
+          onChange(v ? { ...e, current: true, endedOn: '' } : { ...setPresentSubRole(e, -1), current: false });
         }} />
       </div>
       <Field label="Description" hint="✨ to refine"><window.ADMIN_REFINER.RefineField label="Work experience description" context="The role description paragraph shown when a work history entry is selected — scope, impact, and what was built at this company." rows={2} value={e.desc} onChange={(v) => set('desc', v)} /></Field>
@@ -74,27 +116,36 @@ function WorkItemBody({ e, onChange }) {
       {hasRoles ? (
         <div style={{ marginTop: 12 }}>
           <HoldReorderPills
-            items={e.roles}
-            getKey={(r, i) => r.id || i}
+            items={roles}
+            getKey={keyOf}
             activeIndex={roleTab}
-            onSelect={setRoleTab}
-            onReorder={reorderRoles}
+            onSelect={(i) => setRoleKey(keyOf(roles[i], i))}
+            onReorder={(next) => { setRoleKey(keyOf(role, roleTab)); saveRoles(next); }}
             renderPill={(r, i) => (
               <>
+                {r === present && <span className="current-dot" role="img" aria-label="Present sub-role" />}
                 {r.name || 'role ' + (i + 1)}
                 <button type="button" onMouseDown={(ev) => ev.stopPropagation()} onClick={(ev) => { ev.stopPropagation(); delRole(i); }} title="Delete sub-role">×</button>
               </>
             )}
             addNode={<span className="subtab" onClick={addRole} style={{ borderStyle: 'dashed' }}><AdminIcon name="plus" size={12} />sub-role</span>}
           />
-          {e.roles && e.roles.at(roleTab) && (
+          {e.current && !present && <p className="helptext subrole-note">Which sub-role are you in now? Open its tab and switch on “I'm in this sub-role now”.</p>}
+          {openEnded.length > 0 && <p className="helptext subrole-note">No end date yet: {openEnded.map((r) => r.name || 'unnamed sub-role').join(', ')}.</p>}
+          {role && (
             <div className="item" style={{ background: 'var(--bg-card)' }}>
               <div className="item__bd" style={{ borderTop: 0, paddingTop: 14 }}>
-                <div className="row">
-                  <Field label="Sub-role name"><Input value={e.roles.at(roleTab).name} onChange={(v) => setRole(roleTab, 'name', v)} /></Field>
-                  <Field label="Date"><Input value={e.roles.at(roleTab).date} onChange={(v) => setRole(roleTab, 'date', v)} /></Field>
-                </div>
-                <Field label="Bullets" hint="drag to reorder"><BulletEditor reorderable items={e.roles.at(roleTab).bullets || []} onChange={(v) => setRole(roleTab, 'bullets', v)} /></Field>
+                <Field label="Sub-role name"><Input value={role.name} onChange={(v) => setRole('name', v)} /></Field>
+                <SubRoleDates key={keyOf(role, roleTab)} date={role.date || ''} askPresent={!!e.current}
+                  onDate={(v) => setRole('date', v)}
+                  onPresent={(on) => { setRoleKey(keyOf(role, roleTab)); onChange(setPresentSubRole({ ...e, roles }, on ? roleTab : -1)); }} />
+                {role === present && newTitle && (
+                  <div className="subrole-title">
+                    <span>Your main title still says <b>{e.role || 'nothing'}</b>. Change it to <b>{newTitle}</b>?</span>
+                    <button type="button" className="btn btn--sm btn--primary" onClick={() => set('role', newTitle)}><AdminIcon name="sync" size={12} />Update title</button>
+                  </div>
+                )}
+                <Field label="Bullets" hint="drag to reorder"><BulletEditor reorderable items={role.bullets || []} onChange={(v) => setRole('bullets', v)} /></Field>
               </div>
             </div>
           )}
@@ -115,7 +166,7 @@ function WorkEditor({ content, setAt }) {
   const [open, setOpen] = useStateWP(null);
   const update = (i, next) => {
     const mapped = list.map((e, j) => j === i ? next : e);
-    setAt('experience', next.current ? mapped.map((e, j) => j === i ? e : { ...e, current: false }) : mapped);
+    setAt('experience', next.current ? mapped.map((e, j) => j === i || !e.current ? e : { ...window.SHARED_SCHEMA.setPresentSubRole(e, -1), current: false }) : mapped);
   };
   const add = () => { const next = [...list, { id: slug('role ' + (list.length + 1)), company: 'New company', role: 'Role', sub: '', startedOn: '', endedOn: '', short: 'New', current: false, desc: '', bullets: [], stack: [] }]; setAt('experience', next); setOpen(next.length - 1); };
 

@@ -1610,6 +1610,7 @@ html[data-theme="dark"][data-boot="active"] body::after {
   flex-shrink: 0;
   transition: color .15s, border-color .15s;
 }
+.exp-role-tab .exp-tab__dot { vertical-align: middle; position: relative; top: -1px; }
 .exp-role-tab:hover { color: var(--fg); }
 .exp-role-tab[data-active="true"] {
   color: var(--accent);

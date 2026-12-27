@@ -1223,9 +1223,10 @@ function ExperienceFolder() {
   const [activeRole, setActiveRole] = useState({});
   if (!EXPERIENCE.length) return null;
   const current = EXPERIENCE.find((x) => x.id === active) || EXPERIENCE[0];
-  const currentRole = current.roles ?
-    current.roles.find((r) => r.id === activeRole[current.id]) || current.roles[0] :
-    null;
+  const { orderSubRoles, presentSubRole } = window.SHARED_SCHEMA;
+  const subRoles = orderSubRoles(current);
+  const presentRole = presentSubRole(current);
+  const currentRole = subRoles.find((r) => r.id === activeRole[current.id]) || subRoles[0] || null;
   const displayBullets = currentRole ? currentRole.bullets : current.bullets;
   const formatExpDates = (entry) => (window.SHARED_SCHEMA && window.SHARED_SCHEMA.formatExperienceDateRange(entry)) || entry.date || '';
   const displayDate = currentRole ? currentRole.date : formatExpDates(current);
@@ -1272,15 +1273,16 @@ function ExperienceFolder() {
             <div className="exp-detail__company">{current.company}</div>
             <div className="exp-detail__date">{displayDate}</div>
             <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>
-            {current.roles &&
+            {subRoles.length > 0 &&
               <div className="exp-roles">
-                {current.roles.map((r) =>
+                {subRoles.map((r) =>
                   <button
                     key={r.id}
                     className="exp-role-tab"
                     data-active={r.id === currentRole.id}
                     onClick={() => setActiveRole((s) => ({ ...s, [current.id]: r.id }))}>
 
+                    {r === presentRole && <span className="exp-tab__dot" role="img" aria-label="Present role" />}
                     {r.name}
                   </button>
                 )}

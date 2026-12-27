@@ -1988,6 +1988,50 @@ body::before {
    margin-top: 4px;
 }
 
+/* button inside a text input, on the right */
+.inp-action {
+   position: relative;
+}
+
+.inp-action .iconbtn {
+   position: absolute;
+   right: 5px;
+   top: 50%;
+   transform: translateY(-50%);
+   width: 28px;
+   height: 28px;
+   color: var(--accent);
+}
+
+.inp-action:has(.iconbtn) .inp {
+   padding-right: 40px;
+}
+
+/* offer to copy the present sub-role into the main title */
+.subrole-title {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   justify-content: space-between;
+   gap: 10px;
+   margin-bottom: 16px;
+   padding: 10px 12px;
+   border: 1px solid color-mix(in oklab, var(--accent) 35%, var(--line-2));
+   border-radius: 9px;
+   background: color-mix(in oklab, var(--accent) 7%, transparent);
+   font-size: 12.5px;
+   color: var(--fg-dim);
+}
+
+.subrole-title b {
+   color: var(--fg);
+   font-weight: 500;
+}
+
+.subrole-note {
+   margin: 0 0 12px;
+}
+
 /* sub-tabs (work sub-roles) */
 .subtabs {
    display: flex;
@@ -4816,6 +4860,11 @@ body::before {
    .panel--commands .item__bd .row {
       flex-direction: column;
       gap: 0;
+   }
+
+   .panel--work .item__bd .row {
+      align-items: stretch;
+      gap: 14px;
    }
 
    /* Projects — full-width fields, wrap labels, no clipped tag headers */

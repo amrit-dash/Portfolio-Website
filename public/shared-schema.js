@@ -864,6 +864,49 @@
     return row;
   }
 
+  /* Sub-roles keep one `date` string ("Aug 2026 – Present"). These helpers read
+     and write it, so the site, the admin and the agent agree on what it means. */
+  function parseSubRoleDate(raw) {
+    const s = String(raw || '').trim();
+    if (/^(?:[–—-]\s*)?present$/i.test(s)) return { startedOn: '', endedOn: '', current: true };
+    const current = /[–—-]\s*present$/i.test(s);
+    const range = parseExperienceDateRange(current ? s.replace(/\s*[–—-]\s*present$/i, '') : s);
+    return { startedOn: range.startedOn, endedOn: current ? '' : range.endedOn, current };
+  }
+
+  function formatSubRoleDate({ startedOn, endedOn, current }) {
+    const start = String(startedOn || '').trim();
+    const end = current ? 'Present' : String(endedOn || '').trim();
+    if (!end) return start;
+    return start || current ? [start, end].filter(Boolean).join(' – ') : `– ${end}`;
+  }
+
+  /* The sub-role held now. Only a current company has one. */
+  function presentSubRole(entry) {
+    if (!entry || !entry.current || !Array.isArray(entry.roles)) return null;
+    return entry.roles.find((r) => r && parseSubRoleDate(r.date).current) || null;
+  }
+
+  /* The present sub-role comes first; the others keep their order. */
+  function orderSubRoles(entry) {
+    const roles = entry && Array.isArray(entry.roles) ? entry.roles : [];
+    const present = presentSubRole(entry);
+    return present ? [present, ...roles.filter((r) => r !== present)] : roles;
+  }
+
+  /* Mark one sub-role as present, or none (index -1). */
+  function setPresentSubRole(entry, index) {
+    if (!entry || !Array.isArray(entry.roles)) return entry;
+    const roles = entry.roles.map((r, i) => {
+      if (!r) return r;
+      const range = parseSubRoleDate(r.date);
+      if (range.current === (i === index)) return r;
+      return { ...r, date: formatSubRoleDate({ ...range, endedOn: '', current: i === index }) };
+    });
+    const next = { ...entry, roles };
+    return { ...next, roles: orderSubRoles(next) };
+  }
+
   function coerceExperienceArray(arr) {
     if (!Array.isArray(arr)) return arr;
     return arr.map(normalizeExperienceEntry);
@@ -2042,6 +2085,11 @@
     formatExperienceDateRange,
     normalizeExperienceEntry,
     coerceExperienceArray,
+    parseSubRoleDate,
+    formatSubRoleDate,
+    presentSubRole,
+    orderSubRoles,
+    setPresentSubRole,
     normalizeProjectItem,
     applyProjectDefaults,
     validateProjectItem,
