@@ -603,7 +603,16 @@ function DraftSavingIndicator({ status, placement = 'sidebar' }) {
   );
 }
 
-function Sidebar({ route, go, content, reviewCount, draftSyncStatus, onLogout, open, onClose, adminTheme, setAdminTheme, adminAccent, setAdminAccent }) {
+// The owner's Google profile picture; the initials show when there is none or it cannot load.
+function OwnerAvatar({ user }) {
+  const google = ((user && user.providerData) || []).find((p) => p && p.providerId === 'google.com');
+  const src = (google && google.photoURL) || (user && user.photoURL) || '';
+  const [failedSrc, setFailedSrc] = useAState(null);
+  if (!src || failedSrc === src) return <span className="side__avatar">AD</span>;
+  return <img className="side__avatar" src={src} alt="" referrerPolicy="no-referrer" onError={() => setFailedSrc(src)} />;
+}
+
+function Sidebar({ user, route, go, content, reviewCount, draftSyncStatus, onLogout, open, onClose, adminTheme, setAdminTheme, adminAccent, setAdminAccent }) {
   const { AdminIcon } = window.ADMIN_UI;
   return (
     <aside className={'side' + (open ? ' side--open' : '')}>
@@ -638,7 +647,7 @@ function Sidebar({ route, go, content, reviewCount, draftSyncStatus, onLogout, o
       <DraftSavingIndicator status={draftSyncStatus} placement="sidebar" />
       <div className="side__foot">
         <div className="side__user">
-          <span className="side__avatar">AD</span>
+          <OwnerAvatar user={user} />
           <div><div style={{ fontSize: 12, color: 'var(--fg)' }}>Amrit Dash</div><div className="mono" style={{ fontSize: 10, color: 'var(--fg-mute)' }}>administrator</div></div>
           <button className="side__logout" onClick={onLogout} title="Sign out"><AdminIcon name="logout" size={14} /></button>
         </div>
@@ -940,7 +949,7 @@ function AdminApp() {
   return (
     <div className="shell">
       <div className="nav-scrim" data-open={navOpen} onClick={() => setNavOpen(false)} />
-      <Sidebar route={route} go={go} content={content} reviewCount={(pendingReview.items || []).length} draftSyncStatus={shownSyncStatus} onLogout={() => leave(signOut)} open={navOpen} onClose={() => setNavOpen(false)}
+      <Sidebar user={user} route={route} go={go} content={content} reviewCount={(pendingReview.items || []).length} draftSyncStatus={shownSyncStatus} onLogout={() => leave(signOut)} open={navOpen} onClose={() => setNavOpen(false)}
         adminTheme={adminTheme} setAdminTheme={setAdminTheme} adminAccent={adminAccent} setAdminAccent={setAdminAccent} />
       <div className="main">
         <div className="topbar">
