@@ -34,6 +34,11 @@ function useWorkflowClock(ms) {
   return Date.now();
 }
 
+function WorkflowsTitle({ icon, children }) {
+  const { AdminIcon } = window.ADMIN_UI;
+  return <span className="workflows__title"><AdminIcon name={icon} size={16} />{children}</span>;
+}
+
 /* ---------- GitHub accounts ---------- */
 
 function WorkflowsCode({ flow }) {
@@ -91,14 +96,14 @@ function WorkflowsAccount({ account, isLocked, onSignIn, onDisconnect }) {
           <span className="item__sub">{isWatched ? 'Watched by name, without a sign-in' : isEnded ? 'The sign-in has ended, so workflows skip this account' : 'Signed in'}</span>
         </span>
         <span className="workflows__actions">
-          {isEnded && <Btn sm kind="primary" disabled={isLocked} onClick={() => onSignIn(login)}>Sign in again</Btn>}
-          <Btn sm kind="danger" disabled={work || isAsking} onClick={() => setIsAsking(true)}>{isWatched ? 'Stop watching' : 'Disconnect'}<span className="workflows__hidden"> {login}</span></Btn>
+          {isEnded && <Btn sm kind="primary" icon="github" disabled={isLocked} onClick={() => onSignIn(login)}>Sign in again</Btn>}
+          <Btn sm kind="danger" icon={isWatched ? 'eye-off' : 'logout'} disabled={work || isAsking} onClick={() => setIsAsking(true)}>{isWatched ? 'Stop watching' : 'Disconnect'}<span className="workflows__hidden"> {login}</span></Btn>
         </span>
       </div>
       {work && <ReviewBusy>Removing…</ReviewBusy>}
       {isAsking && (
         <ReviewNotice tone="warn" takeFocus actions={<>
-          <Btn sm kind="danger" onClick={disconnect}>{isWatched ? 'Stop watching' : 'Disconnect'}</Btn>
+          <Btn sm kind="danger" icon={isWatched ? 'eye-off' : 'logout'} onClick={disconnect}>{isWatched ? 'Stop watching' : 'Disconnect'}</Btn>
           <Btn sm kind="ghost" onClick={() => setIsAsking(false)}>Cancel</Btn>
         </>}>
           {isWatched
@@ -159,17 +164,18 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
     say(result.error ? L.explain(result) : kind === 'watched' ? `${login} is not watched any more.` : `${login} is disconnected.`, result.error ? 'error' : undefined);
   };
 
-  const again = <Btn sm onClick={() => signIn(wanted)}>{flow.state === 'failed' ? 'Try again' : 'Get a new code'}</Btn>;
+  const again = <Btn sm icon="reset" onClick={() => signIn(wanted)}>{flow.state === 'failed' ? 'Try again' : 'Get a new code'}</Btn>;
   const quit = flow.quit;
+  const hasAccounts = !!accounts && accounts.length > 0;
   // The answer that a code was used can be lost, and the next one only says that it ended.
   const done = flow.state === 'expired' ? L.connectedSince(before.current, accounts) : flow.account && flow.account.login;
   const isOther = !!done && !!wanted && done.toLowerCase() !== wanted.toLowerCase();
   return (
-    <Panel title="GitHub accounts">
+    <Panel title={<WorkflowsTitle icon="github">GitHub accounts</WorkflowsTitle>}>
       {accounts === undefined && <ReviewBusy>Loading…</ReviewBusy>}
       {accounts === null && <ReviewNotice tone="error" actions={<Btn sm icon="reset" onClick={retry}>Try again</Btn>}>The accounts could not be loaded.</ReviewNotice>}
       {accounts && accounts.length === 0 && <p className="helptext workflows__gap">No account yet. Sign in, or watch an account by name.</p>}
-      {accounts && accounts.length > 0 && (
+      {hasAccounts && (
         <ul className="workflows__list workflows__gap">
           {accounts.map((account) => <WorkflowsAccount key={account.id} account={account} isLocked={isSigningIn.current} onSignIn={signIn} onDisconnect={disconnect} />)}
         </ul>
@@ -187,20 +193,25 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
       {flow.state === 'denied' && <ReviewNotice tone="warn" takeFocus onClose={quit} actions={again}>The sign-in was refused on GitHub. Nothing was connected.</ReviewNotice>}
       {flow.state === 'failed' && <ReviewNotice tone="error" takeFocus onClose={quit} actions={again}>{flow.message}</ReviewNotice>}
 
-      {!isSigningIn.current && (
-        <div className="workflows__signin">
-          <Btn kind="primary" icon="github" onClick={() => signIn()}>Sign in with GitHub</Btn>
-          <span className="helptext">This asks GitHub only for public information. Private repositories stay private.</span>
-        </div>
-      )}
-      <form className="field workflows__line" onSubmit={watch}>
-        <label htmlFor="workflows-watch">Or watch an account by name</label>
-        <div>
-          <Input id="workflows-watch" value={name} onChange={setName} disabled={isWatching} placeholder="User or organisation" autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby="workflows-watch-hint" />
-          <Btn type="submit" disabled={isWatching || !name.trim()}>{isWatching ? 'Looking…' : 'Watch'}</Btn>
-        </div>
-        <span className="helptext" id="workflows-watch-hint">Finds the public repositories it owns, without a sign-in.</span>
-      </form>
+      <div className="workflows__ways">
+        {!isSigningIn.current && (
+          <div className="workflows__way">
+            <h4>{hasAccounts ? 'Connect another account' : 'Connect an account'}</h4>
+            <p className="helptext">This asks GitHub only for public information. Private repositories stay private.</p>
+            <div className="workflows__control">
+              <Btn kind={hasAccounts ? undefined : 'primary'} icon="github" onClick={() => signIn()}>Sign in with GitHub</Btn>
+            </div>
+          </div>
+        )}
+        <form className="workflows__way" onSubmit={watch}>
+          <h4><label htmlFor="workflows-watch">Watch an account by name</label></h4>
+          <p className="helptext" id="workflows-watch-hint">Finds the public repositories it owns, without a sign-in.</p>
+          <div className="workflows__control">
+            <Input id="workflows-watch" value={name} onChange={setName} disabled={isWatching} placeholder="User or organisation" autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby="workflows-watch-hint" />
+            <Btn type="submit" icon="eye" disabled={isWatching || !name.trim()}>{isWatching ? 'Looking…' : 'Watch'}</Btn>
+          </div>
+        </form>
+      </div>
     </Panel>
   );
 }
@@ -242,29 +253,29 @@ function WorkflowsLink({ content, go, canLeave }) {
   };
 
   return (
-    <Panel title="Add one repository">
+    <Panel title={<WorkflowsTitle icon="link">Add one repository</WorkflowsTitle>}>
       <form className="field workflows__line" onSubmit={(e) => { e.preventDefault(); draft(false); }}>
         <label htmlFor="workflows-link">GitHub link</label>
         <div>
           <Input id="workflows-link" value={url} onChange={setUrl} disabled={isDrafting} inputMode="url" placeholder="https://github.com/owner/repository" autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby="workflows-link-hint" />
-          <Btn type="submit" kind="primary" disabled={isDrafting || !url.trim()}>{isDrafting ? 'Drafting…' : 'Draft project'}</Btn>
+          <Btn type="submit" kind="primary" icon="sparkles" disabled={isDrafting || !url.trim()}>{isDrafting ? 'Drafting…' : 'Draft project'}</Btn>
         </div>
         <span className="helptext" id="workflows-link-hint">Drafts a project and puts it into Review. Uses one AI call.</span>
       </form>
       {isDrafting && <ReviewBusy>Reading the repository and drafting. This can take about 4 minutes. You can leave this page: the project then waits in Review.</ReviewBusy>}
       {answer && answer.open && (
-        <ReviewNotice takeFocus onClose={close} actions={<Btn sm onClick={() => go('review', answer.open)}>Open it</Btn>}>
+        <ReviewNotice takeFocus onClose={close} actions={<Btn sm icon="check" onClick={() => go('review', answer.open)}>Open it</Btn>}>
           {answer.note || (answer.isNew ? 'The project is drafted and waits in Review.' : 'This repository is in Review already.')}
         </ReviewNotice>
       )}
       {answer && answer.ask && (
         <ReviewNotice tone="warn" takeFocus actions={<>
-          <Btn sm onClick={() => draft(true)}>Draft it again</Btn>
+          <Btn sm icon="reset" onClick={() => draft(true)}>Draft it again</Btn>
           <Btn sm kind="ghost" onClick={close}>Cancel</Btn>
         </>}>{answer.ask} Draft it again? This uses one AI call and can take a few minutes.</ReviewNotice>
       )}
       {answer && answer.text && (
-        <ReviewNotice tone="warn" takeFocus onClose={close} actions={answer.projectId ? <Btn sm onClick={openProject}>Open the project</Btn> : null}>{answer.text}</ReviewNotice>
+        <ReviewNotice tone="warn" takeFocus onClose={close} actions={answer.projectId ? <Btn sm icon="projects" onClick={openProject}>Open the project</Btn> : null}>{answer.text}</ReviewNotice>
       )}
     </Panel>
   );
@@ -345,21 +356,23 @@ function WorkflowStepFields({ id, type, params, accounts, problemOf, onEdit }) {
     return (
       <>
         <WorkflowAccountsField id={id + '-accounts'} value={params.accounts} accounts={accounts} problem={problemOf('accounts')} onChange={(value) => onEdit({ accounts: value })} />
-        <WorkflowGroup label={L.SETTING_LABELS.relationship} problem={problemOf('relationship')}>
-          {L.RELATIONSHIPS.map(({ value, label }) => (
-            <WorkflowCheck key={value} isOn={params.relationship.includes(value)} onChange={() => onEdit({ relationship: toggleIn(params.relationship, value) })}>{label}</WorkflowCheck>
-          ))}
-          <span className="helptext">For a watched account, all repositories it owns count.</span>
-        </WorkflowGroup>
-        <WorkflowGroup label="Also include">
-          <WorkflowCheck isOn={params.forks} onChange={() => onEdit({ forks: !params.forks })}>Forks (copies of other people's repositories)</WorkflowCheck>
-          <WorkflowCheck isOn={params.archived} onChange={() => onEdit({ archived: !params.archived })}>Archived repositories</WorkflowCheck>
-        </WorkflowGroup>
         <div className="grid2">
-          {text('nameContains', 'Leave empty for any name.')}
-          {text('pushedWithinDays', 'A number of days. Leave empty for any time.', { inputMode: 'numeric' })}
+          <WorkflowGroup label={L.SETTING_LABELS.relationship} problem={problemOf('relationship')}>
+            {L.RELATIONSHIPS.map(({ value, label }) => (
+              <WorkflowCheck key={value} isOn={params.relationship.includes(value)} onChange={() => onEdit({ relationship: toggleIn(params.relationship, value) })}>{label}</WorkflowCheck>
+            ))}
+            <span className="helptext">For a watched account, all repositories it owns count.</span>
+          </WorkflowGroup>
+          <WorkflowGroup label="Also include">
+            <WorkflowCheck isOn={params.forks} onChange={() => onEdit({ forks: !params.forks })}>Forks (copies of other people's repositories)</WorkflowCheck>
+            <WorkflowCheck isOn={params.archived} onChange={() => onEdit({ archived: !params.archived })}>Archived repositories</WorkflowCheck>
+          </WorkflowGroup>
         </div>
-        {text('topics', 'GitHub topics with commas between them. One match is enough. Leave empty for any.', { autoCapitalize: 'none' })}
+        <div className="grid2">
+          {text('nameContains', '', { placeholder: 'Any name' })}
+          {text('pushedWithinDays', '', { inputMode: 'numeric', placeholder: 'Any time' })}
+        </div>
+        {text('topics', 'Separate GitHub topics with commas. One match is enough.', { autoCapitalize: 'none', placeholder: 'Any topic' })}
       </>
     );
   }
@@ -373,10 +386,10 @@ function WorkflowStepFields({ id, type, params, accounts, problemOf, onEdit }) {
     );
   }
   if (type === 'ai.draftProject') {
-    const hint = `Optional. For example: keep it to two sentences. ${params.guidance.trim().length} of ${L.MAX.guidance} characters.`;
+    const hint = `${params.guidance.trim().length} of ${L.MAX.guidance} characters.`;
     return (
       <WorkflowField id={id + '-guidance'} label={L.SETTING_LABELS.guidance} hint={hint} problem={problemOf('guidance')}>
-        <TextArea {...workflowAria(id + '-guidance', hint, problemOf('guidance'))} value={params.guidance} onChange={(guidance) => onEdit({ guidance })} />
+        <TextArea {...workflowAria(id + '-guidance', hint, problemOf('guidance'))} placeholder="Optional. For example: keep it to two sentences." value={params.guidance} onChange={(guidance) => onEdit({ guidance })} />
       </WorkflowField>
     );
   }
@@ -403,7 +416,7 @@ function WorkflowEditor({ id, form, isNew, isGone, isListed, outcome, accounts, 
     <div className="item__bd review__item">
       {isGone && <ReviewNotice tone="warn">This workflow was deleted somewhere else. Your edits are still here. Save them as a new workflow, or close this.</ReviewNotice>}
       {form.isChangedElsewhere && !isUnstored && (
-        <ReviewNotice tone="warn" actions={<Btn sm onClick={() => form.dropEdits()}>Drop my edits and show it</Btn>}>
+        <ReviewNotice tone="warn" actions={<Btn sm icon="reset" onClick={() => form.dropEdits()}>Drop my edits and show it</Btn>}>
           The stored settings were changed somewhere else while you were editing. Your edits are kept. Saving replaces the other version.
         </ReviewNotice>
       )}
@@ -432,14 +445,14 @@ function WorkflowEditor({ id, form, isNew, isGone, isListed, outcome, accounts, 
               </select>
             </WorkflowField>
           </div>
-          <div className="review__lbl">What it does, in this order</div>
+          <h4 className="workflows__section">What it does, in this order</h4>
           <ol className="workflows__steps">
             {values.steps.map((step, i) => {
               const { title, text } = L.STEPS[step.type] || { title: 'Another step', text: 'This page cannot show the settings of this step. They are kept.' };
               return (
                 <li key={i}>
                   <div className="workflows__steptitle">{title}</div>
-                  <p className="helptext workflows__gap">{text}</p>
+                  <p className="helptext">{text}</p>
                   <WorkflowStepFields id={field('step' + i)} type={step.type} params={step.params} accounts={accounts}
                     problemOf={(name) => problems[`${i}.${name}`]} onEdit={(changes) => form.editStep(i, changes)} />
                 </li>
@@ -453,7 +466,7 @@ function WorkflowEditor({ id, form, isNew, isGone, isListed, outcome, accounts, 
         )}
         <div className="review__actions">
           <Btn type="submit" kind="primary" icon="save" disabled={isSaving || hasProblems || (!isUnstored && !form.isEdited)}>{saveLabel}</Btn>
-          {form.isEdited && !isUnstored && <Btn kind="ghost" disabled={isSaving} onClick={() => form.dropEdits()}>Drop my edits</Btn>}
+          {form.isEdited && !isUnstored && <Btn kind="ghost" icon="reset" disabled={isSaving} onClick={() => form.dropEdits()}>Drop my edits</Btn>}
           {!isListed && <Btn kind="ghost" disabled={isSaving} onClick={onClose}>{isUnstored ? 'Cancel' : 'Close'}</Btn>}
           {onDelete && <Btn kind="danger" icon="trash" disabled={isSaving} onClick={onDelete}>Delete</Btn>}
           <span className="review__save" role="status">
@@ -475,8 +488,8 @@ function WorkflowLeave({ desk, onSave }) {
   return (
     <div className="workflows__leave">
       <ReviewNotice key={desk.asking.key} tone="warn" takeFocus actions={<>
-        <Btn sm kind="primary" disabled={form.isSaving || hasProblems} onClick={onSave}>Save</Btn>
-        <Btn sm kind="danger" disabled={form.isSaving} onClick={() => desk.dropAndLeave()}>Drop my edits</Btn>
+        <Btn sm kind="primary" icon="save" disabled={form.isSaving || hasProblems} onClick={onSave}>Save</Btn>
+        <Btn sm kind="danger" icon="trash" disabled={form.isSaving} onClick={() => desk.dropAndLeave()}>Drop my edits</Btn>
         <Btn sm kind="ghost" onClick={() => desk.keepEditing()}>Keep editing</Btn>
       </>}>
         {form.isSaving
@@ -507,7 +520,7 @@ function WorkflowRun({ run, workflow, now }) {
       </div>
       <p>{state === 'crashed' ? CRASHED_TEXT : state === 'running' ? 'Not finished yet.' : run.summary}</p>
       {run.finishedAt !== null && run.found > 0 && (
-        <p className="helptext">{[[run.found, 'found'], [run.known, 'known already'], [run.created, 'sent to Review'], [failed.length, 'failed'], [run.left, 'left']].map(([number, word]) => `${number} ${word}`).join(' · ')}</p>
+        <p className="workflows__counts">{[[run.found, 'found'], [run.known, 'known already'], [run.created, 'sent to Review'], [failed.length, 'failed'], [run.left, 'left']].map(([number, word]) => <span key={word} data-none={!number}><b>{number}</b> {word}</span>)}</p>
       )}
       {failed.length > 0 && (
         <ul className="review__lines">
@@ -523,8 +536,8 @@ function WorkflowRuns({ workflow, now }) {
   const { ReviewBusy, ReviewNotice } = window.ADMIN_REVIEW;
   const { items: runs, retry } = useWorkflowDocs((cb) => window.ADMIN_STORE.Store.listenWorkflowRuns(workflow.id, cb), workflow.id);
   return (
-    <div className="item__bd review__item">
-      <h4 className="review__lbl">Last 10 runs</h4>
+    <div className="item__bd review__item workflows__runs">
+      <h4 className="workflows__section">Last 10 runs</h4>
       {runs === undefined && <ReviewBusy>Loading…</ReviewBusy>}
       {runs === null && <ReviewNotice tone="error" actions={<Btn sm icon="reset" onClick={retry}>Try again</Btn>}>The runs could not be loaded.</ReviewNotice>}
       {runs && !runs.length && <p className="helptext">No runs yet.</p>}
@@ -562,6 +575,7 @@ function WorkflowRow({ workflow, now, isOpen, blocker, runBlocker, isStarting, i
       <div className="item__hd workflows__row">
         <button type="button" className="review__open" aria-expanded={isOpen} onClick={onOpen}>
           <span className="chev" data-open={isOpen}><AdminIcon name="chev" size={16} /></span>
+          <span className="miniico"><AdminIcon name={workflow.steps.some(({ type }) => type === 'github.findProjectChanges') ? 'sync' : 'projects'} size={16} /></span>
           <span className="item__text">
             <span className="review__title">{name}</span>
             <span className="item__sub">{L.describeSchedule(schedule)} · {L.describeNext(workflow, now)}</span>
@@ -696,11 +710,11 @@ function WorkflowsPage({ content, go, leaveGuard }) {
       <WorkflowsAccounts accounts={accounts} retry={retryAccounts} isSigningIn={isSigningIn} />
       <WorkflowsLink content={content} go={go} canLeave={() => !desk.isEdited && !isSigningIn.current} />
 
-      <Panel title="Scheduled workflows" actions={templates.length > 0 && <Btn sm icon="plus" onClick={() => setIsChoosing(!isChoosing)}>New workflow</Btn>}>
+      <Panel title={<WorkflowsTitle icon="automation">Scheduled workflows</WorkflowsTitle>} actions={templates.length > 0 && <Btn sm icon="plus" onClick={() => setIsChoosing(!isChoosing)}>New workflow</Btn>}>
         {notice && <ReviewNotice key={notice.key} takeFocus onClose={() => setNotice(null)}>{notice.text}</ReviewNotice>}
         {isChoosing && (
           <ReviewNotice takeFocus onClose={() => setIsChoosing(false)}
-            actions={templates.map((one) => <Btn sm key={one.id} onClick={() => startCopy(one)}>{one.name}</Btn>)}>
+            actions={templates.map((one) => <Btn sm icon="plus" key={one.id} onClick={() => startCopy(one)}>{one.name}</Btn>)}>
             Start with a copy of:
           </ReviewNotice>
         )}
@@ -731,7 +745,7 @@ function WorkflowsPage({ content, go, leaveGuard }) {
                     <div className="workflows__under">
                       {deleting.isWorking ? <ReviewBusy>Deleting…</ReviewBusy> : (
                         <ReviewNotice tone="warn" takeFocus actions={<>
-                          <Btn sm kind="danger" onClick={() => remove(workflow)}>Delete it</Btn>
+                          <Btn sm kind="danger" icon="trash" onClick={() => remove(workflow)}>Delete it</Btn>
                           <Btn sm kind="ghost" onClick={() => setDeleting(null)}>Cancel</Btn>
                         </>}>Delete "{name}"? This cannot be undone. What it put into Review stays there.</ReviewNotice>
                       )}

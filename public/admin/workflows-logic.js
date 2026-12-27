@@ -241,7 +241,7 @@
   };
   const SETTING_LABELS = {
     accounts: 'GitHub accounts', relationship: 'Which repositories', forks: 'Include forks', archived: 'Include archived',
-    nameContains: 'Name contains', topics: 'Topics', pushedWithinDays: 'Changed in the last days',
+    nameContains: 'Name contains', topics: 'Topics', pushedWithinDays: 'Changed in the last (days)',
     maxCandidates: 'Most images per repository', guidance: 'Writing guidance',
   };
 
