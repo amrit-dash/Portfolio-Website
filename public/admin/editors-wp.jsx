@@ -193,11 +193,14 @@ function WorkEditor({ content, setAt }) {
 
 /* ============ PROJECTS ============ */
 // `marks` and `badLinks` are for the Review page: fields to check, and link rows that are not valid.
-function ProjectBody({ p, expertise, onChange, marks = [], badLinks = [] }) {
+// `canShape`: whether the thumbnail can be wide. Review items have no field for it.
+function ProjectBody({ p, expertise, onChange, marks = [], badLinks = [], canShape = false }) {
   const { Field, Input, TagInput, AdminIcon } = window.ADMIN_UI;
   const { ImageSlot } = window.ADMIN_CROP;
   const { TARGETS } = window.ADMIN_EDITORS;
   const set = (key, val) => onChange({ ...p, [key]: val });
+  const isWide = canShape && p.thumbShape === 'wide';
+  const withShape = ({ thumbShape, ...rest }, shape) => (shape === 'wide' ? { ...rest, thumbShape: shape } : rest);
   const skills = p.skills || [];
   const toggleSkill = (icon) => set('skills', skills.includes(icon) ? skills.filter((s) => s !== icon) : [...skills, icon]);
   const mark = (key, hint) => (marks.includes(key) ? { className: 'field--check', hint: 'check this' } : { hint });
@@ -205,18 +208,25 @@ function ProjectBody({ p, expertise, onChange, marks = [], badLinks = [] }) {
 
   return (
     <>
+      <div className="projimgs">
+        <ImageSlot card="folder" label="Thumbnail" value={p.image} target={canShape ? TARGETS.projThumb : TARGETS.projThumb.slice(0, 1)} shape={isWide ? 'wide' : 'square'} storageKey={'projects/' + (p.id || 'p') + '-thumb'}
+          hint="The folder on your desktop" onChange={(url, shape) => onChange(canShape ? withShape({ ...p, image: url }, shape) : { ...p, image: url })}
+          extra={canShape && (
+            <div className="seg" role="group" aria-label="Thumbnail shape">
+              {TARGETS.projThumb.map(({ id, label }) => (
+                <button key={id} type="button" data-on={(isWide ? 'wide' : 'square') === id} aria-pressed={(isWide ? 'wide' : 'square') === id} onClick={() => onChange(withShape(p, id))}>{label}</button>
+              ))}
+            </div>
+          )} />
+        <ImageSlot card="gallery" label="Gallery image" value={p.gallery} target={TARGETS.projGallery} shape="original" storageKey={'projects/' + (p.id || 'p') + '-gallery'}
+          hint="The large image when a project opens" onChange={(url) => set('gallery', url)} />
+      </div>
       <div className="row">
         <Field label="Title" {...mark('title')}><Input aria-label="Title" value={p.title} onChange={(v) => set('title', v)} /></Field>
         <Field label="Category" {...mark('cat')}><Input aria-label="Category" value={p.cat} onChange={(v) => set('cat', v)} /></Field>
         <Field label="Type" {...mark('type', '.ext badge')}><Input aria-label="Type" value={p.type} onChange={(v) => set('type', v)} /></Field>
       </div>
       <Field label="Description" {...mark('desc', '✨ to refine')}><window.ADMIN_REFINER.RefineField label="Project description" context="The project description shown in the portfolio project folder modal — what it is, what was built, and the outcome." rows={3} value={p.desc} onChange={(v) => set('desc', v)} /></Field>
-      <div className="grid2">
-        <ImageSlot label="Folder / thumbnail image" value={p.image} target={TARGETS.projThumb} outputType="image/webp" storageKey={'projects/' + (p.id || 'p') + '-thumb'}
-          hint="Shown on the project desktop" onChange={(url) => set('image', url)} />
-        <ImageSlot label="Gallery image (modal)" value={p.gallery} target={TARGETS.projGallery} outputType="image/webp" storageKey={'projects/' + (p.id || 'p') + '-gallery'}
-          hint="Large image inside the open modal" onChange={(url) => set('gallery', url)} />
-      </div>
       <Field label="Tags" {...mark('tags', 'drag pills to reorder')}><TagInput reorderable value={p.tags || []} onChange={(v) => set('tags', v)} placeholder="Add tag + Enter" /></Field>
       <Field label="Filter skills" {...mark('skills', 'which expertise modules surface this project')}>
         <div className="tags" style={{ minHeight: 0, gap: 6 }}>
@@ -266,7 +276,7 @@ function ProjectsEditor({ firstOpenId, content, setAt }) {
 
   return (
     <div className="canvas--narrow">
-      <PageHead eyebrow="/PROJECTS.DIR" title="Projects">Each project is a folder on the desktop. Upload a folder thumbnail and a larger gallery image (both crop to the exact front-end size), set tags, links and which expertise modules filter to it. Use the eye to hide one from your portfolio without deleting it. Drag to reorder.</PageHead>
+      <PageHead eyebrow="/PROJECTS.DIR" title="Projects">Each project is a folder on the desktop. Open one to change its images, text, tags and links. The eye hides it from your portfolio without deleting it. Drag to reorder.</PageHead>
       <Panel className="panel--projects" title="Project folders" sub={`${list.length} items${hiddenCount ? ` · ${hiddenCount} hidden` : ''}`} actions={<div className="panel__actions">
         <button className="btn btn--sm btn--tall btn--primary" type="button" title="Add project" onClick={add}><AdminIcon name="plus" size={13} /><span className="btn__label">Add project</span></button>
       </div>}>
@@ -275,12 +285,12 @@ function ProjectsEditor({ firstOpenId, content, setAt }) {
             <ListItem layout="card" gripProps={gripProps}
               thumb={p.image || undefined}
               icon={!p.image ? <AdminIcon name="projects" size={15} /> : undefined}
-              title={p.hidden ? <span className="item__title-inline item__title-inline--hidden">{p.title}<span className="item__hidden">Hidden</span></span> : p.title} sub={`${p.cat || '—'}  ${p.type || ''}`}
+              title={p.hidden ? <span className="item__title-inline item__title-inline--hidden">{p.title}<span className="item__hidden">Hidden</span></span> : p.title} sub={[p.cat, p.type].filter(Boolean).join(' · ') || '—'}
               headRight={<button type="button" className="iconbtn" aria-label={`${p.hidden ? 'Show' : 'Hide'} ${p.title || 'project'} on portfolio`} title={p.hidden ? 'Hidden. Click to show on portfolio' : 'Shown. Click to hide from portfolio'}
                 onClick={(ev) => { ev.stopPropagation(); toggleHidden(i); }}><AdminIcon name={p.hidden ? 'eye-off' : 'eye'} size={14} /></button>}
               open={open === i} onToggle={() => setOpen(open === i ? null : i)}
               onDelete={() => { setAt('projects', list.filter((_, j) => j !== i)); setOpen(null); }}>
-              <ProjectBody p={p} expertise={content.expertise} onChange={(next) => update(i, next)} />
+              <ProjectBody canShape p={p} expertise={content.expertise} onChange={(next) => update(i, next)} />
             </ListItem>
           )} />
       </Panel>

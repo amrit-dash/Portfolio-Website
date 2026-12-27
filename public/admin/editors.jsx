@@ -177,16 +177,21 @@ const VIBE_CATEGORIES = (_SCHEMA.VIBE_CATEGORIES) || [
   { id: 'bold', label: 'Bold & experimental' },
 ];
 
-/* Crop targets. The aspect here must match the box the site actually renders
-   into, or the crop gets applied twice — once here, then again by the CSS.
-   projThumb was 480x360 (4:3) while .folder-icon__art img is 68x54, so a sliver
-   was being trimmed a second time at display; 408x324 is exactly 6x that box.
-   Gallery keeps a generous size: .project-modal__art img uses object-fit
-   contain, so the modal shows the whole thing and never crops. */
+/* Crop targets. A slot with `shapes` lets the owner choose one in the crop window. The
+   thumbnail shapes must match the boxes in styles.css (.folder-icon__art), or the CSS crops a
+   second time. `original` keeps the shape of the image; its w and h are the most it may have. */
 const TARGETS = {
   aboutPhoto: { w: 720, h: 880 },
-  projThumb: { w: 408, h: 324 },
-  projGallery: { w: 1280, h: 800 },
+  projThumb: [
+    { id: 'square', label: 'Square', w: 456, h: 456 },
+    { id: 'wide', label: 'Wide', w: 600, h: 456 },
+  ],
+  projGallery: [
+    { id: 'original', label: 'Original', w: 1600, h: 1600 },
+    { id: 'wide', label: 'Wide', w: 1600, h: 800 },
+    { id: 'screen', label: 'Screen', w: 1440, h: 900 },
+    { id: 'square', label: 'Square', w: 1200, h: 1200 },
+  ],
 };
 
 function RangeRow({ label, value, min, max, step = 1, unit = '', onChange }) {

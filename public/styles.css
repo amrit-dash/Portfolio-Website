@@ -1772,50 +1772,52 @@ html[data-theme="dark"][data-boot="active"] body::after {
   background: color-mix(in oklab, var(--accent) 14%, transparent);
 }
 .folder-icon__art {
-  width: 88px; height: 70px;
+  /* The thumbnail is square, or wide (600x456, as in admin/editors.jsx). Both are as tall. */
+  --thumb: 84px;
+  --thumb-w: var(--thumb);
+  width: calc(var(--thumb-w) + 16px); height: calc(var(--thumb) + 26px);
   position: relative;
-  overflow: hidden;
+  filter: drop-shadow(0 8px 14px rgba(0,0,0,.32));
 }
+.folder-icon__art[data-shape="wide"] { --thumb-w: calc(var(--thumb) * 600 / 456); }
 .folder-icon__art::before {
   /* tab */
   content: '';
   position: absolute;
   top: 0; left: 0;
-  width: 36px; height: 10px;
-  background: var(--accent);
-  border-radius: 5px 5px 0 0;
-  box-shadow: 0 -1px 0 var(--line-2) inset;
+  width: 44%; height: 18px;
+  background: color-mix(in oklab, var(--accent) 82%, #000);
+  border-radius: 8px 10px 0 0;
 }
 .folder-icon__art::after {
-  /* body — top: 8px overlaps 2px with the tab; top-left radius=0 closes the gap
-     between tab and body so no visible notch appears. */
+  /* body */
   content: '';
   position: absolute;
-  top: 8px; left: 0; right: 0; bottom: 0;
-  background: linear-gradient(180deg, var(--accent) 0%, color-mix(in oklab, var(--accent) 75%, #000 25%) 100%);
-  border-radius: 0 8px 6px 6px;
-  box-shadow: 0 4px 10px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.3);
+  top: 10px; left: 0; right: 0; bottom: 0;
+  background: linear-gradient(180deg, var(--accent) 0%, color-mix(in oklab, var(--accent) 78%, #000) 100%);
+  border-radius: 0 10px 12px 12px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35);
 }
 .folder-icon__art img {
-  /* Larger thumb — fills more of the folder body with minimal margins */
   position: absolute;
-  top: 12px;
-  left: 10px;
-  width: 68px;
-  height: 54px;
+  bottom: 8px; left: 8px;
+  width: var(--thumb-w); height: var(--thumb);
   object-fit: cover;
   object-position: center;
-  border-radius: 4px;
+  border-radius: 7px;
   z-index: 1;
-  background: rgba(0,0,0,.18);
-  border: 1px solid rgba(0,0,0,.35);
-  filter: contrast(1.05);
+  background: color-mix(in oklab, var(--accent) 45%, #000);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.28);
   display: block;
+  transition: transform .2s;
 }
+.folder-icon:hover .folder-icon__art img { transform: translateY(-3px); }
+@media (max-width: 900px) { .folder-icon__art { --thumb: 68px; } }
+@media (prefers-reduced-motion: reduce) { .folder-icon:hover .folder-icon__art img { transform: none; } }
 .folder-icon__ext-badge {
   position: absolute;
-  top: 14px;
-  right: 12px;
+  top: 23px;
+  right: 13px;
   z-index: 2;
   width: 16px;
   height: 16px;
@@ -1865,34 +1867,47 @@ html[data-theme="dark"][data-boot="active"] body::after {
   backdrop-filter: blur(6px);
   z-index: 2000;
   display: grid; place-items: center;
-  padding: 40px 24px;
+  padding: 56px 24px 24px;
   animation: fadeIn .25s ease;
 }
 @keyframes fadeIn { from { opacity: 0; } }
 .project-modal {
-  width: min(880px, 100%);
-  max-height: 88vh;
+  /* As wide as the image needs to be about 46vh tall. */
+  width: min(clamp(640px, 48vh * var(--art-ratio, 1.6), 980px), 100%);
+  max-height: calc(100vh - 80px);
   display: flex; flex-direction: column;
   animation: popIn .3s cubic-bezier(.2,.9,.3,1.4);
 }
 @keyframes popIn { from { opacity: 0; transform: scale(.92) translateY(20px); } }
-.project-modal__body {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  overflow: auto;
-}
+.project-modal__body { overflow: auto; }
 .project-modal__art {
-  border-right: 1px solid var(--line);
-  display: grid; place-items: center;
-  padding: 20px;
-  min-height: 300px;
+  position: relative;
+  display: grid; justify-items: center;
+  overflow: hidden;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--line);
 }
-.project-modal__art img {
-  max-width: 100%; max-height: 100%; object-fit: contain;
-  border-radius: 4px;
-  box-shadow: 0 8px 20px rgba(0,0,0,.4);
+.project-modal__shot {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 1.6;
+  /* full width, or narrower when the image would be too tall */
+  width: min(100%, var(--art-max, 54vh) * var(--art-ratio, 1.6));
 }
-.project-modal__info { padding: 28px; }
+.project-modal__shot img { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .25s; }
+.project-modal__art[data-ready="true"] .project-modal__shot img { opacity: 1; }
+.project-modal__fill {
+  position: absolute; inset: -40px;
+  width: calc(100% + 80px); height: calc(100% + 80px);
+  object-fit: cover;
+  filter: blur(28px) brightness(.6);
+}
+.project-modal__info { padding: 24px 28px 28px; }
+.project-modal__head {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+  gap: 14px 24px;
+  margin-bottom: 16px;
+}
 .project-modal__cat {
   font-family: var(--font-mono);
   font-size: 10px;
@@ -1904,7 +1919,7 @@ html[data-theme="dark"][data-boot="active"] body::after {
   font-family: var(--font-display);
   font-size: 32px;
   font-weight: 400;
-  margin-bottom: 14px;
+  line-height: 1.15;
   letter-spacing: -.01em;
 }
 .project-modal__desc {
@@ -1915,8 +1930,8 @@ html[data-theme="dark"][data-boot="active"] body::after {
 }
 .project-modal__tags {
   display: flex; gap: 8px; flex-wrap: wrap;
-  margin-bottom: 22px;
 }
+.project-modal__tags .stack-chip { margin: 0; }
 .project-modal__buttons { display: flex; gap: 10px; flex-wrap: wrap; }
 
 /* Touch-only close affordance — swapped in for the traffic-light dots on mobile
@@ -1941,17 +1956,7 @@ html[data-theme="dark"][data-boot="active"] body::after {
   /* top padding clears the fixed OS header so tall modals never sit flush with it */
   .project-modal-bg { padding: 72px 14px 24px; }
   .project-modal { max-height: calc(100dvh - 96px); }
-  .project-modal__body { grid-template-columns: 1fr; overflow-y: auto; }
-  /* definite-height art box so object-fit:contain letterboxes the WHOLE image
-     (no crop, no bleed into the info section) */
-  .project-modal__art {
-    border-right: none; border-bottom: 1px solid var(--line);
-    height: 36vh; min-height: 190px; max-height: 320px; padding: 16px; overflow: hidden;
-  }
-  .project-modal__art img {
-    width: 100%; height: 100%; max-width: 100%; max-height: 100%;
-    object-fit: contain; border-radius: 6px; box-shadow: none;
-  }
+  .project-modal { --art-max: 40vh; }
   .project-modal__info { padding: 20px; }
   .project-modal__title { font-size: 26px; }
 }

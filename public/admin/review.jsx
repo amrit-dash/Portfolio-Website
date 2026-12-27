@@ -196,17 +196,28 @@ function ReviewRepoChange({ lines }) {
 }
 
 /* One row per field that differs. Only ticked rows go to the draft. */
-function ReviewChanges({ rows, ticked, changed, expertise, onTick }) {
+function ReviewChanges({ rows, ticked, changed, expertise, onTick, onAll }) {
+  const { Btn } = window.ADMIN_UI;
+  const count = rows.filter(({ field }) => ticked.includes(field)).length;
   return (
     <div className="review__changes" role="group" aria-label="Changes to this project">
-      <p className="helptext">Only ticked changes go to your draft. A new image counts only if it is ticked too.</p>
+      {rows.length > 0 && (
+        <div className="review__pick">
+          <div>
+            <b>Tick what you want to update</b>
+            <p className="helptext">{count} of {rows.length} will be updated. Everything else stays as it is now.</p>
+          </div>
+          <Btn sm icon={count === rows.length ? 'x' : 'check'} onClick={() => onAll(count === rows.length ? [] : rows.map(({ field }) => field))}>{count === rows.length ? 'Untick all' : 'Tick all'}</Btn>
+        </div>
+      )}
       {rows.length === 0 && <p className="helptext">Nothing differs from the project on your site.</p>}
       {rows.map(({ field, label, old, next, hasMoved }) => (
-        <div className="review__change" key={field}>
+        <div className="review__change" key={field} data-on={ticked.includes(field)}>
           <label className="review__tick">
             <input type="checkbox" checked={ticked.includes(field)} onChange={() => onTick(field)} />
             <span>{label}</span>
             {(hasMoved || changed.includes(field)) && <ReviewBadge tone="warn">EDITED SINCE</ReviewBadge>}
+            <span className="review__fate">{ticked.includes(field) ? 'Will update' : 'Stays as it is'}</span>
           </label>
           <div className="grid2">
             <div><div className="review__lbl">Now</div><ReviewValue field={field} value={old} expertise={expertise} /></div>
@@ -267,11 +278,15 @@ function ReviewItem({ item, content, work, problem, actions, openForm }) {
   const rows = isUpdate ? L.updateRows({ values, live: live || item.current || {}, current: item.current }) : [];
   const p = { ...values, id: item.proposal.id };
   // Only the field that was changed: an upload answers late, with the project as it was then.
-  const edit = (next) => form.edit(Object.fromEntries(L.FIELDS.filter((field) => next[field] !== p[field]).map((field) => [field, next[field]])));
+  const apply = (changes) => form.edit(live ? L.withTicks(changes, { ticked: form.values.acceptFields, live }) : changes);
+  const edit = (next) => apply(Object.fromEntries(L.FIELDS.filter((field) => next[field] !== p[field]).map((field) => [field, next[field]])));
+  // Taking a picture back out of an update means the project keeps its own.
+  const pickImage = (changes) => apply(live ? Object.fromEntries(Object.entries(changes).map(([slot, url]) => [slot, url || live[slot] || ''])) : changes);
   const tick = (field) => form.edit({
     acceptFields: values.acceptFields.includes(field) ? values.acceptFields.filter((one) => one !== field) : [...values.acceptFields, field],
   });
   const blocker = L.approveBlocker({ item, values, live });
+  const tickedCount = rows.filter(({ field }) => values.acceptFields.includes(field)).length;
   const unsure = item.unsure || [];
   const draftFailed = L.draftFailedText(item);
   const changeLines = L.changeLines(item);
@@ -290,14 +305,14 @@ function ReviewItem({ item, content, work, problem, actions, openForm }) {
         {changeLines.length > 0 && <ReviewRepoChange lines={changeLines} />}
         {isUpdate && (
           <>
-            <ReviewChanges rows={rows} ticked={values.acceptFields} changed={(problem && problem.fields) || []} expertise={content.expertise || []} onTick={tick} />
+            <ReviewChanges rows={rows} ticked={values.acceptFields} changed={(problem && problem.fields) || []} expertise={content.expertise || []} onTick={tick} onAll={(acceptFields) => form.edit({ acceptFields })} />
             {!item.changeKey && <Btn sm icon="projects" onClick={() => actions.convert(item, form)}>Not the same, make it a new project</Btn>}
             <div className="divider" />
             <div className="review__lbl">Edit the new values</div>
           </>
         )}
         {(item.images || []).length > 0
-          ? <ReviewImages images={item.images} values={values} onEdit={(changes) => form.edit(changes)} />
+          ? <ReviewImages images={item.images} values={values} onEdit={pickImage} />
           : !item.changeKey && <ReviewNotice tone="warn">No usable image was found in the repository.{isUpdate ? '' : ' Upload a thumbnail below.'}</ReviewNotice>}
         <ProjectBody key={form.version} p={p} expertise={content.expertise || []} onChange={edit}
           marks={[...unsure, ...form.badFields]} badLinks={form.badFields.includes('links') ? L.badLinks(values.links) : []} />
@@ -319,7 +334,7 @@ function ReviewItem({ item, content, work, problem, actions, openForm }) {
         ) : (
           <>
             <div className="review__actions">
-              <Btn kind="primary" icon="check" disabled={!!blocker} onClick={() => actions.approve(item, form)}>Approve</Btn>
+              <Btn kind="primary" icon="check" disabled={!!blocker} onClick={() => actions.approve(item, form)}>{tickedCount ? `Approve ${tickedCount} ${tickedCount === 1 ? 'change' : 'changes'}` : 'Approve'}</Btn>
               <Btn kind="danger" icon="x" onClick={() => actions.reject(item, form)}>Reject</Btn>
               <Btn kind="ghost" icon="reset" onClick={() => setIsAsking(true)}>Draft again</Btn>
               <ReviewSaveState form={form} />

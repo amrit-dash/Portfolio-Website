@@ -2293,7 +2293,7 @@ body::before {
 }
 
 .modal {
-   width: min(720px, 96vw);
+   width: min(720px, 100%);
    max-height: 92vh;
    display: flex;
    flex-direction: column;
@@ -2368,13 +2368,244 @@ body::before {
    cursor: grabbing;
 }
 
-.cropstage img {
+.cropimg {
    position: absolute;
    top: 0;
    left: 0;
-   transform-origin: 0 0;
+   overflow: hidden;
    pointer-events: none;
-   -webkit-user-drag: none;
+}
+
+.cropbg {
+   position: absolute;
+   pointer-events: none;
+}
+
+.cropctl {
+   display: grid;
+   gap: 12px;
+   margin-top: 16px;
+}
+
+.cropctl__row {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: 8px 10px;
+}
+
+.cropctl__lbl {
+   width: 84px;
+   font-size: 12.5px;
+   color: var(--fg-dim);
+}
+
+.cropctl .cropctl__zoom {
+   flex: 1 1 180px;
+   margin-top: 0;
+}
+
+.cropctl__zoom .lbl {
+   min-width: 38px;
+   text-align: right;
+}
+
+.cropctl__swatches {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 8px;
+}
+
+.swatch {
+   position: relative;
+   width: 28px;
+   height: 28px;
+   padding: 0;
+   border: 1px solid var(--line-2);
+   border-radius: 8px;
+   cursor: pointer;
+   overflow: hidden;
+}
+
+.swatch[data-on="true"] {
+   outline: 2px solid var(--accent);
+   outline-offset: 2px;
+}
+
+.swatch--none {
+   background: repeating-conic-gradient(#8a8d82 0% 25%, #d9dbd2 0% 50%) 0 0/10px 10px;
+}
+
+.swatch--pick {
+   background: conic-gradient(#f55, #fd5, #5d5, #5dd, #55f, #d5d, #f55);
+}
+
+.swatch--pick:focus-within {
+   outline: 2px solid var(--accent);
+   outline-offset: 2px;
+}
+
+.swatch--pick input {
+   position: absolute;
+   inset: 0;
+   width: 100%;
+   height: 100%;
+   opacity: 0;
+   cursor: pointer;
+}
+
+.cropnote {
+   margin-top: 14px;
+}
+
+/* Image with a large preview (projects) */
+.projimgs {
+   display: grid;
+   grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+   gap: 14px;
+   margin-bottom: 20px;
+}
+
+.imgcard {
+   display: flex;
+   flex-direction: column;
+   border: 1px solid var(--line-2);
+   border-radius: 12px;
+   background: var(--bg-elev);
+   overflow: hidden;
+   transition: border-color .15s;
+}
+
+.imgcard.over {
+   border-color: var(--accent);
+}
+
+.imgcard__view {
+   display: grid;
+   place-items: center;
+   height: 190px;
+   padding: 16px;
+   background: var(--bg) radial-gradient(circle, var(--line) 1px, transparent 1px) 0 0/18px 18px;
+   border-bottom: 1px solid var(--line);
+   transition: opacity .15s;
+}
+
+.imgcard__view[data-busy="true"] {
+   opacity: .45;
+}
+
+.imgcard__view>img {
+   max-width: 100%;
+   max-height: 158px;
+   border-radius: 6px;
+}
+
+.imgcard__none {
+   display: grid;
+   place-items: center;
+   width: 100%;
+   height: 100%;
+   color: var(--fg-mute);
+}
+
+.imgcard__bd {
+   flex: 1;
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: 12px;
+   padding: 14px;
+}
+
+.imgcard__text {
+   flex: 1 1 130px;
+   min-width: 0;
+   font-size: 13.5px;
+}
+
+.imgcard__text b {
+   display: block;
+   margin-bottom: 2px;
+   font-weight: 600;
+}
+
+.imgcard__text [data-tone="error"] {
+   color: var(--danger);
+}
+
+.imgcard__act {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 8px;
+}
+
+/* The folder as on the portfolio (.folder-icon__art in styles.css), a little larger */
+.folderview {
+   --thumb: 112px;
+   --thumb-w: var(--thumb);
+   position: relative;
+   width: calc(var(--thumb-w) + 20px);
+   height: calc(var(--thumb) + 32px);
+}
+
+.folderview[data-shape="wide"] {
+   --thumb-w: calc(var(--thumb) * 600 / 456);
+}
+
+.folderview::before,
+.folderview::after {
+   content: '';
+   position: absolute;
+   left: 0;
+}
+
+.folderview::before {
+   top: 0;
+   width: 44%;
+   height: 22px;
+   border-radius: 9px 12px 0 0;
+   background: color-mix(in oklab, var(--accent) 82%, #000);
+}
+
+.folderview::after {
+   inset: 12px 0 0;
+   border-radius: 0 12px 14px 14px;
+   background: linear-gradient(180deg, var(--accent), color-mix(in oklab, var(--accent) 78%, #000));
+}
+
+.folderview>* {
+   position: absolute;
+   left: 10px;
+   bottom: 10px;
+   z-index: 1;
+   width: var(--thumb-w);
+   height: var(--thumb);
+   border-radius: 8px;
+   object-fit: cover;
+   background: color-mix(in oklab, var(--accent) 45%, #000);
+   box-shadow: 0 0 0 1px rgba(0, 0, 0, .28);
+}
+
+@media (max-width: 760px) {
+   .projimgs {
+      grid-template-columns: minmax(0, 1fr);
+   }
+}
+
+/* Project list */
+.panel--projects .item__bd {
+   padding-top: 14px;
+}
+
+.panel--projects .minithumb,
+.panel--projects .miniico {
+   width: 52px;
+   height: 52px;
+   border-radius: 10px;
+}
+
+.panel--projects .item__title {
+   font-size: 14.5px;
 }
 
 .cropframe {
@@ -6324,9 +6555,42 @@ body::before {
    color: var(--fg);
 }
 
+.review__pick {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   justify-content: space-between;
+   gap: 10px;
+   margin-bottom: 12px;
+   font-size: 13.5px;
+}
+
+.review__pick b {
+   font-weight: 600;
+}
+
 .review__change {
-   padding: 12px 0;
-   border-bottom: 1px solid var(--line);
+   margin-bottom: 8px;
+   padding: 12px 14px;
+   border: 1px solid var(--line);
+   border-radius: 10px;
+   transition: border-color .15s, background .15s;
+}
+
+.review__change[data-on="true"] {
+   border-color: color-mix(in oklab, var(--accent) 55%, var(--line-2));
+   background: color-mix(in oklab, var(--accent) 5%, transparent);
+}
+
+.review__fate {
+   margin-left: auto;
+   font-size: 12px;
+   font-weight: 400;
+   color: var(--fg-mute);
+}
+
+.review__change[data-on="true"] .review__fate {
+   color: var(--accent);
 }
 
 .review__tick {

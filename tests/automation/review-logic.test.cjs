@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, approveBlocker, blockerOf, approveEach, countOtherChanges, explain, describeUndo, isHttpLink,
+  createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, withTicks, approveBlocker, blockerOf, approveEach, countOtherChanges, explain, describeUndo, isHttpLink,
 } = require('../../public/admin/review-logic');
 
 const LINK = { label: 'GitHub', href: 'https://github.com/octo/demo' };
@@ -223,6 +223,16 @@ test('an update shows only the fields that differ, against the live project', ()
   const live = { ...PROPOSAL, gallery: undefined, cat: 'Edited', links: [LINK] };
   const rows = updateRows({ values, live, current: { ...live, cat: 'Web' } });
   assert.deepEqual(rows.map(({ field, hasMoved }) => [field, hasMoved]), [['title', false], ['cat', true]]);
+});
+
+test('an edited field of an update is ticked by itself, and not when it is as on the site again', () => {
+  const live = { ...PROPOSAL, gallery: 'old.png' };
+  const tick = (changes, ticked) => withTicks(changes, { ticked, live }).acceptFields;
+  assert.deepEqual(withTicks({ gallery: 'new.png' }, { ticked: ['links'], live }), { gallery: 'new.png', acceptFields: ['links', 'gallery'] });
+  assert.deepEqual(tick({ gallery: 'new.png' }, ['gallery', 'links']), ['links', 'gallery'], 'never twice');
+  assert.deepEqual(tick({ gallery: 'old.png' }, ['links', 'gallery']), ['links']);
+  assert.deepEqual(tick({ links: [...live.links, { label: '', href: '' }] }, []), [], 'an empty link row is no change');
+  assert.deepEqual(tick({ title: 'New', desc: live.desc }, []), ['title']);
 });
 
 test('what keeps an item from being approved', () => {

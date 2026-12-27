@@ -255,6 +255,14 @@
       }));
   }
 
+  // An edited field is ticked by itself, and one that is as on the site again is not.
+  // -> the edit, with the ticks it leads to
+  function withTicks(changes, { ticked, live }) {
+    const fields = Object.keys(changes).filter((field) => FIELDS.includes(field));
+    const differs = (field) => !isSameShown(live[field], clean(field, changes[field]));
+    return { ...changes, acceptFields: [...ticked.filter((field) => !fields.includes(field)), ...fields.filter(differs)] };
+  }
+
   // Why the item cannot be approved as it stands, or ''.
   function approveBlocker({ item, values, live }) {
     const missing = (fields) => {
@@ -357,7 +365,7 @@
   }
 
   const api = {
-    LABELS, FIELDS, list, isBlank, isHttpLink, badLinks, createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, approveBlocker, blockerOf, approveEach, countOtherChanges, explain, describeUndo,
+    LABELS, FIELDS, list, isBlank, isHttpLink, badLinks, createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, withTicks, approveBlocker, blockerOf, approveEach, countOtherChanges, explain, describeUndo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.REVIEW_LOGIC = api;

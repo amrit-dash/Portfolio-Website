@@ -1347,12 +1347,9 @@ function FolderIcon({ project, onOpen }) {
   };
   return (
     <button className="folder-icon" onClick={handleClick} aria-label={'Open ' + project.title} title={project.title}>
-      <div className="folder-icon__art">
-        {/* Renders at a fixed 68x54 (styles.css .folder-icon__art img). Declaring
-            it here matches the CSS box and keeps the grid stable while lazy
-            thumbs stream in. */}
-        <img src={project.image} alt="" width="68" height="54"
-          loading="lazy" decoding="async" fetchpriority="low" />
+      <div className="folder-icon__art" data-shape={project.thumbShape === 'wide' ? 'wide' : undefined}>
+        {/* The box has a fixed size (styles.css), so lazy thumbs do not move the grid. */}
+        <img src={project.image} alt="" loading="lazy" decoding="async" fetchpriority="low" />
         {project.directLink &&
           <span className="folder-icon__ext-badge" title="Opens external link">↗</span>
         }
@@ -1363,7 +1360,31 @@ function FolderIcon({ project, onOpen }) {
 
 }
 
+/* The large image of a project. The window takes its shape, and a blurred copy fills what is
+   left beside a tall one, so there are never blank bars. */
+function ProjectArt({ src, alt, onRatio }) {
+  const [box, setBox] = useState(null);
+  const [isPlain, setIsPlain] = useState(false); // the host does not allow reading the image
+  const onLoad = (e) => {
+    const img = e.currentTarget;
+    const found = isPlain ? { x: 0, y: 0, w: 1, h: 1 } : window.imageBox(img);
+    const ratio = (img.naturalWidth * found.w) / (img.naturalHeight * found.h) || 1.6;
+    setBox({ ...found, ratio });
+    onRatio(ratio);
+  };
+  return (
+    <div className="project-modal__art" data-ready={!!box} data-comment-anchor="3dd5f705f5-div-805-11">
+      {box && <img className="project-modal__fill" src={src} crossOrigin={isPlain ? undefined : 'anonymous'} alt="" aria-hidden="true" />}
+      <div className="project-modal__shot" style={box ? { aspectRatio: box.ratio } : undefined}>
+        <img key={isPlain} src={src} alt={alt} decoding="async" crossOrigin={isPlain ? undefined : 'anonymous'}
+          style={box ? window.imageBoxStyle(box) : undefined} onLoad={onLoad} onError={() => setIsPlain(true)} />
+      </div>
+    </div>
+  );
+}
+
 function ProjectModal({ project, onClose }) {
+  const [ratio, setRatio] = useState(1.6);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', onKey);
@@ -1376,7 +1397,7 @@ function ProjectModal({ project, onClose }) {
   if (!project) return null;
   return (
     <div className="project-modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="project-modal window">
+      <div className="project-modal window" role="dialog" aria-modal="true" aria-label={project.title} style={{ '--art-ratio': ratio }}>
         <div className="window__titlebar">
           <button className="modal-close" onClick={onClose} aria-label="Close" title="Close">
             <Icon name="close" size={16} />
@@ -1389,23 +1410,25 @@ function ProjectModal({ project, onClose }) {
           <div className="window__meta">open</div>
         </div>
         <div className="project-modal__body">
-          <div className="project-modal__art" data-comment-anchor="3dd5f705f5-div-805-11">
-            <img src={project.gallery || project.image} alt={project.title} decoding="async" />
-          </div>
+          <ProjectArt src={project.gallery || project.image} alt={project.title} onRatio={setRatio} />
           <div className="project-modal__info">
-            <div className="project-modal__cat">{project.cat}</div>
-            <div className="project-modal__title">{project.title}</div>
+            <div className="project-modal__head">
+              <div>
+                <div className="project-modal__cat">{project.cat}</div>
+                <div className="project-modal__title">{project.title}</div>
+              </div>
+              <div className="project-modal__buttons" data-comment-anchor="bb9fb0b309-div-929-13">
+                {(project.links || []).map((l, i) =>
+                  <a key={i} href={l.href} target="_blank" rel="noreferrer" className="btn btn--primary"
+                    onClick={() => logEvent('link:click', { label: l.label, href: l.href, project: project.id })}>
+                    {l.label} <span className="btn__arrow">↗</span>
+                  </a>
+                )}
+              </div>
+            </div>
             <div className="project-modal__desc">{project.desc}</div>
             <div className="project-modal__tags">
-              {project.tags.map((t) => <span key={t} className="stack-chip">{t}</span>)}
-            </div>
-            <div className="project-modal__buttons" data-comment-anchor="bb9fb0b309-div-929-13">
-              {project.links.map((l) =>
-                <a key={l.label} href={l.href} target="_blank" rel="noreferrer" className="btn btn--primary"
-                  onClick={() => logEvent('link:click', { label: l.label, href: l.href, project: project.id })}>
-                  {l.label} <span className="btn__arrow">↗</span>
-                </a>
-              )}
+              {(project.tags || []).map((t) => <span key={t} className="stack-chip">{t}</span>)}
             </div>
           </div>
         </div>

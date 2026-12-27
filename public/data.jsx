@@ -998,3 +998,37 @@ function useActiveSection(ids) {
 }
 
 window.PORTFOLIO_HOOKS = { useTime, useReveal, useActiveSection };
+
+/* The part of a loaded image that is not transparent, as fractions { x, y, w, h } of it, so
+   that blank edges saved into a file are never shown. The whole image when there are none, or
+   when it cannot be read (an image of another site without CORS). Used by both pages. */
+window.imageBox = function (img) {
+  const whole = { x: 0, y: 0, w: 1, h: 1 };
+  try {
+    const scale = Math.min(1, 400 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const { data } = ctx.getImageData(0, 0, w, h);
+    let [left, top, right, bottom] = [w, h, -1, -1];
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        if (data[(y * w + x) * 4 + 3] < 128) continue;
+        if (x < left) left = x;
+        if (x > right) right = x;
+        if (y < top) top = y;
+        if (y > bottom) bottom = y;
+      }
+    }
+    if (right < 0) return whole;
+    return { x: left / w, y: top / h, w: (right - left + 1) / w, h: (bottom - top + 1) / h };
+  } catch (e) { return whole; }
+};
+/* Styles that show only `box` of an image, in a parent that has the shape of the box. */
+window.imageBoxStyle = ({ x, y, w, h }) => ({
+  position: 'absolute', maxWidth: 'none', maxHeight: 'none',
+  width: 100 / w + '%', height: 100 / h + '%', left: (-x / w) * 100 + '%', top: (-y / h) * 100 + '%',
+});
