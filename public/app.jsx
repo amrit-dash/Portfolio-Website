@@ -1415,7 +1415,7 @@ function ProjectModal({ project, onClose }) {
 }
 
 function ProjectsDesktop() {
-  const PROJECTS = useSiteContent().projects || [];
+  const PROJECTS = (useSiteContent().projects || []).filter((p) => !p.hidden);
   const EXPERTISE = useSiteContent().expertise || [];
   const [open, setOpen] = useState(null);
   const [filter, setFilter] = useState(null);
@@ -1462,7 +1462,7 @@ function ProjectsDesktop() {
 
       <div className="projects-desktop" data-reveal data-reveal-type="window" data-comment-anchor="a60579f3f5-div-430-7">
         {filtered.length === 0 ?
-          <div className="projects-empty">No projects tagged with {filterModule?.title} yet.</div> :
+          <div className="projects-empty">{filterModule ? `No projects tagged with ${filterModule.title} yet.` : 'No projects to show yet.'}</div> :
           filtered.map((p, i) =>
             <div key={p.id} data-reveal data-reveal-type="scale" data-reveal-delay={Math.min(i, 5)}>
               <FolderIcon project={p} onOpen={(proj) => { logEvent('project:open', { id: proj.id, title: proj.title }); setOpen(proj); }} />

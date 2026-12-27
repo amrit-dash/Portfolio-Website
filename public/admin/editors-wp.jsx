@@ -259,12 +259,15 @@ function ProjectsEditor({ firstOpenId, content, setAt }) {
     body.parentElement.scrollIntoView({ block: 'start' });
   }, []);
   const update = (i, next) => setAt('projects', list.map((p, j) => j === i ? next : p));
+  // Hidden projects stay in the list and in Review's duplicate check; the portfolio leaves them out.
+  const toggleHidden = (i) => { const { hidden, ...shown } = list[i]; update(i, hidden ? shown : { ...shown, hidden: true }); };
+  const hiddenCount = list.filter((p) => p.hidden).length;
   const add = () => { const next = [...list, { id: slug('project ' + (list.length + 1)), title: 'New project', cat: '', type: '.app', image: '', gallery: '', desc: '', tags: [], skills: [], links: [] }]; setAt('projects', next); setOpen(next.length - 1); };
 
   return (
     <div className="canvas--narrow">
-      <PageHead eyebrow="/PROJECTS.DIR" title="Projects">Each project is a folder on the desktop. Upload a folder thumbnail and a larger gallery image (both crop to the exact front-end size), set tags, links and which expertise modules filter to it. Drag to reorder.</PageHead>
-      <Panel className="panel--projects" title="Project folders" sub={`${list.length} items`} actions={<div className="panel__actions">
+      <PageHead eyebrow="/PROJECTS.DIR" title="Projects">Each project is a folder on the desktop. Upload a folder thumbnail and a larger gallery image (both crop to the exact front-end size), set tags, links and which expertise modules filter to it. Use the eye to hide one from your portfolio without deleting it. Drag to reorder.</PageHead>
+      <Panel className="panel--projects" title="Project folders" sub={`${list.length} items${hiddenCount ? ` · ${hiddenCount} hidden` : ''}`} actions={<div className="panel__actions">
         <button className="btn btn--sm btn--tall btn--primary" type="button" title="Add project" onClick={add}><AdminIcon name="plus" size={13} /><span className="btn__label">Add project</span></button>
       </div>}>
         <Reorderable items={list} getKey={(p, i) => p.id || i} onReorder={(next) => setAt('projects', next)}
@@ -272,7 +275,9 @@ function ProjectsEditor({ firstOpenId, content, setAt }) {
             <ListItem layout="card" gripProps={gripProps}
               thumb={p.image || undefined}
               icon={!p.image ? <AdminIcon name="projects" size={15} /> : undefined}
-              title={p.title} sub={`${p.cat || '—'}  ${p.type || ''}`}
+              title={p.hidden ? <span className="item__title-inline item__title-inline--hidden">{p.title}<span className="item__hidden">Hidden</span></span> : p.title} sub={`${p.cat || '—'}  ${p.type || ''}`}
+              headRight={<button type="button" className="iconbtn" aria-label={`${p.hidden ? 'Show' : 'Hide'} ${p.title || 'project'} on portfolio`} title={p.hidden ? 'Hidden. Click to show on portfolio' : 'Shown. Click to hide from portfolio'}
+                onClick={(ev) => { ev.stopPropagation(); toggleHidden(i); }}><AdminIcon name={p.hidden ? 'eye-off' : 'eye'} size={14} /></button>}
               open={open === i} onToggle={() => setOpen(open === i ? null : i)}
               onDelete={() => { setAt('projects', list.filter((_, j) => j !== i)); setOpen(null); }}>
               <ProjectBody p={p} expertise={content.expertise} onChange={(next) => update(i, next)} />

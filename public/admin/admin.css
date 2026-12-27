@@ -1988,6 +1988,26 @@ body::before {
    margin-top: 4px;
 }
 
+/* project hidden from the portfolio */
+.item__title-inline--hidden {
+   color: var(--fg-mute);
+}
+
+.item__hidden {
+   padding: 2px 7px;
+   border: 1px solid var(--line-2);
+   border-radius: 999px;
+   font-family: var(--font-mono);
+   font-size: 10px;
+   letter-spacing: .06em;
+   text-transform: uppercase;
+   color: var(--fg-dim);
+}
+
+.item:has(> .item__hd .item__hidden) .minithumb {
+   opacity: .4;
+}
+
 /* button inside a text input, on the right */
 .inp-action {
    position: relative;
@@ -4953,6 +4973,24 @@ body::before {
 
    .item__hd--card:has(.item__num) .chev {
       grid-column: 6;
+   }
+
+   /* A row with a second button (project eye): the button takes column 4, the rest moves on */
+   .item__hd--card:has(>button.iconbtn) {
+      grid-template-columns: auto auto 1fr auto auto auto;
+   }
+
+   .item__hd--card:has(>button.iconbtn) .iconbtn--danger {
+      grid-column: 5;
+   }
+
+   .item__hd--card:has(>button.iconbtn) .chev {
+      grid-column: 6;
+   }
+
+   .item__title-inline--hidden {
+      flex-wrap: wrap;
+      gap: 2px 8px;
    }
 
    /* Slash commands panel — icon-only header action + title wrap */
