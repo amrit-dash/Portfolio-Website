@@ -267,6 +267,31 @@
     return ticked.length ? missing(REQUIRED.filter((field) => ticked.includes(field))) : 'Tick at least one change.';
   }
 
+  // The same for an item of the list. `values`: what an open form holds instead.
+  function blockerOf(item, content, values = valuesOf(item)) {
+    const live = item.kind === 'update' ? projectsOf(content).find(({ id }) => id === item.targetProjectId) : null;
+    return approveBlocker({ item, values, live });
+  }
+
+  // Answers that the next item would get too, or that leave open what happened.
+  const STOPS = ['unreachable', 'not-signed-in', 'forbidden', 'draft-missing', 'github-unavailable', 'github-rate-limit', 'github-auth'];
+
+  // Approves items one after the other. `approve(item)` gives the server's answer. An item
+  // that is refused does not stop the others. -> { approved: ids, failed: [{ id, ...answer }], left: ids }
+  async function approveEach(items, approve) {
+    const [approved, failed] = [[], []];
+    for (const [i, item] of items.entries()) {
+      const result = await approve(item, i);
+      if (!result.error) { approved.push(item.id); continue; }
+      failed.push({ ...result, id: item.id, changeKey: item.changeKey });
+      // An answer without a sentence of ours can be any failure of the server.
+      if (STOPS.includes(result.error) || !Object.hasOwn(SENTENCES, result.error)) {
+        return { approved, failed, left: items.slice(i + 1).map(({ id }) => id) };
+      }
+    }
+    return { approved, failed, left: [] };
+  }
+
   const projectsOf = (content) => ((content && content.projects) || []).filter(Boolean);
 
   // Changed sections and projects that publishing would send besides this project.
@@ -332,7 +357,7 @@
   }
 
   const api = {
-    LABELS, FIELDS, list, isBlank, isHttpLink, badLinks, createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, approveBlocker, countOtherChanges, explain, describeUndo,
+    LABELS, FIELDS, list, isBlank, isHttpLink, badLinks, createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, approveBlocker, blockerOf, approveEach, countOtherChanges, explain, describeUndo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.REVIEW_LOGIC = api;

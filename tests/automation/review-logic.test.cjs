@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, approveBlocker, countOtherChanges, explain, describeUndo, isHttpLink,
+  createItemForm, badgeOf, changeLines, releaseAddress, draftFailedText, unsureText, draftAgainText, draftedText, updateRows, approveBlocker, blockerOf, approveEach, countOtherChanges, explain, describeUndo, isHttpLink,
 } = require('../../public/admin/review-logic');
 
 const LINK = { label: 'GitHub', href: 'https://github.com/octo/demo' };
@@ -234,6 +234,35 @@ test('what keeps an item from being approved', () => {
   assert.match(approveBlocker({ item: update, values: values() }), /not in your draft/);
   assert.match(approveBlocker({ item: update, values: values({ acceptFields: ['links'] }), live }), /Tick/);
   assert.equal(approveBlocker({ item: update, values: values({ acceptFields: ['title'], image: '' }), live }), '');
+});
+
+test('an item of the list is checked against the draft, with the values of its open form', () => {
+  const content = { projects: [{ ...PROPOSAL, title: 'Old' }] };
+  const update = item({ kind: 'update', targetProjectId: 'demo', acceptFields: ['title'] });
+  assert.equal(blockerOf(update, content), '');
+  assert.match(blockerOf(update, { projects: [] }), /not in your draft/);
+  const bare = item({ proposal: { ...PROPOSAL, image: '' } });
+  assert.equal(blockerOf(bare, content), 'Add this first: thumbnail.');
+  assert.equal(blockerOf(bare, content, { ...PROPOSAL, acceptFields: [] }), '', 'the picture was just chosen');
+});
+
+test('approving several: one that is refused does not stop the others', async () => {
+  const items = ['a', 'b', 'c'].map((id) => item({ id }));
+  const asked = [];
+  const result = await approveEach(items, async ({ id }) => {
+    asked.push(id);
+    return id === 'b' ? { error: 'already-project' } : { outcome: 'approved' };
+  });
+  assert.deepEqual(asked, ['a', 'b', 'c']);
+  assert.deepEqual([result.approved, result.failed.map(({ id, error }) => [id, error]), result.left], [['a', 'c'], [['b', 'already-project']], []]);
+});
+
+test('approving several stops when the next one would fail too, or nobody knows what happened', async () => {
+  const items = ['a', 'b', 'c'].map((id) => item({ id }));
+  for (const error of ['unreachable', 'github-rate-limit', 'forbidden', 'internal']) {
+    const result = await approveEach(items, async ({ id }) => (id === 'b' ? { error } : { outcome: 'approved' }));
+    assert.deepEqual([result.approved, result.failed.map(({ id }) => id), result.left], [['a'], ['b'], ['c']], error);
+  }
 });
 
 test('other changes are counted by section and by project', () => {

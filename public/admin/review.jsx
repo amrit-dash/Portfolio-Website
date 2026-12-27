@@ -99,20 +99,38 @@ function ReviewTabs({ tab, count, onChange }) {
       {REVIEW_TABS.map(({ id, label }) => (
         <button key={id} type="button" role="tab" id={'review-tab-' + id} aria-controls="review-panel" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
           data-on={tab === id} ref={(el) => { refs.current[id] = el; }} onClick={() => onChange(id)}>
-          {label}{id === 'pending' && count > 0 ? ' ' + count : ''}
+          {label}{id === 'pending' && count > 0 && <span className="review__count">{count}</span>}
         </button>
       ))}
     </div>
   );
 }
 
+/* Next to the tabs: what to do with the ticked items. `readyCount` of them can be approved. */
+function ReviewBulk({ total, chosenCount, readyCount, busy, onAll, onApprove, onReject }) {
+  const { Btn } = window.ADMIN_UI;
+  const isSome = chosenCount > 0 && chosenCount < total;
+  const count = (n) => (n ? ' ' + n : '');
+  return (
+    <div className="review__bulk" role="group" aria-label="Selected items">
+      <label className="review__all">
+        <input type="checkbox" checked={chosenCount === total} disabled={!!busy} onChange={onAll} ref={(el) => { if (el) el.indeterminate = isSome; }} />
+        {chosenCount ? `${chosenCount} selected` : 'Select all'}
+      </label>
+      <Btn kind="primary" icon="check" disabled={!!busy || !readyCount} onClick={onApprove}>{busy && busy.what === 'approve' ? `Approving ${busy.at} of ${busy.total}…` : 'Approve' + count(readyCount)}</Btn>
+      <Btn kind="danger" icon="x" disabled={!!busy || !chosenCount} onClick={onReject}>{busy && busy.what === 'reject' ? 'Rejecting…' : 'Reject' + count(chosenCount)}</Btn>
+    </div>
+  );
+}
+
 function ReviewRowText({ item, children }) {
   const { language, pushedAt } = item.repo;
+  const decided = item.status !== 'pending' && item.listedAt && `${item.status} ${reviewDate(item.listedAt)}`;
   return (
     <span className="item__text">
       <span className="review__title">{reviewTitle(item)}{children}</span>
       <span className="item__sub">
-        {[language, pushedAt && 'updated ' + reviewDate(pushedAt), REVIEW_RELATIONSHIPS[item.relationship],
+        {[decided, language, pushedAt && 'updated ' + reviewDate(pushedAt), item.relationship !== 'owner' && REVIEW_RELATIONSHIPS[item.relationship],
           item.workflowId && 'found by ' + (REVIEW_WORKFLOWS[item.workflowId] || 'a workflow')].filter(Boolean).join(' · ')}
       </span>
     </span>
@@ -319,7 +337,7 @@ function ReviewPendingRow({ item, isTicked, isOpen, onTick, onOpen, children }) 
   const { AdminIcon } = window.ADMIN_UI;
   const { image } = item.proposal;
   return (
-    <div className="item">
+    <div className="item" data-ticked={isTicked}>
       <div className="item__hd">
         <input type="checkbox" className="review__check" checked={isTicked} onChange={onTick} aria-label={'Select ' + reviewTitle(item)} />
         <button type="button" className="review__open" id={'review-open-' + item.id} aria-expanded={isOpen} onClick={onOpen}>
@@ -338,10 +356,11 @@ function ReviewPendingRow({ item, isTicked, isOpen, onTick, onOpen, children }) 
 
 function ReviewDecidedRow({ item, badge, work, problem, action, children }) {
   const { AdminIcon, Btn } = window.ADMIN_UI;
+  const image = item.status === 'approved' && item.proposal.image; // those of a rejected item are deleted
   return (
     <div className="item">
       <div className="item__hd review__decided">
-        <span className="miniico"><AdminIcon name="projects" size={15} /></span>
+        {image ? <img className="minithumb" src={window.assetUrl(image)} alt="" /> : <span className="miniico"><AdminIcon name="projects" size={15} /></span>}
         <ReviewRowText item={item}>{badge}</ReviewRowText>
         <Btn sm icon={action.icon} disabled={!!work} onClick={action.run} title={action.hint}>{action.label}</Btn>
       </div>
@@ -370,7 +389,8 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
   const [problems, setProblems] = useRvState({}); // item ID -> { text, fields }
   const [notice, setNotice] = useRvState(null);
   const [undoing, setUndoing] = useRvState(null); // { id, fields }: undo needs a yes
-  const [isRejecting, setIsRejecting] = useRvState(false);
+  const [bulk, setBulk] = useRvState(null); // { what, at, total } while the ticked items are decided
+  const [isAsking, setIsAsking] = useRvState(false); // rejecting several needs a yes
   const workingRef = useRvRef({});
   const openForm = useRvRef(null); // { id, form } of the open item
   const decided = useReviewItems(tab, tab !== 'pending');
@@ -390,6 +410,7 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
   }, [items]);
   const tabInfo = REVIEW_TABS.find(({ id }) => id === tab);
   const chosen = (pending.items || []).filter(({ id }) => ticked.includes(id));
+  const ready = chosen.filter((item) => !L.blockerOf(item, content));
 
   const say = (next) => setNotice({ key: Date.now(), ...next });
   const isLive = (projectId) => ((publishedSnapshot || {}).projects || []).some(({ id }) => id === projectId);
@@ -408,7 +429,7 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
     const message = open && open.form.status !== 'saved' ? await open.form.leave() : '';
     if (message) fail(open.id, { message }); else then();
   };
-  const openTab = (id) => leaveItem(() => { setTab(id); setUndoing(null); });
+  const openTab = (id) => leaveItem(() => { setTab(id); setUndoing(null); setIsAsking(false); });
   const openItem = (id) => leaveItem(() => { setTab('pending'); setOpenId(id); });
 
   // One thing at a time per item.
@@ -423,12 +444,12 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
 
   // Approve and undo change the draft on the server. Edits made here are saved first, and
   // the draft is taken over afterwards, also when the answer was lost.
-  const changeDraft = async (action, payload) => {
+  const withDraft = async (job) => {
     const saved = await flushDraftNow();
     if (!saved.ok) return { error: 'draft-not-saved', message: saved.message };
     setAgentBusy(true);
     try {
-      const result = await reviewCall(action, payload);
+      const result = await job();
       const fresh = await Store.fsReloadDraftDoc();
       if (fresh && fresh.content) adoptRemoteDraft(fresh.content, { updatedAtMs: fresh.updatedAtMs });
       return result;
@@ -436,6 +457,8 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
       setAgentBusy(false);
     }
   };
+
+  const changeDraft = (action, payload) => withDraft(() => reviewCall(action, payload));
 
   // After the server changed an item, its version replaces the form. -> that version
   const refresh = async (id, form) => {
@@ -480,26 +503,77 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
     }),
   };
 
-  const rejectChosen = async () => {
-    const all = chosen;
-    setIsRejecting(true);
+  // Decides the ticked items; nothing else can be done to them meanwhile.
+  const runBulk = async (what, job) => {
+    const all = chosen.filter(({ id }) => !workingRef.current[id]);
+    if (bulk || !all.length) return;
+    const mark = (value) => {
+      workingRef.current = { ...workingRef.current, ...Object.fromEntries(all.map(({ id }) => [id, value])) };
+      setWorking(workingRef.current);
+    };
+    mark(what);
+    setBulk({ what, at: 1, total: all.length });
+    setIsAsking(false);
     setNotice(null);
+    setProblems((old) => ({ ...old, ...Object.fromEntries(all.map(({ id }) => [id, undefined])) }));
+    try { await job(all); } finally { mark(undefined); setBulk(null); }
+  };
+  const formOf = (id) => (openForm.current && openForm.current.id === id ? openForm.current.form : null);
+  const lineOf = (all) => ({ id, text }) => `${reviewTitle(all.find((item) => item.id === id))}: ${text}`;
+
+  const approveChosen = () => runBulk('approve', async (all) => {
+    const notReady = []; // the page says so already, so they are only counted
+    const unsaved = [];
+    const list = [];
+    for (const item of all) {
+      const form = formOf(item.id);
+      const saved = form ? await form.flush() : { ok: true };
+      if (!saved.ok) unsaved.push({ id: item.id, text: saved.message });
+      else if (L.blockerOf(item, content, form ? form.values : undefined)) notReady.push(item.id);
+      else list.push(item);
+    }
+    const result = list.length ? await withDraft(() => L.approveEach(list, async (item, i) => {
+      setBulk({ what: 'approve', at: i + 1, total: list.length });
+      const form = formOf(item.id);
+      const answer = await reviewCall('approveItem', { id: item.id });
+      if (!answer.error && form) form.stop();
+      if (answer.error === 'changed-since' && form) await refresh(item.id, form);
+      return answer;
+    })) : { approved: [], failed: [], left: [] };
+    if (result.error) return say({ tone: 'error', text: result.message });
+    const { approved, failed, left } = result;
+    const open = [...failed.map((one) => ({ id: one.id, text: L.explain(one) })), ...left.map((id) => ({ id, text: 'Not tried.' })), ...unsaved];
+    const openCount = open.length + notReady.length;
+    setTicked([...open.map(({ id }) => id), ...notReady]); // so they can be tried again
+    say({
+      isApproval: approved.length > 0,
+      tone: open.length ? 'warn' : undefined,
+      text: [
+        approved.length ? `${approved.length} added to your draft. Visitors see ${approved.length === 1 ? 'it' : 'them'} after you publish.` : 'Nothing was approved.',
+        openCount ? `${openCount} of the selected items ${openCount === 1 ? 'is' : 'are'} still in Pending.` : '',
+      ].filter(Boolean).join(' '),
+      lines: open.map(lineOf(all)),
+    });
+  });
+
+  const rejectChosen = () => runBulk('reject', async (all) => {
     const failed = [];
     let rejected = 0;
     for (let i = 0; i < all.length; i += REVIEW_REJECT_MAX) {
       const part = all.slice(i, i + REVIEW_REJECT_MAX);
       const result = await reviewCall('rejectItems', { ids: part.map(({ id }) => id) });
-      if (result.error) failed.push(...part.map((item) => ({ id: item.id, ...result })));
-      else { rejected += result.rejected.length; failed.push(...result.failed); }
+      if (result.error) { failed.push(...part.map((item) => ({ id: item.id, ...result }))); continue; }
+      rejected += result.rejected.length;
+      failed.push(...result.failed);
+      result.rejected.map(formOf).filter(Boolean).forEach((form) => form.stop());
     }
-    setIsRejecting(false);
     setTicked(failed.map(({ id }) => id)); // so they can be tried again
     say({
       tone: failed.length ? 'warn' : undefined,
       text: `${rejected} rejected.${failed.length ? ` ${failed.length} did not go through:` : ''}`,
-      lines: failed.map((one) => `${reviewTitle(all.find(({ id }) => id === one.id))}: ${L.explain(one)}`),
+      lines: failed.map((one) => ({ id: one.id, text: L.explain(one) })).map(lineOf(all)),
     });
-  };
+  });
 
   const undo = (item, confirm) => run(item.id, 'Taking it out of your draft…', async () => {
     setUndoing(null);
@@ -535,7 +609,7 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
   useRvEffect(() => {
     if (seenPublishedAt.current === publishedAt) return;
     seenPublishedAt.current = publishedAt;
-    setNotice((now) => (now && now.projectId ? null : now)); // it is published now
+    setNotice((now) => (now && (now.projectId || now.isApproval) ? null : now)); // it is published now
   }, [publishedAt]);
 
   const renderPending = (item) => (
@@ -572,7 +646,23 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
   return (
     <div className="canvas--narrow review">
       <PageHead eyebrow="/REVIEW" title="Review">Projects drafted from GitHub. Approving one adds it to your draft. Visitors see it after you publish.</PageHead>
-      <ReviewTabs tab={tab} count={(pending.items || []).length} onChange={openTab} />
+      <div className="review__bar">
+        <ReviewTabs tab={tab} count={(pending.items || []).length} onChange={openTab} />
+        {tab === 'pending' && (pending.items || []).length > 0 && (
+          <ReviewBulk total={pending.items.length} chosenCount={chosen.length} readyCount={ready.length} busy={bulk}
+            onAll={() => { setIsAsking(false); setTicked(chosen.length === pending.items.length ? [] : pending.items.map(({ id }) => id)); }}
+            onApprove={approveChosen} onReject={() => (chosen.length > 1 ? setIsAsking(true) : rejectChosen())} />
+        )}
+      </div>
+      {tab === 'pending' && isAsking && chosen.length > 0 && (
+        <ReviewNotice tone="warn" takeFocus actions={<>
+          <Btn sm kind="danger" onClick={rejectChosen}>{chosen.length === 1 ? 'Reject it' : `Reject all ${chosen.length}`}</Btn>
+          <Btn sm kind="ghost" onClick={() => setIsAsking(false)}>Cancel</Btn>
+        </>}>Reject {chosen.length === 1 ? 'the selected item' : `${chosen.length} items`}? Their images are deleted. Restoring one drafts it again, which uses one AI call.</ReviewNotice>
+      )}
+      {tab === 'pending' && !bulk && ready.length < chosen.length && (
+        <p className="helptext review__hint">{ready.length ? `${chosen.length - ready.length} of the selected items` : chosen.length === 1 ? 'The selected item' : 'The selected items'} cannot be approved yet. Open {chosen.length - ready.length === 1 ? 'it' : 'them'} to see what is missing.</p>
+      )}
 
       {notice && (
         <ReviewNotice key={notice.key} tone={notice.tone} lines={notice.lines} takeFocus onClose={() => setNotice(null)}
@@ -590,11 +680,6 @@ function ReviewPage({ firstOpenId, content, publishedSnapshot, publishedAt, sync
       )}
 
       <div role="tabpanel" id="review-panel" aria-labelledby={'review-tab-' + tab}>
-        {tab === 'pending' && chosen.length > 0 && (
-          <div className="review__bulk">
-            <Btn sm kind="danger" icon="x" disabled={isRejecting} onClick={rejectChosen}>{isRejecting ? 'Rejecting…' : `Reject selected (${chosen.length})`}</Btn>
-          </div>
-        )}
         {tab === 'rejected' && items && items.length > 0 && <p className="helptext review__hint">The images of a rejected item are deleted. Restoring drafts it again, which uses one AI call and can take a few minutes.</p>}
         {items === undefined && <ReviewBusy>Loading…</ReviewBusy>}
         {items === null && <ReviewNotice tone="error" actions={<Btn sm icon="reset" onClick={retry}>Try again</Btn>}>The list could not be loaded.</ReviewNotice>}

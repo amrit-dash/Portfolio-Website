@@ -285,7 +285,7 @@ Hash routes in `public/admin/app.jsx`:
 | `#analytics` | Analytics charts + activity |
 | `#hero`, `#about`, `#expertise`, `#work`, `#projects`, `#cards`, `#contact` | Content editors |
 | `#media`, `#appearance` | CV/media + cosmetics |
-| `#review` | Project proposals: edit, approve, reject, undo |
+| `#review` | Project proposals: edit, approve or reject one or several, undo |
 | `#workflows` | GitHub accounts, paste a repository link, workflows + runs |
 | `#agent` | Agent chat + audit + undo |
 | `#bot` | AmritBot Q&A, providers, inbox review |
