@@ -102,6 +102,8 @@ async function openUpdate(tx, db, { projectId, exceptId }) {
 function keepPictures({ proposal, unsure }, target) {
   const kept = ['image', 'gallery'].filter((slot) => target[slot]);
   for (const slot of kept) proposal[slot] = target[slot];
+  // The layout was chosen for a picture that is not used.
+  if (kept.includes('gallery')) delete proposal.layout;
   return unsure.filter((field) => !kept.includes(field));
 }
 

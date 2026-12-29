@@ -25,10 +25,12 @@ const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { setGlobalOptions } = require('firebase-functions/v2');
 const admin = require('firebase-admin');
 const crypto = require('crypto');
+const { COPY_VOICE, plainDashes } = require('./copy-voice');
+const { seeGuest, guestNumber, isRobot } = require('./guests');
 
 admin.initializeApp();
 const db = admin.firestore();
-const FieldValue = admin.firestore.FieldValue;
+const { FieldValue, Timestamp } = require('firebase-admin/firestore');
 
 // Co-located with Firestore (asia-south1 / Mumbai) so the per-request reads on
 // /chat and /track don't pay a cross-region round-trip. Storage lives in
@@ -186,7 +188,7 @@ exports.chat = onRequest(async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
 
-  const { message, suggestion } = req.body || {};
+  const { message, suggestion, guest: guestId } = req.body || {};
   if (!message || typeof message !== 'string') return res.status(400).json({ error: 'no-message' });
 
   // Greetings: answer with a canned line — no LLM call, no review-inbox capture.
@@ -203,14 +205,15 @@ exports.chat = onRequest(async (req, res) => {
     const settings = await getSettings();
     const limit = settings.botRatePerHour || 30;
     const limited = await rateLimited(hashIp(clientIp(req)), 'chat', limit, 3600_000);
-    if (limited) return res.status(429).json({ error: 'rate-limit', message: "you've hit the chat limit for now — try again in a bit." });
+    if (limited) return res.status(429).json({ error: 'rate-limit', message: "You've hit the chat limit for now. Try again in a bit." });
   }
 
   // Capture real questions for the bot-training inbox (greetings + junk already
   // filtered above; also skip very short/low-signal input).
   const trimmed = String(message).trim();
+  const guest = await guestNumber(db, guestId).catch(() => null);
   if (trimmed.length >= 4 && !classifyInboxJunk(trimmed).junk) {
-    db.collection('bot_questions').add({ at: FieldValue.serverTimestamp(), q: trimmed.slice(0, 500) }).catch(() => {});
+    db.collection('bot_questions').add({ at: FieldValue.serverTimestamp(), q: trimmed.slice(0, 500), ...(guest ? { guest } : {}) }).catch(() => {});
   }
 
   let cfg;
@@ -236,12 +239,13 @@ exports.chat = onRequest(async (req, res) => {
   // No key configured → tell the client to fall back to local Q&A.
   if (!provider || !key) return fail('No API key set for the active provider (' + active + '). Paste a key and click Activate.');
 
-  const MD_STYLE = '\n\nReply formatting: use markdown (**bold**, *italic*, `-` or `1.` lists) when listing multiple points; otherwise plain text is fine. No HTML, headings, or code fences. Stay concise, casual lowercase.';
-  const systemPrompt = ((cfg && cfg.systemPrompt) || '') + MD_STYLE;
+  const MD_STYLE = '\n\nReply formatting: use markdown (**bold**, *italic*, `-` or `1.` lists) when listing multiple points; otherwise plain text is fine. No HTML, headings, or code fences. Stay concise and casual, with proper capitals for sentences, names, degrees and acronyms (B.Tech, CSE, AI). You are not Amrit: always speak about him in the third person. Never use em dashes.';
+  const GUEST = guest ? `\n\nThis visitor is guest${guest}@amrit.os. If you address them by name, use exactly that; do not do it in every answer.` : '';
+  const systemPrompt = ((cfg && cfg.systemPrompt) || '') + MD_STYLE + GUEST;
   const temperature = Number(cfg && cfg.temperature) || 0.7;
   const maxTokens = Number(cfg && cfg.maxTokens) || 300;
   const userMsg = suggestion
-    ? `Suggested answer from knowledge base: "${suggestion}"\n\nUser question: ${message}\n\nRespond using the suggested answer as reference. Rephrase naturally if needed. Use **bold** or lists only when they clarify multiple points. Keep concise, casual lowercase.`
+    ? `Suggested answer from knowledge base: "${suggestion}"\n\nUser question: ${message}\n\nRespond using the suggested answer as reference. Rephrase naturally if needed. Use **bold** or lists only when they clarify multiple points. Keep it concise and casual, in the third person about Amrit, with proper capitals.`
     : message;
 
   // Pull a human-readable error out of any provider's error JSON shape.
@@ -272,7 +276,7 @@ exports.chat = onRequest(async (req, res) => {
     if (!r.ok || (d && d.error)) return fail(errOf(r.status, d));
     if (!text) return fail('Empty response from ' + active + ' (' + model + ').');
     alog('INFO', 'bot:llm', { provider: active, model, ok: true, summary: 'reply ok' });
-    return res.status(200).json({ text: String(text).trim() });
+    return res.status(200).json({ text: plainDashes(String(text).trim()) });
   } catch (e) {
     return fail('Request to ' + active + ' failed: ' + (e && e.message));
   }
@@ -349,7 +353,7 @@ exports.track = onRequest(async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
 
-  const { type, meta, referrer } = req.body || {};
+  const { type, meta, referrer, guest: guestId } = req.body || {};
   if (!TRACK_TYPES.has(type)) return res.status(400).json({ error: 'bad-type' });
 
   const ip = clientIp(req);
@@ -365,6 +369,15 @@ exports.track = onRequest(async (req, res) => {
   const counterField = COUNTER[type];
   const today = new Date().toISOString().slice(0, 10);
 
+  // Who it is: the number of this visitor. Without one the event still counts.
+  let guest = null;
+  try {
+    const see = (mayAdd) => seeGuest({ db, id: guestId, type, geo, source, mayAdd });
+    guest = await see(false);
+    if (!guest && type === 'view' && !isRobot(req.headers['user-agent'])
+      && !(await rateLimited(ipHash, 'guest', 20, 3600_000))) guest = await see(true);
+  } catch (e) { console.warn('[guest]', e && e.message); }
+
   const batch = db.batch();
   const inc = FieldValue.increment(1);
 
@@ -377,6 +390,8 @@ exports.track = onRequest(async (req, res) => {
   const daily = { date: today, [counterField]: inc };
   if (source) daily.bySource = { [source]: inc };
   if (geo.country) daily.byCountry = { [geo.country]: inc };
+  if (guest && guest.isVisit) daily.visits = inc;
+  if (guest && guest.isNew) daily.newGuests = inc;
   if (type === 'project:open' && meta && meta.id) daily.byProject = { [meta.id]: inc };
   if (type === 'social:click' && meta && meta.label) daily.bySocial = { [meta.label]: inc };
   batch.set(db.doc(`stats_daily/${today}`), daily, { merge: true });
@@ -385,10 +400,12 @@ exports.track = onRequest(async (req, res) => {
   batch.set(db.collection('events').doc(), {
     at: FieldValue.serverTimestamp(), type, meta: meta || null, source,
     ip, country: geo.country, region: geo.region, city: geo.city,
+    guest: guest ? guest.number : null,
   });
 
   await batch.commit().catch(() => {});
-  res.status(204).send('');
+  if (type === 'view' && guest) res.json({ guest: { id: guest.id, number: guest.number } });
+  else res.status(204).send('');
 
   // Opportunistic retention prune (~4% of calls) so the per-event feed stays
   // within the configured window without a separate scheduler. Counters/buckets
@@ -396,7 +413,7 @@ exports.track = onRequest(async (req, res) => {
   if (Math.random() < 0.04) {
     try {
       const days = Number(settings.eventRetentionDays) || 30;
-      const cutoff = admin.firestore.Timestamp.fromMillis(Date.now() - days * 86400000);
+      const cutoff = Timestamp.fromMillis(Date.now() - days * 86400000);
       const old = await db.collection('events').where('at', '<', cutoff).limit(50).get();
       if (!old.empty) { const b = db.batch(); old.docs.forEach((d) => b.delete(d.ref)); await b.commit(); }
     } catch (e) { /* best-effort */ }
@@ -413,7 +430,9 @@ exports.clearStats = onRequest({ invoker: 'public' }, async (req, res) => {
 
   await deleteCollection('events', 400);
   await deleteCollection('stats_daily', 400);
+  await deleteCollection('guests', 400);
   await db.doc('stats/global').delete().catch(() => {});
+  await db.doc('stats/guests').delete().catch(() => {});
   res.json({ ok: true });
 });
 
@@ -758,6 +777,7 @@ exports.refine = onRequest({ invoker: 'public' }, async (req, res) => {
       'You are an inline copy editor for a portfolio admin console.',
       'Rewrite ONLY the provided fields so they are tighter, clearer, and on-voice.',
       'Match the existing tone. Do not add new facts. Keep roughly the same length unless clearly bloated.',
+      COPY_VOICE,
       emTagGuidance,
       'Return ONLY a JSON object with the same keys and rewritten string values.',
       noQuoteGuidance + ' No preamble, no markdown fences, no explanation.',
@@ -766,6 +786,7 @@ exports.refine = onRequest({ invoker: 'public' }, async (req, res) => {
       'You are an inline copy editor for a portfolio admin console.',
       'Rewrite ONLY the provided field text so it is tighter, clearer, and on-voice.',
       'Match the existing tone. Do not add new facts. Keep roughly the same length unless it is clearly bloated.',
+      COPY_VOICE,
       emTagGuidance,
       'Return ONLY the rewritten text — no preamble, no markdown, no explanation.',
       noQuoteGuidance,

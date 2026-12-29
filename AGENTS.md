@@ -88,6 +88,7 @@ flowchart TB
 - `ledger.js` — memory of every repository seen, claims against double drafting
 - `repo-images.js` — finds logo/screenshots, copies them to Storage `public/review/`, deletes them when an item is rejected or redrafted
 - `drafter.js` — model call without tools; repository text is wrapped as untrusted, the answer is validated, links are never taken from it
+- `logos.js` — company logos without a model: a company directory gives the website, the website gives its logo; every address is checked against private networks, and the chosen image is copied to Storage `public/logos/`
 - `project-changes.js` — what changed in the repository behind a project + the update it calls for
 - `proposal-fields.js` — checks the owner's edits to a review item
 - `review.js` — save, approve, reject, restore, undo; the only automation code that writes `content/draft`
@@ -106,7 +107,7 @@ flowchart TB
 |---|---|---|
 | `GET /warmup` | public | Cold-start defeat (boot splash) |
 | `POST /chat` | public (+ owner bypass on rate limit) | Visitor bot proxy; keys from `config/llm` |
-| `POST /track` | public | Analytics ingest |
+| `POST /track` | public | Analytics ingest; answers a `view` with the visitor's guest number |
 | `POST /clearStats` | owner | Wipe analytics |
 | `POST /agent` | owner | Agent tool loop |
 | `POST /refine` | owner | Inline field refiner (no tools) |
@@ -121,6 +122,7 @@ flowchart TB
 
 `/automation` actions:
 - Accounts: `githubConnectStart`, `githubConnectPoll`, `githubWatch`, `githubDisconnect`
+- Logos: `findLogos`, `saveLogo`
 - Workflows: `prepareWorkflows`, `saveWorkflow`, `setWorkflowEnabled`, `deleteWorkflow`, `runWorkflow`
 - Drafting: `draftFromLink`, `draftAgain`
 - Review: `saveItem`, `approveItem`, `rejectItems`, `restoreItem`, `undoApproval`, `convertToNew`
@@ -141,6 +143,8 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 | `config/inboxRun` | Last inbox triage run state |
 | `bot_questions/{id}` | Visitor question inbox |
 | `stats/global`, `stats_daily/{date}` | Analytics counters |
+| `stats/guests` | Last guest number given out, guests who came back, visits |
+| `guests/{id}` | One visitor: number, visits, bot chats, place, source, first and last seen (browser: owner read). The random ID is also in that visitor's browser |
 | `events/{id}` | Capped activity feed |
 | `ratelimits/{key}` | Per-IP throttle bookkeeping (server-only) |
 | `agent_chats/{chatId}` | Agent thread metadata |
@@ -171,6 +175,30 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Blocklisted paths** (any tool): `bot.providers*`, `bot.behavior*`, `config.llm*`, `config.agent*`.
 
+**Work history:** `window.SHARED_SCHEMA.experienceView(entry, roleId)` decides what an open sub-role shows. `titleFromRole`: the title follows the sub-role; `logoPerRole`: each sub-role has its own `logo`, and the path above the title says `client` instead of `designation`; `roles[].stack` replaces the shared `stack`. The logo animation runs when the section is first seen and on a click on the company name, never on a switch.
+
+**Info cards:** a line in `cards[].items` is text or `{ text, href, image }`, and text after ` | ` or ` · ` becomes a small second line; `cardView` in `shared-schema.js` decides what a card shows (`icon`: neon sign, `more`: further entries, each with its own `icon`). A card with only a list has no title.
+
+**About photos:** `about.photo` comes first, then the image URLs in `about.photos`; `aboutPhotos` in `shared-schema.js` joins them and counts the number in `photoStamp` up. Two or more run as a carousel without buttons (`PhotoReel` in `app.jsx`): autoplay, swipe, sideways scroll, mouse drag, arrow keys. It pauses under the mouse and out of view, and does not start on its own with reduced motion.
+
+**Guests:** every visitor has a number (`functions/guests.js`), shown in the terminal chat as `guest5@amrit.os` and in Analytics. The browser keeps `{ id, number }` in `localStorage` (`amritos.guest`); without it the visitor gets the next number. Half an hour without activity ends a visit. Robots and the admin preview get no number. "Clear all" in Analytics starts again at 1.
+
+**Chat look:** `cosmetics.botLook` is `terminal` (default) or `modern`. The button in the chat header switches the view for that visitor only (`amritos.botLook` in `localStorage`).
+
+**Menu bar:** `cosmetics.menuBarLight` is `accent` (default), `dark` or `cream`, `cosmetics.menuBarDark` is `dark` (default) or `accent` (Appearance, Menu bar). No vibe changes them; they reach the styles as `data-bar-light` and `data-bar-dark` on `<html>`.
+
+**Copy voice:** `functions/copy-voice.js` holds the writing rules every model prompt gets, and `plainDashes` turns long dashes into hyphens. The visitor bot always speaks about Amrit in the third person.
+
+**Splash:** the first visit gets the whole boot, later ones only the wordmark (`amritos.boot` in `localStorage`). A click or a key goes one step on. `cosmetics.bootAnim` is `click` (default), `rows`, `drop`, `scan`, `type`, `flicker` or `still`, `cosmetics.bootStyle` is `terminal` (default), `clean`, `grid` or `accent` (Appearance, Splash screen); the admin preview plays a new choice at once, `?adminpreview=1&showboot=1` the whole boot and `&showboot=short` the wordmark.
+
+**Featured projects and results:** `projects[].featured` puts a project on the top row of larger folders (the star under Projects, up to 4); a filter shows one list. `projects[].result` is one line above the description in the project window. Never make up a number for it.
+
+**Phones:** expertise starts with 4 tiles and a role with 2 points, each with a button for the rest (`ShowMore` in `app.jsx`, the rules in `styles.css`).
+
+**Project links:** each project has the address `#projects/<id>`.
+
+**Project windows:** `projects[].layout` is `side` (image beside the text), `stacked` (image on top) or `auto` (by image shape). `window.projectLayout` in `data.jsx` decides; projects older than the field have their pick in `PROJECT_LAYOUT_PICKS` there. The drafter and the agent choose a layout for new projects, and the owner can change it under Projects or in Review.
+
 ### Agent tool inventory
 
 Hybrid catalog: generic `readContent` / `setContentPath` for most edits; structured tools for arrays, media, publish, inbox, and ops. Registry: `functions/agent/tools.js`.
@@ -186,6 +214,8 @@ Hybrid catalog: generic `readContent` / `setContentPath` for most edits; structu
 | `reorder` | yes | Reorder collection by id/index list |
 | `applyVibePreset` | yes | Apply cosmetic vibe preset |
 | `setProjectImage` | yes | Place thumb/gallery URL (no generation) |
+| `findCompanyLogo` | no | Logos from a company's own website; no AI credits |
+| `setCompanyLogo` | yes | Find or take a logo, copy it to Storage, put it on a work history entry or a sub-role |
 | `generateImage` | yes | Generate raster via Gemini (by default `gemini-nano-banana-3`) or OpenAI (by default `gpt-image-2.6-flare`) → Storage → attach |
 | `setCv` | yes | Set CV PDF path (light/dark) |
 | `publish` | side effect | Ship draft → published; strips keys from public copy |
@@ -266,7 +296,7 @@ Hybrid catalog: generic `readContent` / `setContentPath` for most edits; structu
 
 The agent has no tool to switch a workflow on, approve, reject, or connect an account. `addItem` with a project that links to a GitHub repository drafts it into Review instead, and `executeTool` refuses any other write that would add a project with a GitHub link.
 
-**54 tools** total in `ALL_TOOLS` (includes `fetchUrl` and the custom-vibe, appearance and bot-context tools, which have no row above). Tool results may include `links[]` admin deep links (rendered in Agent chat). Helpers: `functions/agent/admin-links.js`.
+**56 tools** total in `ALL_TOOLS` (includes `fetchUrl` and the custom-vibe, appearance and bot-context tools, which have no row above). Tool results may include `links[]` admin deep links (rendered in Agent chat). Helpers: `functions/agent/admin-links.js`.
 
 #### Removed (replaced)
 

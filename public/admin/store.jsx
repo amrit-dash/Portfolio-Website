@@ -280,10 +280,11 @@ const Store = {
     let pub = this.loadPublished();
     if (this.fsReady()) {
       try {
-        const remote = await this.fsLoadPublished();
-        if (remote) {
-          pub = remote;
-          this.write(LS.published, remote);
+        const remote = await this.fsLoadPublishedDoc();
+        if (remote && remote.content) {
+          pub = remote.content;
+          this.write(LS.published, remote.content);
+          if (remote.publishedAt) this.write('amritos.publishedAt', remote.publishedAt);
         }
       } catch (e) { /* keep local fallback */ }
     }
@@ -361,6 +362,18 @@ const Store = {
   fsStatsListen(cb) {
     if (!this.fsReady()) return null;
     return window.fb.db.doc('stats/global').onSnapshot((s) => cb(s.exists ? s.data() : {}), (e) => console.warn('[stats]', e && e.message));
+  },
+  // Visitors by number: the totals and the ones seen last.
+  fsGuestsListen(n, cb) {
+    if (!this.fsReady()) return () => {};
+    const state = { totals: {}, rows: [] };
+    const warn = (e) => console.warn('[guests]', e && e.message);
+    const stops = [
+      window.fb.db.doc('stats/guests').onSnapshot((s) => { state.totals = s.exists ? s.data() : {}; cb({ ...state }); }, warn),
+      window.fb.db.collection('guests').orderBy('lastSeen', 'desc').limit(n)
+        .onSnapshot((snap) => { state.rows = snap.docs.map((d) => d.data()); cb({ ...state }); }, warn),
+    ];
+    return () => stops.forEach((stop) => stop());
   },
   // Live head of the recent-events feed — capped at `n` docs so Overview + Analytics
   // stay current without subscribing to the full retention window.
@@ -703,11 +716,6 @@ const Store = {
       const d = snap.data() || {};
       return { content: d.content || null, publishedAt: fsTsToIso(d.updatedAt) };
     } catch (e) { return null; }
-  },
-  async fsLoadPublished() {
-    if (!this.fsReady()) return null;
-    try { const doc = await this.fsLoadPublishedDoc(); return doc ? doc.content : null; }
-    catch (e) { return null; }
   },
   async fsRestoreDraftFromArchive() {
     if (!this.fsReady()) return { ok: false, error: 'not-ready' };
@@ -1423,6 +1431,19 @@ const Store = {
       (e) => console.warn('[store] draft listen', e && e.message)
     );
   },
+  /* The live site, so that a publish from the agent, another device or a script shows here. */
+  fsPublishedListen(cb) {
+    if (!this.fsReady()) return () => {};
+    return window.fb.db.doc('content/published').onSnapshot(
+      (s) => {
+        if (!s.exists || (s.metadata && (s.metadata.hasPendingWrites || s.metadata.fromCache))) return;
+        const d = s.data() || {};
+        const publishedAt = fsTsToIso(d.updatedAt);
+        if (d.content && publishedAt) cb({ content: d.content, publishedAt });
+      },
+      (e) => console.warn('[store] published listen', e && e.message)
+    );
+  },
 };
 
 function fmtRelative(ms) {
@@ -1442,6 +1463,15 @@ const DRAFT_SECTIONS = {
   hero: 'Hero & intro', about: 'About', expertise: 'Expertise', experience: 'Work history', projects: 'Projects',
   cards: 'Education & awards', contact: 'Contact', media: 'CV & media', cosmetics: 'Appearance', bot: 'AmritBot',
 };
+// The sections in which the draft differs from the live site, with the page that edits each.
+const SECTION_ROUTES = { experience: 'work', cosmetics: 'appearance' };
+function changedSections(draft, published) {
+  const [ours, live] = [contentForCompare(draft), contentForCompare(published)];
+  if (!ours || !live) return [];
+  const isSame = (key) => stableStringify(ours[key]) === stableStringify(live[key]);
+  return Object.entries(DRAFT_SECTIONS).filter(([key]) => !isSame(key))
+    .map(([key, label]) => ({ label, route: SECTION_ROUTES[key] || key }));
+}
 // What the owner has to know after two versions of the draft were joined.
 function describeClashes(clashes) {
   const sectionOf = ({ path }) => DRAFT_SECTIONS[path[0]] || path[0];
@@ -1668,6 +1698,9 @@ function useContent() {
     draftLoadRef.current = { run: draftLoadRef.current.run + 1, base: null }; // a read under way is outdated
     const typed = mergeContentSnapshot(contentRef.current);
     const held = holdDraft(stored, updatedAtMs);
+    // The time this browser remembers is that of its own last change. The draft may have
+    // been changed elsewhere since, and would then look older than the live site.
+    if (updatedAtMs > 0) touchDraftUpdatedAt(new Date(updatedAtMs).toISOString());
     syncedRef.current = true;
     setSynced(true);
     setDraftLoadFailed(false);
@@ -1681,7 +1714,7 @@ function useContent() {
     Store.saveDraft(next);
     if (clashes.length) setRemoteDraftNotice((last) => ({ key: (last ? last.key : 0) + 1, lines: describeClashes(clashes) }));
     scheduleDraftSyncRef.current(next);
-  }, [holdDraft, applyContent, bumpDraftSyncStatus]);
+  }, [holdDraft, applyContent, bumpDraftSyncStatus, touchDraftUpdatedAt]);
 
   // Reads the draft after sign-in, or saves the local content as the first one if there is
   // none. Also refreshes the published snapshot, so that draft-vs-live matches Firestore.
@@ -1690,7 +1723,10 @@ function useContent() {
     draftLoadRef.current = { run, base: draftLoadRef.current.base || mergeContentSnapshot(contentRef.current) };
     const isOutdated = () => run !== draftLoadRef.current.run;
     const pub = await Store.loadPublishedSnapshot();
-    if (pub) setPublishedSnapshot(pub);
+    if (pub) {
+      setPublishedSnapshot(pub);
+      setPublishedAt(Store.read('amritos.publishedAt'));
+    }
     if (isOutdated()) return;
     let remoteDoc;
     try {
@@ -1734,16 +1770,15 @@ function useContent() {
     return !draftMatchesPublished(content, publishedSnapshot);
   }, [content, publishedSnapshot]);
 
-  /* Unpublished = local dirty flag or visitor-visible drift from published.
-     Timestamps only break ties when content already differs — never when
-     fingerprints match (Firestore echoes can bump draftUpdatedAt alone). */
-  const hasUnpublishedEdits = React.useMemo(() => {
-    if (!publishedSnapshot) return !!dirty;
-    if (!draftDiffersFromPublished) return !!dirty;
-    if (dirty) return true;
-    if (!draftUpdatedAt || !publishedAt) return true;
-    return new Date(draftUpdatedAt).getTime() > new Date(publishedAt).getTime();
-  }, [dirty, publishedSnapshot, draftDiffersFromPublished, draftUpdatedAt, publishedAt]);
+  const draftChanges = React.useMemo(
+    () => (draftDiffersFromPublished ? changedSections(content, publishedSnapshot) : []),
+    [draftDiffersFromPublished, content, publishedSnapshot],
+  );
+  // The draft differs and the live site is the newer one: only then is syncing from live offered.
+  const showSyncFromLive = draftDiffersFromPublished && !dirty && !!publishedAt && !!draftUpdatedAt
+    && new Date(publishedAt).getTime() > new Date(draftUpdatedAt).getTime();
+  // Every other difference is an edit that can be published, wherever it was made.
+  const hasUnpublishedEdits = !!dirty || (draftDiffersFromPublished && !showSyncFromLive);
 
   // When draft content matches published, clear stale dirty and align timestamps.
   React.useEffect(() => {
@@ -1751,14 +1786,6 @@ function useContent() {
     if (dirty) setDirty(false);
     if (publishedAt && draftUpdatedAt !== publishedAt) touchDraftUpdatedAt(publishedAt);
   }, [content, publishedSnapshot, draftDiffersFromPublished, dirty, publishedAt, draftUpdatedAt, touchDraftUpdatedAt]);
-
-  const showSyncFromLive = React.useMemo(() => {
-    if (!publishedSnapshot || !draftDiffersFromPublished || hasUnpublishedEdits) return false;
-    if (publishedAt && draftUpdatedAt) {
-      return new Date(publishedAt).getTime() > new Date(draftUpdatedAt).getTime();
-    }
-    return true;
-  }, [publishedSnapshot, draftDiffersFromPublished, hasUnpublishedEdits, publishedAt, draftUpdatedAt]);
 
   // Debounced Firestore draft write (1s after the last edit) to avoid a write
   // per keystroke while still keeping the cross-device draft current.
@@ -2000,6 +2027,29 @@ function useContent() {
     Store.write('amritos.publishedAt', ts);
   }, []);
 
+  // A publish from elsewhere. One made here shows its result itself, see publish().
+  React.useEffect(() => {
+    if (!window.fb || !window.fb.auth) return;
+    let unsub = null;
+    const unsubAuth = window.fb.auth.onAuthStateChanged((u) => {
+      if (unsub) { unsub(); unsub = null; }
+      if (!u) return;
+      unsub = Store.fsPublishedListen(({ content: live, publishedAt: ts }) => {
+        if (publishInFlightRef.current || replacingRef.current) return;
+        const known = publishedAtRef.current;
+        if (known && new Date(ts).getTime() <= new Date(known).getTime()) return;
+        const snap = canonicalPublishedFromDraft(live);
+        publishedSnapshotRef.current = snap;
+        publishedAtRef.current = ts;
+        setPublishedSnapshot(snap);
+        setPublishedAt(ts);
+        Store.write(LS.published, snap);
+        Store.write('amritos.publishedAt', ts);
+      });
+    });
+    return () => { if (unsub) unsub(); unsubAuth(); };
+  }, []);
+
   // -> { ok, message }
   const publish = React.useCallback(async () => {
     const joined = 'Not published. Your draft was changed somewhere else, so both versions were joined. Check it, then publish again.';
@@ -2128,7 +2178,7 @@ function useContent() {
 
   return {
     content, setAt, replace, publish, reset, discardDraft, syncDraftFromPublished: discardDraft, previewDraft,
-    dirty, hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, draftUpdatedAt,
+    dirty, hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, draftChanges, draftUpdatedAt,
     publishedSnapshot, publishedAt, setDirty, synced, draftLoadFailed, retryDraftLoad: loadDraft, remoteDraftNotice,
     saveLLMConfig, agentBusy, setAgentBusy, adoptRemoteDraft, flushDraftNow,
     publishing, draftSaving, draftSyncStatus, canPublish, revertToPublishedVersion, revertDraftFromArchive,
@@ -2170,6 +2220,7 @@ const EVENTS_PAGE = 20; // live head size + each scroll page (cost-bounded)
 
 function useAnalytics() {
   const [counters, setCounters] = React.useState(null);
+  const [guests, setGuests] = React.useState({ totals: {}, rows: [] });
   const [liveEvents, setLiveEvents] = React.useState([]);
   const [olderEvents, setOlderEvents] = React.useState([]);
   const [daily, setDaily] = React.useState([]);
@@ -2217,11 +2268,12 @@ function useAnalytics() {
 
   React.useEffect(() => {
     if (!window.fb || !window.fb.auth) return;
-    let u1 = null; let u2 = null; let u3 = null; let tickId = null;
+    let u1 = null; let u2 = null; let u3 = null; let u4 = null; let tickId = null;
     const unsubAuth = window.fb.auth.onAuthStateChanged((u) => {
       if (u1) { u1(); u1 = null; }
       if (u2) { u2(); u2 = null; }
       if (u3) { u3(); u3 = null; }
+      if (u4) { u4(); u4 = null; }
       if (tickId) { clearInterval(tickId); tickId = null; }
       if (u) {
         u1 = Store.fsStatsListen(setCounters);
@@ -2232,15 +2284,16 @@ function useAnalytics() {
           if (!olderTailSnapRef.current) setEventsDone(rows.length < EVENTS_PAGE);
         });
         u3 = Store.fsDailyListen(30, setDaily);
+        u4 = Store.fsGuestsListen(100, setGuests);
         tickId = setInterval(() => setTimeTick((t) => t + 1), 30000);
       } else {
-        setCounters(null); setLiveEvents([]); setOlderEvents([]); setDaily([]);
+        setCounters(null); setGuests({ totals: {}, rows: [] }); setLiveEvents([]); setOlderEvents([]); setDaily([]);
         liveTailSnapRef.current = null; olderTailSnapRef.current = null;
         setEventsDone(false);
       }
     });
     return () => {
-      if (u1) u1(); if (u2) u2(); if (u3) u3();
+      if (u1) u1(); if (u2) u2(); if (u3) u3(); if (u4) u4();
       if (tickId) clearInterval(tickId);
       unsubAuth();
     };
@@ -2262,6 +2315,19 @@ function useAnalytics() {
   });
   const topProjects = Object.entries(projAgg).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, opens]) => ({ name, opens }));
   const evMs = (ev) => (ev.at && ev.at.toMillis ? ev.at.toMillis() : (ev.at && ev.at.seconds ? ev.at.seconds * 1000 : Date.now()));
+  const guestList = React.useMemo(() => {
+    void timeTick;
+    const { totals, rows } = guests;
+    return {
+      total: totals.last || 0, returning: totals.returning || 0, visits: totals.visits || 0,
+      rows: rows.map((g) => ({
+        number: g.number, visits: g.visits, chats: g.chats || 0,
+        where: [g.city, g.country].filter(Boolean).join(', ') || 'Unknown place',
+        source: g.source || '', when: fmtRelative(Date.now() - g.lastSeen.toMillis()),
+      })),
+    };
+  }, [guests, timeTick]);
+
   const activity = React.useMemo(() => {
     void timeTick; // tick every 30s so "Nm ago" stays fresh without new events
     return recent.map((ev) => {
@@ -2274,7 +2340,7 @@ function useAnalytics() {
       else if (ev.type === 'social:click') what = 'Social · ' + (meta.label || '');
       else if (ev.type === 'link:click') what = 'Link · ' + (meta.label || meta.href || '');
       else if (ev.type === 'cta:click') what = 'CTA · ' + (meta.label || '');
-      const where = [ev.city, ev.country].filter(Boolean).join(', ') || (ev.source || 'visitor');
+      const where = [ev.guest ? 'guest' + ev.guest : '', [ev.city, ev.country].filter(Boolean).join(', ') || (ev.source || 'visitor')].filter(Boolean).join(' · ');
       return { when: fmtRelative(Date.now() - evMs(ev)), what, who: where, type: ev.type, city: ev.city || null, region: ev.region || null, country: ev.country || null };
     });
   }, [recent, timeTick]);
@@ -2284,7 +2350,7 @@ function useAnalytics() {
   return { ready: counters != null,
     pageViews: c.views || 0, cvDownloads: c.cvDownloads || 0, botChats: c.botChats || 0, projectOpens: c.projectOpens || 0,
     socialClicks: c.socialClicks || 0, linkClicks: c.linkClicks || 0, ctaClicks: c.ctaClicks || 0,
-    history, topProjects, activity, totalEvents, daily, recent, counters: c, refreshDaily,
+    history, topProjects, activity, guests: guestList, totalEvents, daily, recent, counters: c, refreshDaily,
     loadMoreEvents, refreshEvents, resetActivityPagination, eventsDone, eventsLoading,
   };
 }

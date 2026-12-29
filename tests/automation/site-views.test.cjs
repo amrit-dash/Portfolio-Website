@@ -1,0 +1,92 @@
+// What the site shows for a work history entry and an info card.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { aboutPhotos, experienceView, cardView, cardItem, validateCosmeticsWrite } = require('../../public/shared-schema.js');
+
+const ENTRY = {
+  id: 'x', company: 'Acme Corporation', short: 'Acme', role: 'Lead', startedOn: 'Jan 2020', endedOn: 'Feb 2024', stack: ['Shared'], logo: 'https://x.test/acme.png',
+  roles: [{ id: 'a', name: 'Lead dev', date: 'Jan 2022 – Feb 2024', bullets: ['one'], stack: ['Own'], logo: 'https://x.test/a.png' }, { id: 'b', name: 'Dev', date: '', bullets: [] }],
+};
+
+test('title, logo and stack follow the sub-role only when they are told to', () => {
+  const plain = experienceView(ENTRY, 'a');
+  assert.deepEqual([plain.title, plain.logo, plain.logoName, plain.stack], ['Lead', 'https://x.test/acme.png', 'Acme', ['Own']]);
+  const follows = experienceView({ ...ENTRY, titleFromRole: true, logoPerRole: true }, 'a');
+  assert.deepEqual([follows.title, follows.logo, follows.logoName], ['Lead dev', 'https://x.test/a.png', 'Lead dev']);
+});
+
+test('a sub-role without its own stack or date shows the ones of the company, but never its logo', () => {
+  const view = experienceView({ ...ENTRY, logoPerRole: true }, 'b');
+  assert.deepEqual([view.stack, view.logo], [['Shared'], '']);
+  assert.match(view.date, /Jan 2020/);
+});
+
+test('an entry without sub-roles ignores both switches', () => {
+  const view = experienceView({ ...ENTRY, roles: [], titleFromRole: true, logoPerRole: true });
+  assert.deepEqual([view.title, view.logo, view.role], ['Lead', 'https://x.test/acme.png', null]);
+});
+
+test('the path names the company and the role: current, or its number in time', () => {
+  const entry = { ...ENTRY, current: true, short: 'Acme Labs', roles: [
+    { id: 'now', name: 'Lead', date: 'Mar 2024 – Present' }, { id: 'mid', name: 'Dev', date: 'Jan 2022 — Feb 2024' }, { id: 'first', name: 'Intern', date: 'Jun 2021 – Dec 2021' }] };
+  const path = (id) => experienceView(entry, id).path;
+  assert.deepEqual(['now', 'mid', 'first'].map(path), ['current', 2, 1].map((end) => `~/work/experience/acme labs/designation.${end}`));
+  assert.equal(experienceView({ ...ENTRY, roles: [] }).path, '~/work/experience/acme/designation.1');
+  assert.equal(experienceView({ ...ENTRY, roles: [], current: true }).path, '~/work/experience/acme/designation.current');
+  assert.equal(experienceView(entry, 'mid').date, 'Jan 2022 - Feb 2024'); // one kind of dash everywhere
+});
+
+test('the path says client when each sub-role has its own logo, with the same numbers', () => {
+  const roles = [{ id: 'now', name: 'Shop', date: 'Aug 2025 - Present' }, { id: 'first', name: 'Bakery', date: 'Jan 2024 - Mar 2024' }];
+  const path = (entry, id) => experienceView({ short: 'Freelance', current: true, ...entry }, id).path;
+  assert.equal(path({ roles, logoPerRole: true }, 'now'), '~/work/experience/freelance/client.current');
+  assert.equal(path({ roles, logoPerRole: true }, 'first'), '~/work/experience/freelance/client.1');
+  assert.equal(path({ roles }, 'first'), '~/work/experience/freelance/designation.1');
+  assert.equal(path({ roles: [], logoPerRole: true, current: false }), '~/work/experience/freelance/designation.1');
+});
+
+test('a card line can be text or have a link and a photo; other addresses are dropped', () => {
+  assert.deepEqual(cardItem('Won'), { text: 'Won', note: '', href: '', image: '' });
+  assert.deepEqual(cardItem({ text: 'Won', href: ' https://a.test/x ', image: 'https://a.test/p.png' }), { text: 'Won', note: '', href: 'https://a.test/x', image: 'https://a.test/p.png' });
+  assert.deepEqual(cardItem({ text: 'Won | by | me' }), { text: 'Won', note: 'by · me', href: '', image: '' });
+  assert.deepEqual(cardItem({ text: 'Won', href: 'javascript:alert(1)', image: 'data:x' }), { text: 'Won', note: '', href: '', image: '' });
+  assert.deepEqual(cardItem(null), { text: '', note: '', href: '', image: '' });
+});
+
+test('a list hides title and subtitle, a text keeps them and can have more points', () => {
+  const list = cardView({ id: 'achievements', title: 'T', sub: 'S', body: '', items: ['One', ''] });
+  assert.deepEqual([list.points, list.items.length, list.sign], [[], 1, 'trophy']);
+  assert.equal(cardView({ id: 'certifications', items: ['One'], icon: 'none' }).sign, '');
+  const text = cardView({ id: 'offduty', title: 'T', sub: 'S', body: 'B', items: [], more: [{ title: 'Second' }, { title: 'Third', icon: 'cap' }, { title: 'Fourth', icon: 'none' }, {}] });
+  assert.deepEqual(text.points.map((p) => [p.title, p.sign]), [['T', 'mask'], ['Second', 'wand'], ['Third', 'cap'], ['Fourth', '']]);
+  assert.equal(text.sign, '');
+});
+
+test('the splash takes the known animations and styles', () => {
+  for (const anim of ['click', 'rows', 'drop', 'scan', 'type', 'flicker', 'still']) assert.ok(!(validateCosmeticsWrite('cosmetics.bootAnim', anim) || {}).error);
+  assert.equal(validateCosmeticsWrite('cosmetics.bootAnim', 'spin').error, 'invalid-cosmetics');
+  for (const style of ['terminal', 'clean', 'grid', 'accent']) assert.ok(!(validateCosmeticsWrite('cosmetics.bootStyle', style) || {}).error);
+  assert.equal(validateCosmeticsWrite('cosmetics.bootStyle', 'video').error, 'invalid-cosmetics');
+});
+
+test('the menu bar has its own choices in light and dark mode', () => {
+  for (const bar of ['accent', 'dark', 'cream']) assert.ok(!(validateCosmeticsWrite('cosmetics.menuBarLight', bar) || {}).error);
+  for (const bar of ['accent', 'dark']) assert.ok(!(validateCosmeticsWrite('cosmetics.menuBarDark', bar) || {}).error);
+  assert.equal(validateCosmeticsWrite('cosmetics.menuBarDark', 'cream').error, 'invalid-cosmetics');
+  assert.equal(validateCosmeticsWrite('cosmetics.menuBarLight', '#ff0000').error, 'invalid-cosmetics');
+});
+
+test('the chat look takes two values', () => {
+  assert.ok(!(validateCosmeticsWrite('cosmetics.botLook', 'modern') || {}).error);
+  assert.equal(validateCosmeticsWrite('cosmetics.botLook', 'neon').error, 'invalid-cosmetics');
+});
+
+test('the About photos: the first one, then the others, with a caption that counts up', () => {
+  const about = { photo: 'https://a.test/1.jpg', photos: ['https://a.test/2.jpg', '', 'https://a.test/1.jpg', null], photoStamp: 'PHOTO_009.JPG' };
+  assert.deepEqual(aboutPhotos(about), [
+    { src: 'https://a.test/1.jpg', stamp: 'PHOTO_009.JPG' },
+    { src: 'https://a.test/2.jpg', stamp: 'PHOTO_010.JPG' },
+  ]);
+  assert.deepEqual(aboutPhotos({ photo: 'x.jpg' }), [{ src: 'x.jpg', stamp: '' }]);
+  assert.deepEqual(aboutPhotos(undefined), []);
+});

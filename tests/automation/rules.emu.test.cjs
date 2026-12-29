@@ -12,7 +12,7 @@ const {
 // The denials under test are expected; without this the SDK prints each one.
 setLogLevel('silent');
 
-const OWNER_READABLE = ['workflows', 'workflow_runs', 'review_items', 'github_accounts', 'github_repos'];
+const OWNER_READABLE = ['workflows', 'workflow_runs', 'review_items', 'github_accounts', 'github_repos', 'guests'];
 const SERVER_ONLY = ['server_secrets', 'agent_requests'];
 
 let env, owner, stranger, signedOut;

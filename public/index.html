@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Amrit Dash · amrit.os</title>
-  <meta name="description" content="Portfolio of Amrit Dash — AI &amp; Automation Engineer in Bangalore. Process automation at scale, RAG and agentic AI on Google Cloud, and Flutter apps. Reimagined as a retro operating system." />
+  <meta name="description" content="Portfolio of Amrit Dash, AI &amp; Automation Engineer in Bangalore. Process automation at scale, RAG and agentic AI on Google Cloud, and Flutter apps. Reimagined as a retro operating system." />
   <link rel="canonical" href="https://amritdash.web.app/" />
   <meta name="theme-color" content="#0c0d0a" />
 
@@ -14,7 +14,7 @@
   <meta property="og:site_name" content="amrit.os" />
   <meta property="og:url" content="https://amritdash.web.app/" />
   <meta property="og:title" content="Amrit Dash · amrit.os" />
-  <meta property="og:description" content="AI &amp; Automation Engineer in Bangalore. Process automation at scale, RAG and agentic AI on Google Cloud, and Flutter apps — as a retro operating system." />
+  <meta property="og:description" content="AI &amp; Automation Engineer in Bangalore. Process automation at scale, RAG and agentic AI on Google Cloud, and Flutter apps, all in a retro operating system." />
   <meta property="og:image" content="https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fabout-photo.jpg?alt=media&amp;token=bc76e276-1a4c-4aec-bbb7-4b283c1c7113" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Amrit Dash · amrit.os" />
@@ -32,7 +32,7 @@
     "name": "Amrit Dash",
     "url": "https://amritdash.web.app/",
     "jobTitle": "AI & Automation Engineer",
-    "description": "Five years shipping process automation at scale — Make.com, Google Apps Script, Zapier, n8n and Twilio. Builds RAG systems and agentic AI workflows on Google Cloud and Firebase, and ships Flutter apps for Android and iOS.",
+    "description": "5+ years of process automation with Make.com, Google Apps Script, Zapier, n8n and Twilio. Builds RAG systems and agentic AI workflows on Google Cloud and Firebase, and ships Flutter apps for Android and iOS.",
     "address": { "@type": "PostalAddress", "addressLocality": "Bangalore", "addressCountry": "IN" },
     "knowsAbout": [
       "Process automation", "Make.com", "Google Apps Script", "Zapier", "n8n",
@@ -128,6 +128,8 @@
         var toned = toneAccent(cos.accent || '#c8e856', typeof cos.accentTone === 'number' ? cos.accentTone : 50);
         root.style.setProperty('--accent-raw', toned);
         root.dataset.bg = cos.bgPattern || 'grid';
+        root.dataset.barLight = cos.menuBarLight || 'accent';
+        root.dataset.barDark = cos.menuBarDark || 'dark';
         if (schema.applyWallpaperVarsToRoot) {
           schema.applyWallpaperVarsToRoot(root, cos, toned);
         }
@@ -152,41 +154,34 @@
        text (the <title>). Crawlers, text browsers, LLM agents and link
        unfurlers all saw an empty document.
 
-       ReactDOM.createRoot(...).render() replaces these children on mount, so
-       this is purely the pre-hydration view. It is deliberately styled to look
-       like the boot splash it gets swapped for (.boot is position:fixed,
-       inset:0, opaque, z-index 5000) so the handover reads as continuous
-       rather than as a flash of unstyled content. The critical CSS is inlined
-       below so it paints without waiting on styles.css.
+       ReactDOM.createRoot(...).render() replaces these children on mount. What a
+       visitor sees until then is the first frame of the boot splash (.boot in
+       styles.css), so the loader simply goes on. The text is only for readers
+       without JavaScript and is out of sight for everyone else.
 
        Keep the copy in sync with DEFAULT_HERO / DEFAULT_ABOUT in data.jsx and
        with /llms.txt. -->
   <style>
-    #static-shell {
-      position: fixed; inset: 0; z-index: 4000;
-      display: grid; place-items: center;
-      padding: 24px;
-      background: #0c0d0a; color: #9a9a90;
-      font-family: ui-monospace, 'Cascadia Code', Menlo, monospace;
-      font-size: 13px; line-height: 1.6;
-    }
-    html[data-theme="light"] #static-shell { background: #f4f4ec; color: #55564c; }
-    #static-shell > div { width: min(720px, 86vw); }
-    #static-shell h1 { font-size: clamp(24px, 5vw, 38px); margin: 0 0 6px; font-weight: 500; color: #e8e8e0; }
-    html[data-theme="light"] #static-shell h1 { color: #16170f; }
-    #static-shell .tag { color: #c8e856; letter-spacing: .22em; font-size: 11px; text-transform: uppercase; }
-    #static-shell h2 { font-size: 12px; letter-spacing: .18em; text-transform: uppercase; margin: 22px 0 6px; color: #c8e856; font-weight: 500; }
-    #static-shell ul { margin: 0; padding-left: 18px; }
-    #static-shell a { color: inherit; }
+    #static-shell .shell-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   </style>
+  <noscript><style>
+    #static-shell .boot__panel { display: none; }
+    #static-shell { overflow: auto; }
+    #static-shell .shell-text { position: static; width: min(720px, 86vw); height: auto; overflow: visible; clip-path: none; }
+    #static-shell a { color: inherit; }
+  </style></noscript>
   <div id="root">
-    <div id="static-shell">
-      <div>
-        <div class="tag">user@amrit.os ~ %</div>
+    <div id="static-shell" class="boot">
+      <div class="boot__panel" aria-hidden="true">
+        <div class="boot__header"><span class="acc">●</span> <span>system boot</span><span class="boot__progress-num">[   0% ]</span></div>
+        <div class="boot__progress"></div>
+        <div class="boot__lines"><span class="boot__cursor"></span></div>
+      </div>
+      <div class="shell-text">
         <h1>Amrit Dash.</h1>
         <p>
-          AI &amp; Automation Engineer in Bangalore, India. Five years shipping
-          process automation at scale — Make.com, Google Apps Script, Zapier,
+          AI &amp; Automation Engineer in Bangalore, India. 5+ years of
+          process automation with Make.com, Google Apps Script, Zapier,
           n8n and Twilio. Building RAG systems and agentic AI workflows on
           Google Cloud and Firebase, and shipping Flutter apps for Android and
           iOS. Stand-up comedy as a full-time side hustle.
@@ -194,21 +189,21 @@
 
         <h2>Experience</h2>
         <ul>
-          <li><b>Now</b> — Contour Education. Automating student operations: onboarding, class allocation, attendance and parent-student comms. 100+ workflows live.</li>
-          <li><b>Then</b> — Axelerant. Business Automation Engineer: employee onboarding, appraisals and offboarding across Make, Zapier and Zoho.</li>
-          <li><b>Before</b> — HighRadius. Cash App Automation consultant; took four enterprise clients live and shipped ASAP, an Apps Script toolkit still in company-wide production.</li>
+          <li><b>Now:</b> Contour Education. Internal Product Developer, automating student operations: onboarding, class allocation, attendance and parent-student comms. 100+ workflows live.</li>
+          <li><b>Then:</b> Axelerant. Business Automation Engineer: employee onboarding, appraisals and offboarding across Make, Zapier and Zoho.</li>
+          <li><b>Before:</b> HighRadius. Cash App Automation consultant; took 4 enterprise clients live and shipped ASAP, an Apps Script toolkit the whole company still uses.</li>
         </ul>
 
         <h2>Sections</h2>
         <ul>
-          <li><a href="#about">About</a> — background and career timeline</li>
-          <li><a href="#expertise">Expertise</a> — tooling and stack</li>
-          <li><a href="#work">Work</a> — professional history</li>
-          <li><a href="#projects">Projects</a> — case studies</li>
-          <li><a href="#contact">Contact</a> — get in touch</li>
+          <li><a href="#about">About</a>: background and career timeline</li>
+          <li><a href="#expertise">Expertise</a>: tooling and stack</li>
+          <li><a href="#work">Work</a>: professional history</li>
+          <li><a href="#projects">Projects</a>: case studies</li>
+          <li><a href="#contact">Contact</a>: get in touch</li>
         </ul>
 
-        <p><a href="/llms.txt">/llms.txt</a> — plain-text summary for agents.</p>
+        <p><a href="/llms.txt">/llms.txt</a>: plain-text summary for agents.</p>
       </div>
     </div>
   </div>

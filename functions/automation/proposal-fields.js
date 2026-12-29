@@ -3,9 +3,10 @@
 const { isDeepStrictEqual } = require('node:util');
 
 const MAX = {
-  title: 120, cat: 120, type: 20, desc: 3000, tag: 60, tags: 30, links: 12, label: 60, href: 2000, image: 2000, roleLine: 300,
+  title: 120, cat: 120, type: 20, desc: 3000, result: 160, tag: 60, tags: 30, links: 12, label: 60, href: 2000, image: 2000, roleLine: 300,
 };
-const FIELDS = ['title', 'cat', 'type', 'image', 'gallery', 'desc', 'tags', 'skills', 'links'];
+const FIELDS = ['title', 'cat', 'type', 'image', 'gallery', 'desc', 'result', 'tags', 'skills', 'links', 'layout'];
+const LAYOUTS = ['side', 'stacked', 'auto']; // of the project window
 // Control characters and the ones that reverse text direction. Line breaks stay.
 const HIDDEN = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g;
 
@@ -81,6 +82,7 @@ function readField(field, value, { item, bucketName, skills }) {
       return chosen && [...new Set(chosen)];
     }
     case 'links': return readLinks(value);
+    case 'layout': return LAYOUTS.includes(value) ? value : undefined;
     default: return readText(value, MAX[field]);
   }
 }

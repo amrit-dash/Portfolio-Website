@@ -14,7 +14,7 @@ const INBOX_SYSTEM = [
   'Remember your earlier classifications in this conversation so you do not propose the same new question twice.',
   'For each visitor question choose a verdict:',
   " - 'existing_phrase': it is just another way of asking an EXISTING entry. Give matchIndex (its index) and matchQuestion (that entry's first phrasing).",
-  " - 'new_question': a genuine new question worth answering. Give 2-4 question phrasings (suggestedQuestions) and 1-2 short answers (suggestedAnswers) in a casual, lowercase, no-markdown voice.",
+  " - 'new_question': a genuine new question worth answering. Give 2-4 question phrasings (suggestedQuestions) and 1-2 short answers (suggestedAnswers) in the third person about Amrit (he, his), casual, with proper capitals for sentences, names, degrees and acronyms, no em dashes, no markdown.",
   " - 'irrelevant': greeting / spam / abuse / not worth automating. Give a short reason.",
   'Reply with ONLY a JSON array (no prose, no code fences). Each item:',
   '{"id":string,"verdict":"existing_phrase"|"new_question"|"irrelevant","matchIndex":number|null,"matchQuestion":string|null,"suggestedQuestions":string[],"suggestedAnswers":string[],"reason":string}.',

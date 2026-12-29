@@ -34,7 +34,7 @@ function edgeColour(img, box) {
   } catch (e) { return null; }
 }
 
-/* `shapes`: [{ id, label, w, h }]. `onSave(dataUrl, shapeId)`. */
+/* `shapes`: [{ id, label, w, h }]. `onSave(dataUrl)`. */
 function CropModal({ src, shapes, shape: firstShape, title, outputType = 'image/webp', onCancel, onSave }) {
   const { AdminIcon, Btn } = window.ADMIN_UI;
   const stageRef = useRef(null);
@@ -154,7 +154,7 @@ function CropModal({ src, shapes, shape: firstShape, title, outputType = 'image/
         draw(background || '#0c0d0a');
         url = canvas.toDataURL('image/jpeg', 0.92);
       }
-      onSave(url, shape.id);
+      onSave(url);
     } catch (err) {
       // Never pass `src` on instead: it can be an address, and Storage refuses that as an upload.
       setSaveErr(
@@ -244,19 +244,83 @@ function CropModal({ src, shapes, shape: firstShape, title, outputType = 'image/
   );
 }
 
+/* Logos for a company, from its own website. The owner picks one, and the server stores a copy. */
+function LogoFinder({ name, onPick, onClose }) {
+  const { AdminIcon, Btn } = window.ADMIN_UI;
+  const [query, setQuery] = useState(name || '');
+  const [state, setState] = useState({});   // { busy, logos, sites, problem }
+  const run = useRef(0);
+  const ask = async (action, payload) => {
+    let answer;
+    try { answer = await window.ADMIN_STORE.Store.automation(action, payload); } catch (e) { answer = null; }
+    return answer || { error: 'unreachable', message: 'The server did not answer. Try again.' };
+  };
+  const problemOf = (answer) => answer.message || 'That did not work. Try again.';
+  const save = async (url) => {
+    const mine = ++run.current;
+    setState((s) => ({ ...s, busy: 'save', saving: url, problem: '' }));
+    const answer = await ask('saveLogo', { url });
+    if (mine !== run.current) return answer;
+    if (answer.error) setState((s) => ({ ...s, busy: '', saving: '', problem: problemOf(answer) }));
+    else onPick(answer.url);
+    return answer;
+  };
+  const search = async (text) => {
+    const value = text.trim();
+    if (!value) return;
+    // The address of an image goes straight in.
+    if (/^https:\/\/[^/]+\/.+\.(png|jpe?g|webp|gif|svg|ico|avif)([?#].*)?$/i.test(value) || /^https:\/\/encrypted-tbn\d*\.gstatic\.com\//i.test(value)) { save(value); return; }
+    const mine = ++run.current;
+    setState({ busy: 'search' });
+    const answer = await ask('findLogos', { query: value });
+    if (mine !== run.current) return;
+    setState(answer.error ? { problem: problemOf(answer) } : { logos: answer.logos || [], sites: answer.sites || [] });
+  };
+  useEffect(() => { search(query); return () => { run.current += 1; }; }, []);
+  const { busy, logos, problem, saving } = state;
+  return (
+    <div className="logofind">
+      <form className="logofind__bar" onSubmit={(e) => { e.preventDefault(); search(query); }}>
+        <input className="inp" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Company name, website or image link" placeholder="Company name, website or image link" />
+        <Btn sm kind="primary" type="submit" icon="search" disabled={!!busy || !query.trim()}>{busy === 'search' ? 'Searching…' : 'Search'}</Btn>
+        <button type="button" className="iconbtn" onClick={onClose} title="Close the search" aria-label="Close the search"><AdminIcon name="x" size={14} /></button>
+      </form>
+      {busy === 'search' && <div className="logofind__grid" aria-hidden="true">{[0, 1, 2, 3].map((i) => <span key={i} className="logofind__wait" />)}</div>}
+      {logos && logos.length > 0 && (
+        <div className="logofind__grid">
+          {logos.map((l) => (
+            <button key={l.url} type="button" className="logofind__pick" disabled={!!busy} data-busy={saving === l.url || undefined} onClick={() => save(l.url)}
+              title={`Use this logo from ${l.site}`} aria-label={`Use this logo from ${l.site}, ${l.width} by ${l.height}`}>
+              <span><img src={l.preview} alt="" /></span>
+              <small>{saving === l.url ? 'Saving…' : l.site}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="helptext" role={problem ? 'alert' : 'status'} data-tone={problem ? 'error' : undefined}>
+        {problem || (logos && !logos.length ? 'No logo found. Try the website address, for example company.com.' : 'Uses no AI credits.')}{' '}
+        <a href={'https://www.google.com/search?udm=2&q=' + encodeURIComponent((query.trim() || name || 'company') + ' logo')} target="_blank" rel="noopener noreferrer">Look on Google Images</a>, then paste the image link above.
+      </p>
+    </div>
+  );
+}
+
 /* ImageSlot — preview + upload/edit/replace controls for one image.
    The result is uploaded to Firebase Storage and the field stores the download URL (never a
    giant data-URL — that would blow the content doc's 1MB limit). `storageKey` namespaces the
    file, e.g. "projects/rx-thumb".
    `target`: one size, or a list of shapes with `shape` as the first choice.
-   `card`: 'folder' or 'gallery' for a large preview on top, with `extra` below it.
-   `onChange(url, shapeId)`. */
-function ImageSlot({ label, value, target, shape, hint, card, extra, previewW = 90, outputType = 'image/webp', onChange, storageKey }) {
+   `card`: 'folder' or 'gallery' for a large preview on top.
+   `card`: also 'logo' (on white, as on the site) or 'row' for one line in a list.
+   `findName`: offers a logo search that starts with this name.
+   `canRemove`: offers to take the image away. `onChange(url)`. */
+function ImageSlot({ label, value, target, shape, hint, card, previewW = 90, outputType = 'image/webp', onChange, storageKey, findName, canRemove }) {
   const { AdminIcon, Btn, Field, fileToDataURL, uploadToStorage, storageReady } = window.ADMIN_UI;
   const [raw, setRaw] = useState(null);     // what is open in the crop window
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+  const [finding, setFinding] = useState(false);
   const inputRef = useRef(null);
   // An upload takes a while. It must not bring back what the project was when it started.
   const latest = useRef(onChange);
@@ -271,7 +335,7 @@ function ImageSlot({ label, value, target, shape, hint, card, extra, previewW = 
     setRaw(await fileToDataURL(f));
   };
 
-  const onCropped = async (dataUrl, shapeId) => {
+  const onCropped = async (dataUrl) => {
     setRaw(null); setErr(null);
     // Only encoded image bytes may go to Storage; its rules refuse anything else as
     // storage/unauthorized, which reads like a login problem.
@@ -290,7 +354,7 @@ function ImageSlot({ label, value, target, shape, hint, card, extra, previewW = 
     setBusy(true);
     try {
       const url = await uploadToStorage('images/' + key, dataUrl);
-      latest.current(url, shapeId);
+      latest.current(url);
     } catch (e) { setErr((e && e.message) || 'upload failed'); }
     finally { setBusy(false); }
   };
@@ -305,6 +369,7 @@ function ImageSlot({ label, value, target, shape, hint, card, extra, previewW = 
     <>
       <Btn sm icon="upload" onClick={() => inputRef.current.click()} disabled={busy}>{value ? 'Replace' : 'Upload'}</Btn>
       {value && <Btn sm icon="crop" onClick={() => { setErr(null); setRaw(value); }} disabled={busy}>Edit image</Btn>}
+      {value && canRemove && <Btn sm icon="trash" onClick={() => { setErr(null); onChange(''); }} disabled={busy}>Remove</Btn>}
     </>
   );
   const rest = (
@@ -317,23 +382,37 @@ function ImageSlot({ label, value, target, shape, hint, card, extra, previewW = 
     </>
   );
 
+  if (card === 'row') {
+    return (
+      <div className={'imgrow' + (over ? ' over' : '')} role="group" aria-label={label} {...drop}>
+        {value && <img src={window.assetUrl(value)} alt={`Current ${label.toLowerCase()}`} />}
+        {actions}
+        {(busy || err) && <span className="helptext" data-tone={err ? 'error' : undefined} role={err ? 'alert' : 'status'}>{busy ? 'Uploading…' : err}</span>}
+        {rest}
+      </div>
+    );
+  }
+
   if (card) {
     const picture = value
       ? <img src={window.assetUrl(value)} alt={`Current ${label.toLowerCase()}`} />
       : <span className="imgcard__none"><AdminIcon name="image" size={24} /></span>;
     return (
-      <div className={'imgcard' + (over ? ' over' : '')} role="group" aria-label={label} {...drop}>
+      <div className={'imgcard' + (over ? ' over' : '')} data-card={card} role="group" aria-label={label} {...drop}>
         <div className="imgcard__view" data-busy={busy}>
-          {card === 'folder' ? <div className="folderview" data-shape={shape}>{picture}</div> : picture}
+          {card === 'folder' && value ? <div className="folderview"><window.FolderPicture className="folderview__pic" src={window.assetUrl(value)} alt="Current thumbnail" /></div> : picture}
         </div>
         <div className="imgcard__bd">
           <div className="imgcard__text">
             <b>{label}</b>
             <span className="helptext" data-tone={err ? 'error' : undefined} role={err ? 'alert' : 'status'}>{status}</span>
           </div>
-          {extra}
-          <div className="imgcard__act">{actions}</div>
+          <div className="imgcard__act">
+            {findName !== undefined && <Btn sm kind="primary" icon="search" onClick={() => setFinding(!finding)} disabled={busy}>Find logo</Btn>}
+            {actions}
+          </div>
         </div>
+        {finding && <LogoFinder key={findName} name={findName} onClose={() => setFinding(false)} onPick={(url) => { setFinding(false); setErr(null); latest.current(url); }} />}
         {rest}
       </div>
     );

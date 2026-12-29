@@ -49,7 +49,18 @@ function Stat({ icon, label, num, delta, down }) {
   );
 }
 
-function Overview({ content, analytics, hasUnpublishedEdits, showSyncFromLive, onPublish, onPreview, onDiscard, onSyncFromPublished, onResetAnalytics, go, canPublish, publishing }) {
+// Where the draft differs from the live site; each name opens its editor.
+function ChangedSections({ changes, go }) {
+  if (!changes.length) return null;
+  return (
+    <div className="draft-changes">
+      <span>Changed:</span>
+      {changes.map(({ label, route }) => <button key={route} type="button" className="draft-changes__item" onClick={() => go(route)}>{label}</button>)}
+    </div>
+  );
+}
+
+function Overview({ content, analytics, draftChanges, hasUnpublishedEdits, showSyncFromLive, onPublish, onPreview, onDiscard, onSyncFromPublished, onResetAnalytics, go, canPublish, publishing }) {
   const { PageHead, Panel, Btn, AdminIcon } = window.ADMIN_UI;
   const hasData = (analytics.totalEvents || 0) > 0;
   const max = Math.max(1, ...analytics.history);
@@ -71,7 +82,7 @@ function Overview({ content, analytics, hasUnpublishedEdits, showSyncFromLive, o
       {hasUnpublishedEdits && (
         <div className="callout callout--actions" style={{ borderLeftColor: 'var(--warn)' }}>
           <AdminIcon name="info" size={16} />
-          <div className="callout__body"><b>You have unpublished changes.</b> They're saved to your draft but not live yet. Preview, then publish to push them to the site.</div>
+          <div className="callout__body"><b>You have unpublished changes.</b> They're saved to your draft but not live yet. Preview, then publish to push them to the site.<ChangedSections changes={draftChanges} go={go} /></div>
           <div className="callout__actions">
             <Btn sm kind="ghost" icon="reset" onClick={onDiscard}>Discard</Btn>
             <Btn sm icon="eye" onClick={onPreview}>Preview</Btn>
@@ -165,6 +176,31 @@ const ACT_FILTERS = [
   { value: 'link:click', label: 'Links' },
   { value: 'cta:click', label: 'CTA' },
 ];
+
+/* Every visitor has a number. Their browser keeps it, so a visitor who clears it counts as new. */
+function GuestsPanel({ guests }) {
+  const { Panel } = window.ADMIN_UI;
+  const { total, returning, visits, rows } = guests;
+  const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+  return (
+    <Panel title="Guests" sub={total ? `${plural(total, 'guest')} · ${returning.toLocaleString()} came back · ${plural(visits, 'visit')}` : 'live'}>
+      {rows.length === 0 ? <p className="helptext" style={{ margin: 0 }}>No guests yet. Each new visitor gets the next number.</p> : (
+        <div className="guests">
+          <div className="guests__row guests__row--head"><span>Guest</span><span>From</span><span>Visits</span><span>Bot chats</span><span>Last seen</span></div>
+          {rows.map((g) => (
+            <div className="guests__row" key={g.number}>
+              <b>guest{g.number}</b>
+              <span className="guests__from">{g.where}{g.source && <small> via {g.source}</small>}</span>
+              <span><i>Visits </i>{g.visits}</span>
+              <span><i>Bot chats </i>{g.chats}</span>
+              <span>{g.when}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Panel>
+  );
+}
 
 function AnalyticsPage({ analytics, onReset }) {
   const { PageHead, Panel, Btn, AdminIcon, Segmented } = window.ADMIN_UI;
@@ -265,6 +301,8 @@ function AnalyticsPage({ analytics, onReset }) {
         <Stat icon="overview" label="TOTAL EVENTS" num={(a.totalEvents || 0).toLocaleString()} />
       </div>
 
+      <GuestsPanel guests={a.guests} />
+
       <Panel title="Traffic" sub="page views · last 14 days">
         {hasData ? (
           <div className="spark">
@@ -334,7 +372,7 @@ function formatHistoryTime(ts) {
 function SyncPage({
   publishedAt, draftArchive, publishedVersions, onPublish, onSyncFromPublished,
   onPreview, onRevertVersion, onRevertDraft, canPublish, publishing, revertingVersionId,
-  revertingDraft, showSyncFromLive,
+  revertingDraft, showSyncFromLive, draftChanges, go,
 }) {
   const { PageHead, Panel, Btn } = window.ADMIN_UI;
   const projectId = (window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.projectId) || 'amrit-dash-portfolio';
@@ -370,6 +408,7 @@ function SyncPage({
             <Btn kind="ghost" icon="sync" onClick={onSyncFromPublished}>Sync from live</Btn>
           )}
         </div>
+        <ChangedSections changes={draftChanges} go={go} />
         {publishedAt && (
           <p className="helptext sync-deploy__meta">Live site updated {new Date(publishedAt).toLocaleString()}</p>
         )}
@@ -768,7 +807,7 @@ function AdminApp() {
   const [revertingDraft, setRevertingDraft] = useAState(false);
   const {
     content, setAt, replace, publish, discardDraft, syncDraftFromPublished, previewDraft,
-    hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, publishedSnapshot,
+    hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, draftChanges, publishedSnapshot,
     publishedAt, draftUpdatedAt, saveLLMConfig, agentBusy, setAgentBusy, publishing, draftSyncStatus,
     canPublish, remoteDraftNotice, synced, draftLoadFailed, retryDraftLoad, flushDraftNow, adoptRemoteDraft, revertToPublishedVersion, revertDraftFromArchive,
   } = window.ADMIN_STORE.useContent();
@@ -910,7 +949,7 @@ function AdminApp() {
   const E = window.ADMIN_EDITORS, WP = window.ADMIN_EDITORS_WP, BOT = window.ADMIN_BOT;
   const renderRoute = () => {
     switch (route) {
-      case 'overview': return <Overview content={content} analytics={analytics} hasUnpublishedEdits={hasUnpublishedEdits} showSyncFromLive={showSyncFromLive} onPublish={doPublish} onPreview={() => openPreview('draft')} onDiscard={doDiscard} onSyncFromPublished={doSyncFromPublished} onResetAnalytics={resetAnalytics} go={go} canPublish={canPublish && !agentBusy} publishing={publishing} />;
+      case 'overview': return <Overview content={content} analytics={analytics} draftChanges={draftChanges} hasUnpublishedEdits={hasUnpublishedEdits} showSyncFromLive={showSyncFromLive} onPublish={doPublish} onPreview={() => openPreview('draft')} onDiscard={doDiscard} onSyncFromPublished={doSyncFromPublished} onResetAnalytics={resetAnalytics} go={go} canPublish={canPublish && !agentBusy} publishing={publishing} />;
       case 'analytics': return <AnalyticsPage analytics={analytics} onReset={resetAnalytics} />;
       case 'hero': return <E.HeroEditor content={content} setAt={setAt} />;
       case 'about': return <E.AboutEditor content={content} setAt={setAt} />;
@@ -927,6 +966,8 @@ function AdminApp() {
       case 'agent': return <window.ADMIN_AGENT.AgentPage route={route} go={go} openPreview={openPreview} setAgentBusy={setAgentBusy} publish={publish} canPublish={canPublish} publishing={publishing} />;
       case 'sync': return (
         <SyncPage
+          draftChanges={draftChanges}
+          go={go}
           publishedAt={publishedAt}
           showSyncFromLive={showSyncFromLive}
           draftArchive={draftArchive}
@@ -942,7 +983,7 @@ function AdminApp() {
           revertingDraft={revertingDraft}
         />
       );
-      default: return <Overview content={content} analytics={analytics} hasUnpublishedEdits={hasUnpublishedEdits} showSyncFromLive={showSyncFromLive} onPublish={doPublish} onPreview={() => openPreview('draft')} onDiscard={doDiscard} onSyncFromPublished={doSyncFromPublished} onResetAnalytics={resetAnalytics} go={go} canPublish={canPublish && !agentBusy} publishing={publishing} />;
+      default: return <Overview content={content} analytics={analytics} draftChanges={draftChanges} hasUnpublishedEdits={hasUnpublishedEdits} showSyncFromLive={showSyncFromLive} onPublish={doPublish} onPreview={() => openPreview('draft')} onDiscard={doDiscard} onSyncFromPublished={doSyncFromPublished} onResetAnalytics={resetAnalytics} go={go} canPublish={canPublish && !agentBusy} publishing={publishing} />;
     }
   };
 
@@ -960,7 +1001,7 @@ function AdminApp() {
           <DraftSavingIndicator status={shownSyncStatus} placement="topbar" />
           {flash
             ? <span className="dirty saved"><span className="dot" />{flash}</span>
-            : <span className={'dirty topbar__hide-sm' + ((hasUnpublishedEdits || draftDiffersFromPublished) ? '' : ' saved')}><span className="dot" />{hasUnpublishedEdits ? 'Draft · unpublished changes' : (draftDiffersFromPublished ? 'Draft · out of sync with live' : 'All changes published')}</span>}
+            : <span className={'dirty topbar__hide-sm' + ((hasUnpublishedEdits || draftDiffersFromPublished) ? '' : ' saved')}><span className="dot" />{hasUnpublishedEdits ? 'Draft · unpublished changes' : (draftDiffersFromPublished ? 'Draft · older than the live site' : 'All changes published')}</span>}
           <span className="topbar__hide-sm"><Btn icon="eye" onClick={() => openPreview('draft')}>Preview</Btn></span>
           {hasUnpublishedEdits && publishedSnapshot && (
             <span className="topbar__hide-sm"><Btn kind="ghost" icon="reset" onClick={doDiscard} title="Discard unpublished edits">Discard</Btn></span>

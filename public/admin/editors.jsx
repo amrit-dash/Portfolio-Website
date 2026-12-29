@@ -19,7 +19,32 @@ const TYPE_OPTIONS = [
   { value: 'rounded', label: 'Rounded · Nunito' },
   { value: 'retro', label: 'Retro · Press Start' },
 ];
+const BOOT_ANIMS = [
+  { value: 'click', label: 'Click', hint: 'the rows jump into place, like an old CRT' },
+  { value: 'rows', label: 'Shake', hint: 'every row shakes, then locks in' },
+  { value: 'drop', label: 'Drop', hint: 'the rows fall in and stack up' },
+  { value: 'scan', label: 'Scan', hint: 'the rows light up from top to bottom' },
+  { value: 'type', label: 'Type', hint: 'written out from left to right' },
+  { value: 'flicker', label: 'Flicker', hint: 'comes on like a neon sign' },
+  { value: 'still', label: 'Still', hint: 'no movement' },
+];
+const BOOT_STYLES = [
+  { value: 'terminal', label: 'Terminal', hint: 'scan lines and a glow' },
+  { value: 'clean', label: 'Clean', hint: 'plain background, no glow' },
+  { value: 'grid', label: 'Grid', hint: 'a fine grid behind the wordmark' },
+  { value: 'accent', label: 'Accent', hint: 'the accent color fills the screen' },
+];
+const MENU_BARS_LIGHT = [
+  { value: 'accent', label: 'Accent', hint: 'a deep shade of the accent color' },
+  { value: 'dark', label: 'Dark', hint: 'near black, no accent' },
+  { value: 'cream', label: 'Cream', hint: 'a darker cream than the page, no accent' },
+];
+const MENU_BARS_DARK = [
+  { value: 'dark', label: 'Dark', hint: 'near black, no accent' },
+  { value: 'accent', label: 'Accent', hint: 'a deep shade of the accent color' },
+];
 const BOT_ICONS = [
+  { value: 'robot', label: 'Robot' },
   { value: 'brain-computer', label: 'Brain + Computer' },
   { value: 'brain', label: 'Brain (original)' },
   { value: 'brain14', label: 'Brain Outline' },
@@ -177,15 +202,20 @@ const VIBE_CATEGORIES = (_SCHEMA.VIBE_CATEGORIES) || [
   { id: 'bold', label: 'Bold & experimental' },
 ];
 
-/* Crop targets. A slot with `shapes` lets the owner choose one in the crop window. The
-   thumbnail shapes must match the boxes in styles.css (.folder-icon__art), or the CSS crops a
-   second time. `original` keeps the shape of the image; its w and h are the most it may have. */
+/* Crop targets. A slot with a list of shapes lets the owner choose one in the crop window.
+   projThumb must have the shape of the picture on the folder (.folder-icon__pic in styles.css),
+   or the image cannot fill it. `original` keeps the shape of the image; its w and h are the most it may have. */
 const TARGETS = {
   aboutPhoto: { w: 720, h: 880 },
-  projThumb: [
-    { id: 'square', label: 'Square', w: 456, h: 456 },
-    { id: 'wide', label: 'Wide', w: 600, h: 456 },
+  logo: [
+    { id: 'original', label: 'Original', w: 800, h: 400 },
+    { id: 'square', label: 'Square', w: 400, h: 400 },
   ],
+  certificate: [
+    { id: 'original', label: 'Original', w: 1600, h: 1600 },
+    { id: 'wide', label: 'Wide', w: 1600, h: 1130 },
+  ],
+  projThumb: { w: 1200, h: 784 },
   projGallery: [
     { id: 'original', label: 'Original', w: 1600, h: 1600 },
     { id: 'wide', label: 'Wide', w: 1600, h: 800 },
@@ -246,9 +276,33 @@ function newImpactId() {
   return 'imp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
+/* The first photo is stored in `photo`, the others in `photos`. */
+function AboutPhotos({ about, setAt }) {
+  const { Reorderable, ReorderPanel, AdminIcon, Btn } = window.ADMIN_UI;
+  const { ImageSlot } = window.ADMIN_CROP;
+  const list = [about.photo || '', ...(Array.isArray(about.photos) ? about.photos : [])];
+  // A photo upload takes a while; the list may have changed by then.
+  const latest = React.useRef(null);
+  latest.current = { about, list };
+  const save = (next) => setAt('about', { ...latest.current.about, photo: next[0] || '', photos: next.slice(1) });
+  return (
+    <div>
+      <Reorderable items={list} getKey={(_, i) => i} onReorder={save}
+        renderItem={(src, i, { gripProps }) => (
+          <ReorderPanel gripProps={gripProps} className="reorder-panel--carditem" actions={list.length > 1 &&
+            <button type="button" className="reorder-panel__del iconbtn iconbtn--danger" onClick={() => save(list.filter((_, k) => k !== i))} title="Remove photo" aria-label={`Remove photo ${i + 1}`}><AdminIcon name="x" size={13} /></button>
+          }>
+            <ImageSlot card="row" label={`Photo ${i + 1}`} value={src} target={TARGETS.aboutPhoto} storageKey="about/photo"
+              onChange={(url) => save(latest.current.list.map((old, k) => (k === i ? url : old)))} />
+          </ReorderPanel>
+        )} />
+      <Btn sm icon="plus" kind="ghost" onClick={() => save([...list, ''])}>Add photo</Btn>
+    </div>
+  );
+}
+
 function AboutEditor({ content, setAt }) {
   const { PageHead, Panel, Field, DelBtn, Input, Btn, AdminIcon, Reorderable, ReorderPanel, inputStr } = window.ADMIN_UI;
-  const { ImageSlot } = window.ADMIN_CROP;
   const a = content.about;
   const meta = Array.isArray(a.meta) ? a.meta : [];
   const impact = Array.isArray(a.impact) ? a.impact : [];
@@ -259,10 +313,11 @@ function AboutEditor({ content, setAt }) {
     <div className="canvas--narrow">
       <PageHead eyebrow="/ABOUT.ME" title="About section">Your photo, the readme-style bio and the Now / Then / Before timeline.</PageHead>
       <div className="grid2">
-        <Panel title="Photo">
-          <ImageSlot label="About photo" value={a.photo} target={TARGETS.aboutPhoto} previewW={120} storageKey="about/photo"
-            hint="Portrait — shown in the about window" onChange={(url) => setAt('about.photo', url)} />
-          <Field label="Photo stamp caption"><Input value={a.photoStamp} onChange={(v) => setAt('about.photoStamp', v)} /></Field>
+        <Panel title="Photos" sub="drag to reorder">
+          <Field label="Portraits" hint="two or more slide on their own">
+            <AboutPhotos about={a} setAt={setAt} />
+          </Field>
+          <Field label="Photo stamp caption" hint="the number counts up"><Input value={a.photoStamp} onChange={(v) => setAt('about.photoStamp', v)} /></Field>
         </Panel>
         <Panel title="Meta strip" sub={`${meta.length} rows · drag to reorder`}>
           <Reorderable items={meta} getKey={(_, i) => i} onReorder={(next) => setAt('about.meta', next)}
@@ -472,48 +527,128 @@ function ExpertiseEditor({ content, setAt }) {
 }
 
 /* ============ ACHIEVEMENTS / EDUCATION / CERTS (cards) ============ */
+/* The lines of a card: text, a link and a photo. A line with text only is stored as plain text. */
+function CardItems({ items, name, storageKey, onChange }) {
+  const { Reorderable, ReorderPanel, AdminIcon, Btn } = window.ADMIN_UI;
+  const { ImageSlot } = window.ADMIN_CROP;
+  const list = Array.isArray(items) ? items : [];
+  const rowOf = (item) => (item && typeof item === 'object' ? item : { text: item || '' });
+  // A photo upload takes a while; the list may have changed by then.
+  const latest = React.useRef(list);
+  latest.current = list;
+  const set = (at, part) => {
+    const now = latest.current;
+    const next = now.map((item, i) => {
+      if (i !== at) return item;
+      const row = { ...rowOf(item), ...part };
+      ['href', 'image'].forEach((key) => { if (!row[key]) delete row[key]; });
+      return row.href || row.image ? row : row.text;
+    });
+    onChange(next);
+  };
+  return (
+    <div>
+      <Reorderable items={list} getKey={(_, i) => i} onReorder={onChange}
+        renderItem={(item, i, { gripProps }) => {
+          const row = rowOf(item);
+          const isBad = !!row.href && !/^https?:\/\/\S+\.\S+/i.test(row.href);
+          return (
+            <ReorderPanel gripProps={gripProps} className="reorder-panel--carditem" actions={
+              <button type="button" className="reorder-panel__del iconbtn iconbtn--danger" onClick={() => onChange(list.filter((_, k) => k !== i))} title="Remove" aria-label="Remove"><AdminIcon name="x" size={13} /></button>
+            }>
+              <input className="inp" value={row.text || ''} placeholder={name} aria-label={name} onChange={(e) => set(i, { text: e.target.value })} />
+              <div className="carditem__more">
+                <input className="inp" type="url" value={row.href || ''} placeholder="Link, https://…" aria-label={`Link for ${row.text || name}`} aria-invalid={isBad} onChange={(e) => set(i, { href: e.target.value.trim() })} />
+                <ImageSlot card="row" label="Photo" canRemove value={row.image} target={TARGETS.certificate} storageKey={`cards/${storageKey}-${i + 1}`} onChange={(url) => set(i, { image: url })} />
+              </div>
+              {isBad && <span className="helptext" data-tone="error">The link must start with https://. It stays hidden until then.</span>}
+            </ReorderPanel>
+          );
+        }} />
+      <Btn sm icon="plus" kind="ghost" onClick={() => onChange([...list, ''])}>Add {name.toLowerCase()}</Btn>
+    </div>
+  );
+}
+
+const CARD_SIGN_OPTIONS = [
+  { value: 'trophy', label: 'Trophy' },
+  { value: 'certificate', label: 'Certificate' },
+  { value: 'cap', label: 'Graduation cap' },
+  { value: 'school', label: 'School' },
+  { value: 'mask', label: 'Comedy mask' },
+  { value: 'mic', label: 'Microphone' },
+  { value: 'wand', label: 'Magic wand' },
+  { value: 'none', label: 'None' },
+];
+
 function CardsEditor({ content, setAt }) {
-  const { PageHead, Panel, Field, DelBtn, Input, TextArea, Btn, BulletEditor, AdminIcon, Reorderable, ReorderPanel } = window.ADMIN_UI;
+  const { PageHead, Panel, Field, DelBtn, Input, TextArea, Btn, Select, Reorderable, ReorderPanel } = window.ADMIN_UI;
+  const { cardView } = window.SHARED_SCHEMA;
   const cards = content.cards;
   const update = (i, key, val) => setAt('cards', cards.map((c, j) => j === i ? { ...c, [key]: val } : c));
   return (
     <div className="canvas--narrow">
-      <PageHead eyebrow="/WORK.HISTORY → INFO CARDS" title="Education · Achievements · Certifications">The four info cards beneath the work timeline. Each has a heading, subtitle and either a list or a body paragraph.</PageHead>
-      {cards.map((c, i) => (
-        <Panel key={c.id} title={c.title || c.eyebrow} sub={c.eyebrow}>
-          <div className="row">
-            <Field label="Eyebrow label"><Input value={c.eyebrow} onChange={(v) => update(i, 'eyebrow', v)} /></Field>
-            <Field label="Meta (right)"><Input value={c.meta} onChange={(v) => update(i, 'meta', v)} /></Field>
-          </div>
-          <div className="row">
-            <Field label="Title"><Input value={c.title} onChange={(v) => update(i, 'title', v)} /></Field>
-            <Field label="Subtitle"><Input value={c.sub} onChange={(v) => update(i, 'sub', v)} /></Field>
-          </div>
-          {c.body !== undefined && (c.items.length === 0 || c.id === 'offduty' || c.id === 'education') && (
-            c.id === 'education'
-              ? <Field label="Body paragraph" hint="✨ to refine"><window.ADMIN_REFINER.RefineField label="Education description" context="The education description paragraph on the portfolio Education info card — coursework, clubs, and highlights beneath the degree and school name." rows={3} value={c.body} onChange={(v) => update(i, 'body', v)} /></Field>
-              : <Field label="Body paragraph"><TextArea rows={3} value={c.body} onChange={(v) => update(i, 'body', v)} /></Field>
-          )}
-          {(c.items.length > 0 || (c.id !== 'offduty' && c.id !== 'education')) && (
-            (c.id === 'achievements' || c.id === 'certifications')
-              ? <Field label="List items" hint="drag to reorder"><BulletEditor items={c.items} onChange={(v) => update(i, 'items', v)} placeholder={c.id === 'achievements' ? 'Achievement' : 'Certification'} reorderable /></Field>
-              : <Field label="List items"><BulletEditor items={c.items} onChange={(v) => update(i, 'items', v)} placeholder="List item" /></Field>
-          )}
-          {c.scores && c.scores.length >= 0 && c.id === 'education' && (
-            <Field label="Score chips" hint="Drag to reorder">
-              <Reorderable items={c.scores} getKey={(_, k) => k} onReorder={(next) => update(i, 'scores', next)}
-                renderItem={(s, k, { gripProps }) => (
-                  <ReorderPanel gripProps={gripProps} className="reorder-panel--fields">
-                    <Field label="Label"><Input value={s.label} onChange={(v) => update(i, 'scores', c.scores.map((x, m) => m === k ? { ...x, label: v } : x))} /></Field>
-                    <Field label="Value"><Input value={s.value} onChange={(v) => update(i, 'scores', c.scores.map((x, m) => m === k ? { ...x, value: v } : x))} /></Field>
-                    <DelBtn onClick={() => update(i, 'scores', c.scores.filter((_, m) => m !== k))} />
-                  </ReorderPanel>
-                )} />
-              <Btn sm icon="plus" kind="ghost" onClick={() => update(i, 'scores', [...c.scores, { label: '', value: '' }])}>Add score</Btn>
-            </Field>
-          )}
-        </Panel>
-      ))}
+      <PageHead eyebrow="/WORK.HISTORY → INFO CARDS" title="Education · Achievements · Certifications">The four info cards beneath the work timeline. A card is either a list, whose lines can have a link and a photo, or one or more entries with a title.</PageHead>
+      {cards.map((c, i) => {
+        const items = Array.isArray(c.items) ? c.items : [];
+        const isList = items.length > 0 || ['achievements', 'certifications'].includes(c.id);
+        const more = Array.isArray(c.more) ? c.more : [];
+        const setMore = (k, part) => update(i, 'more', more.map((m, n) => n === k ? { ...m, ...part } : m));
+        return (
+          <Panel key={c.id} title={isList ? c.eyebrow : c.title || c.eyebrow} sub={isList ? `${items.length} lines` : c.eyebrow}>
+            <div className="row">
+              <Field label="Eyebrow label"><Input value={c.eyebrow} onChange={(v) => update(i, 'eyebrow', v)} /></Field>
+              <Field label="Meta (right)"><Input value={c.meta} onChange={(v) => update(i, 'meta', v)} /></Field>
+            </div>
+            {isList ? (
+              <>
+                <Field label="Neon sign" hint="bottom right, flickers now and then">
+                  <Select value={cardView(c).sign || 'none'} options={CARD_SIGN_OPTIONS} onChange={(v) => update(i, 'icon', v)} />
+                </Field>
+                <Field label="Lines" hint="text after a | goes on a small second line · link: button beside the line · photo: opens in a window">
+                  <CardItems items={items} name={c.id === 'achievements' ? 'Achievement' : c.id === 'certifications' ? 'Certification' : 'Line'} storageKey={c.id || 'card'} onChange={(v) => update(i, 'items', v)} />
+                </Field>
+              </>
+            ) : (
+              <>
+                <div className="row">
+                  <Field label="Title"><Input value={c.title} onChange={(v) => update(i, 'title', v)} /></Field>
+                  <Field label="Subtitle"><Input value={c.sub} onChange={(v) => update(i, 'sub', v)} /></Field>
+                  <Field label="Neon sign"><Select value={cardView(c).points[0].sign || 'none'} options={CARD_SIGN_OPTIONS} onChange={(v) => update(i, 'icon', v)} /></Field>
+                </div>
+                {c.id === 'education'
+                  ? <Field label="Body paragraph" hint="✨ to refine"><window.ADMIN_REFINER.RefineField label="Education description" context="The education description paragraph on the portfolio Education info card — coursework, clubs, and highlights beneath the degree and school name." rows={3} value={c.body} onChange={(v) => update(i, 'body', v)} /></Field>
+                  : <Field label="Body paragraph"><TextArea rows={3} value={c.body} onChange={(v) => update(i, 'body', v)} /></Field>}
+                {more.map((m, k) => (
+                  <div key={k} className="cardpoint">
+                    <div className="row">
+                      <Field label={`Title of entry ${k + 2}`}><Input value={m.title} onChange={(v) => setMore(k, { title: v })} /></Field>
+                      <Field label="Subtitle"><Input value={m.sub} onChange={(v) => setMore(k, { sub: v })} /></Field>
+                      <Field label="Neon sign"><Select value={cardView({ id: c.id, more: [{ title: '-', icon: m.icon }] }).points[1].sign || 'none'} options={CARD_SIGN_OPTIONS} onChange={(v) => setMore(k, { icon: v })} /></Field>
+                      <DelBtn onClick={() => update(i, 'more', more.filter((_, n) => n !== k))} />
+                    </div>
+                    <Field label="Body paragraph"><TextArea rows={2} value={m.body} onChange={(v) => setMore(k, { body: v })} /></Field>
+                  </div>
+                ))}
+                <Btn sm icon="plus" kind="ghost" onClick={() => update(i, 'more', [...more, { title: '', sub: '', body: '' }])}>Add another entry</Btn>
+              </>
+            )}
+            {Array.isArray(c.scores) && c.id === 'education' && (
+              <Field label="Score chips" hint="Drag to reorder">
+                <Reorderable items={c.scores} getKey={(_, k) => k} onReorder={(next) => update(i, 'scores', next)}
+                  renderItem={(s, k, { gripProps }) => (
+                    <ReorderPanel gripProps={gripProps} className="reorder-panel--fields">
+                      <Field label="Label"><Input value={s.label} onChange={(v) => update(i, 'scores', c.scores.map((x, m) => m === k ? { ...x, label: v } : x))} /></Field>
+                      <Field label="Value"><Input value={s.value} onChange={(v) => update(i, 'scores', c.scores.map((x, m) => m === k ? { ...x, value: v } : x))} /></Field>
+                      <DelBtn onClick={() => update(i, 'scores', c.scores.filter((_, m) => m !== k))} />
+                    </ReorderPanel>
+                  )} />
+                <Btn sm icon="plus" kind="ghost" onClick={() => update(i, 'scores', [...c.scores, { label: '', value: '' }])}>Add score</Btn>
+              </Field>
+            )}
+          </Panel>
+        );
+      })}
     </div>
   );
 }
@@ -947,6 +1082,16 @@ function AppearanceEditor({ content, setAt }) {
         )}
       </Panel>
 
+      <Panel title="Menu bar">
+        <Field label="In light mode" hint={MENU_BARS_LIGHT.find((a) => a.value === (c.menuBarLight || 'accent'))?.hint}><Segmented value={c.menuBarLight || 'accent'} options={MENU_BARS_LIGHT} onChange={(v) => setCosAt('cosmetics.menuBarLight', v)} /></Field>
+        <Field label="In dark mode" className="field--last" hint={MENU_BARS_DARK.find((a) => a.value === (c.menuBarDark || 'dark'))?.hint}><Segmented value={c.menuBarDark || 'dark'} options={MENU_BARS_DARK} onChange={(v) => setCosAt('cosmetics.menuBarDark', v)} /></Field>
+      </Panel>
+
+      <Panel title="Splash screen">
+        <Field label="Animation" hint={BOOT_ANIMS.find((a) => a.value === (c.bootAnim || 'click'))?.hint}><Segmented value={c.bootAnim || 'click'} options={BOOT_ANIMS} onChange={(v) => setCosAt('cosmetics.bootAnim', v)} /></Field>
+        <Field label="Style" className="field--last" hint={BOOT_STYLES.find((a) => a.value === (c.bootStyle || 'terminal'))?.hint}><Segmented value={c.bootStyle || 'terminal'} options={BOOT_STYLES} onChange={(v) => setCosAt('cosmetics.bootStyle', v)} /></Field>
+      </Panel>
+
       <button
         type="button"
         className="advanced-toggle"
@@ -1229,7 +1374,8 @@ function AppearanceEditor({ content, setAt }) {
             </div>
           </Panel>
 
-          <Panel title="Bot avatar">
+          <Panel title="Amrit bot">
+            <Field label="Chat look" hint={c.botLook === 'modern' ? 'chat bubbles' : 'command line with a blinking block'}><Segmented value={c.botLook === 'modern' ? 'modern' : 'terminal'} options={[{ value: 'terminal', label: 'Terminal' }, { value: 'modern', label: 'Modern' }]} onChange={(v) => setCosAt('cosmetics.botLook', v)} /></Field>
             <div className="grid2" style={{ marginBottom: 0 }}>
               <Field label="Icon style"><Select value={c.botIcon} options={BOT_ICONS} onChange={(v) => setCosAt('cosmetics.botIcon', v)} /></Field>
               <Field label="Icon color"><Segmented value={c.botIconColor} options={[{ value: 'white', label: 'White' }, { value: 'accent', label: 'Accent' }]} onChange={(v) => setCosAt('cosmetics.botIconColor', v)} /></Field>

@@ -168,6 +168,7 @@ function ReviewImages({ images, values, onEdit }) {
 }
 
 function ReviewValue({ field, value, expertise }) {
+  if (field === 'layout') return <span>{{ side: 'Side by side', stacked: 'Image on top', auto: 'Automatic' }[value] || 'Not chosen yet'}</span>;
   if (window.REVIEW_LOGIC.isBlank(value)) return <span className="helptext">empty</span>;
   if (field === 'image' || field === 'gallery') return <img className="review__picture" src={window.assetUrl(value)} alt="" />;
   if (field === 'tags') return <span className="review__pills">{value.map((tag, i) => <span className="tag" key={i}>{tag}</span>)}</span>;

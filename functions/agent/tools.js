@@ -103,9 +103,11 @@ function inferCustomVibeName(cos) {
   return theme + ' Custom';
 }
 const { pathString, INBOX_RESTRICTED_TOOLS, githubReposOf, newGithubProjects, forgetRemoved } = require('./guards');
+const { COPY_VOICE } = require('../copy-voice');
 const { TEMPLATES } = require('../automation/workflow-schema');
 const { ensureTemplates, saveWorkflow, mergeSteps, editWorkflow } = require('../automation/workflow-store');
 const { draftFromLink } = require('../automation/pipeline');
+const { findLogos, saveLogo } = require('../automation/logos');
 const { labelOf } = require('../automation/error-label');
 const { deepClone, getAtPath } = require('./content-ops');
 const { undoLastChange } = require('./undo');
@@ -226,7 +228,7 @@ const STRUCTURED_TOOLS = [
         collection: { type: 'string' },
         item: {
           type: 'string',
-          description: 'JSON string of the object to append. projects shape: {id?, title, cat?, type?, desc?, tags[]?, skills?, links?: [{label, href}], image?, gallery?} — populate desc/tags when available.',
+          description: 'JSON string of the object to append. projects shape: {id?, title, cat?, type?, desc?, tags[]?, skills?, links?: [{label, href}], image?, gallery?, layout?: "side"|"stacked"|"auto", result?, featured?} — populate desc/tags when available, and choose layout.',
         },
       },
       required: ['collection', 'item'],
@@ -311,6 +313,15 @@ const STRUCTURED_TOOLS = [
       required: ['fields'],
     },
     mutates: true },
+  { name: 'findCompanyLogo', description: 'Look for the logo of a company on its own website. No image generation and no AI credits. Returns up to a dozen logos, best first; changes nothing.',
+    parameters: { type: 'object', properties: { query: { type: 'string', description: 'Company name, or better its website, for example stripe.com' } }, required: ['query'] }, mutates: false },
+  { name: 'setCompanyLogo', description: 'Put a logo on a work history entry, or on one of its sub-roles (that switches on a logo per sub-role). Without url it searches and takes the best match. The image is copied into Storage. No AI credits.',
+    parameters: { type: 'object', properties: {
+      company: { type: 'string', description: 'Company name, short label or ID of the work history entry' },
+      subRole: { type: 'string', description: 'Name or ID of a sub-role, only for a logo of its own' },
+      query: { type: 'string', description: 'What to search for when it is not the company name: a client name or a website' },
+      url: { type: 'string', description: 'https address of an image, from findCompanyLogo or from the owner' },
+    }, required: ['company'] }, mutates: true },
   { name: 'setProjectImage', description: 'Set a project thumbnail or gallery image URL (place-only — no generation).',
     parameters: { type: 'object', properties: { id: { type: 'string' }, slot: { type: 'string', enum: ['thumb', 'gallery'] }, source: { type: 'string' } }, required: ['id', 'slot', 'source'] }, mutates: true },
   { name: 'generateImage', description: 'Generate a raster image from a text prompt (Gemini or OpenAI), upload to Storage, attach to project thumb/gallery. Use only when owner explicitly asks to generate.',
@@ -365,7 +376,7 @@ const STRUCTURED_TOOLS = [
     },
     mutates: false,
   },
-  { name: 'readAnalytics', description: 'Read stats/global, recent events, daily buckets (read-only).',
+  { name: 'readAnalytics', description: 'Read stats/global, guests (how many, returning, visits, latest with place), recent events, daily buckets (read-only).',
     parameters: { type: 'object', properties: { eventLimit: { type: 'number' } } }, mutates: false },
   { name: 'getAnalyticsInsights', description: 'Higher-level analytics: week-over-week, top referrers, trends.',
     parameters: { type: 'object', properties: {} }, mutates: false },
@@ -435,7 +446,7 @@ const STRUCTURED_TOOLS = [
     mutates: false,
     sideEffect: true,
   },
-  { name: 'clearAnalytics', description: 'Wipe analytics (stats/global, stats_daily, events). Owner-only side effect.',
+  { name: 'clearAnalytics', description: 'Wipe analytics (stats/global, stats_daily, events, guests). Guest numbers start again at 1. Owner-only side effect.',
     parameters: { type: 'object', properties: {} }, mutates: false, sideEffect: true },
   { name: 'clearChatHistory', description: 'Clear agent chat messages for a chatId (default: default).',
     parameters: { type: 'object', properties: { chatId: { type: 'string' } } }, mutates: false, sideEffect: true },
@@ -787,6 +798,46 @@ function execSetProjectImage(a, session) {
   if (idx < 0) return { ok: false, error: 'project-not-found', id: a.id };
   const field = a.slot === 'gallery' ? 'gallery' : 'image';
   return session.setPath(`projects.${idx}.${field}`, String(a.source || ''));
+}
+
+const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
+async function findCompanyLogo(a, deps) {
+  const { logos, sites } = await findLogos({ query: a.query, fetchImpl: deps.fetchImpl, lookup: deps.lookup });
+  return {
+    ok: true, sites,
+    logos: logos.map(({ url, site, width, height }) => ({ url, site, width, height })),
+    ...(logos.length ? {} : { message: 'No logo found. Try the website of the company, or ask the owner for an image link or an upload.' }),
+  };
+}
+
+async function setCompanyLogo(a, session, deps) {
+  const list = getAtPath(session.content, 'experience');
+  const entries = Array.isArray(list) ? list : [];
+  const at = entries.findIndex((e) => e && [e.id, e.company, e.short].some((name) => name && sameName(name, a.company)));
+  if (at < 0) return refuse('company-not-found', 'No work history entry has that name.', { companies: entries.map((e) => e && e.company) });
+  const entry = entries[at];
+  const roles = Array.isArray(entry.roles) ? entry.roles : [];
+  const roleAt = a.subRole ? roles.findIndex((r) => r && (sameName(r.id, a.subRole) || sameName(r.name, a.subRole))) : -1;
+  if (a.subRole && roleAt < 0) return refuse('sub-role-not-found', 'That company has no sub-role with that name.', { subRoles: roles.map((r) => r && r.name) });
+  const tools = { fetchImpl: deps.fetchImpl, lookup: deps.lookup };
+  let { url } = a;
+  let others = [];
+  if (!url) {
+    const { logos } = await findLogos({ ...tools, query: a.query || (roleAt < 0 ? entry.company : roles[roleAt].name) });
+    if (!logos.length) return refuse('no-logo-found', 'No logo found. Try `query` with the website of the company, or ask the owner for an image link or an upload.');
+    url = logos[0].url;
+    others = logos.slice(1, 5).map((logo) => logo.url);
+  }
+  const saved = await saveLogo({ ...tools, url, bucket: deps.bucket });
+  const set = roleAt < 0
+    ? session.setPath(`experience.${at}.logo`, saved.url)
+    : session.setPath(`experience.${at}`, { ...entry, logoPerRole: true, roles: roles.map((r, i) => (i === roleAt ? { ...r, logo: saved.url } : r)) });
+  if (!set.ok) return set;
+  return {
+    ...set, company: entry.company, logo: saved.url, from: url, others,
+    ...(roleAt < 0 && entry.logoPerRole && roles.length ? { message: 'Stored, but this entry shows a logo per sub-role, so set `subRole` too or switch logoPerRole off.' } : {}),
+  };
 }
 
 function execSetCv(a, session) {
@@ -1221,8 +1272,8 @@ async function execGenerateInboxVariations(a, ctx) {
   const systemPrompt = [
     'You help expand a portfolio chatbot Q&A knowledge base.',
     'Given a visitor question and existing Q&A context, suggest variations.',
-    mode === 'phrases' ? 'Return ONLY question phrasings (2-5 casual lowercase variants).' : '',
-    mode === 'answers' ? 'Return ONLY short answer variants (1-3 casual lowercase answers, no markdown).' : '',
+    mode === 'phrases' ? 'Return ONLY question phrasings (2-5 casual variants, with proper capitals).' : '',
+    mode === 'answers' ? 'Return ONLY short answer variants (1-3 answers, in the third person about Amrit (he, his), casual, with proper capitals for sentences, names, degrees and acronyms, no em dashes, no markdown).' : '',
     mode === 'both' ? 'Return question phrasings AND answer variants.' : '',
     a.instruction ? `Owner guidance: ${String(a.instruction).slice(0, 300)}` : '',
     'Reply with ONLY JSON: {"suggestedQuestions":string[],"suggestedAnswers":string[]}. No fences.',
@@ -1270,6 +1321,7 @@ async function execRefineField(a, ctx) {
   const systemPrompt = [
     'You are an inline copy editor for a portfolio admin console.',
     'Rewrite ONLY the provided field text — tighter, clearer, on-voice. No new facts.',
+    COPY_VOICE,
     emTag,
     a.instruction ? `Extra instruction: ${String(a.instruction).slice(0, 300)}` : '',
     'Return ONLY the rewritten text.',
@@ -1330,7 +1382,9 @@ async function deleteCollection(db, collPath, batchSize) {
 async function execClearAnalytics(ctx) {
   await deleteCollection(ctx.db, 'events', 400);
   await deleteCollection(ctx.db, 'stats_daily', 400);
+  await deleteCollection(ctx.db, 'guests', 400);
   await ctx.db.doc('stats/global').delete().catch(() => {});
+  await ctx.db.doc('stats/guests').delete().catch(() => {});
   return attachLinks({ ok: true, cleared: true }, ['analytics']);
 }
 
@@ -1382,7 +1436,7 @@ async function execRecentVisitorActivity(a, ctx) {
     const ev = await ctx.db.collection('events').orderBy('at', 'desc').limit(lim).get();
     events = ev.docs.map((d) => {
       const data = d.data() || {};
-      return { id: d.id, type: data.type, source: data.source, at: tsToMs(data.at), meta: data.meta };
+      return { id: d.id, type: data.type, guest: data.guest || null, source: data.source, at: tsToMs(data.at), meta: data.meta };
     });
   } catch (e) { /* empty */ }
   try {
@@ -1410,6 +1464,8 @@ const isoOrNull = (value) => (tsToMs(value) ? new Date(tsToMs(value)).toISOStrin
 const refuse = (error, message, more) => ({ ok: false, error, message, ...more });
 
 const AUTOMATION_ERRORS = {
+  'invalid-request': 'Something is missing: give a company name or a website.',
+  'logo-unusable': 'That address did not give a usable image. Pick another one, or ask the owner to upload a file.',
   'invalid-workflow': 'The workflow has settings that are missing or not allowed. Nothing was saved.',
   'workflow-not-found': 'That workflow does not exist. Use listWorkflows for the IDs.',
   'workflow-limit': 'There are 20 workflows already, which is the most there can be. The owner has to delete one first.',
@@ -1423,7 +1479,7 @@ const AUTOMATION_ERRORS = {
 // Runs `work(deps)` and adds a link to the admin page, also to a refusal.
 async function withAutomation(ctx, page, work) {
   const deps = ctx.automation;
-  if (!deps) return refuse('not-available', 'Workflows and Review are not available here.');
+  if (!deps) return refuse('not-available', 'This tool is not available here.');
   let result;
   try {
     result = await work(deps);
@@ -1653,6 +1709,8 @@ async function runTool(name, args, ctx) {
     deleteCustomVibe: () => execDeleteCustomVibe(a, session),
     readAppearanceConfig: () => execReadAppearanceConfig(session),
     updateAppearance: () => execUpdateAppearance(a, session),
+    findCompanyLogo: () => withAutomation(ctx, 'work', (deps) => findCompanyLogo(a, deps)),
+    setCompanyLogo: () => withAutomation(ctx, 'work', (deps) => setCompanyLogo(a, session, deps)),
     setProjectImage: () => execSetProjectImage(a, session),
     generateImage: () => execGenerateImage(a, session, ctx),
     setCv: () => execSetCv(a, session),

@@ -47,7 +47,9 @@ function SubRoleDates({ date, askPresent, onDate, onPresent }) {
 
 function WorkItemBody({ e, onChange }) {
   const { Field, Input, TextArea, Btn, BulletEditor, TagInput, ToggleRow, AdminIcon, HoldReorderPills } = window.ADMIN_UI;
-  const { orderSubRoles, presentSubRole, setPresentSubRole, parseSubRoleDate } = window.SHARED_SCHEMA;
+  const { ImageSlot } = window.ADMIN_CROP;
+  const { TARGETS } = window.ADMIN_EDITORS;
+  const { orderSubRoles, presentSubRole, setPresentSubRole, parseSubRoleDate, experienceView } = window.SHARED_SCHEMA;
   const [roleKey, setRoleKey] = useStateWP(null);
   const hasRoles = Array.isArray(e.roles) && e.roles.length > 0;
   const set = (key, val) => onChange({ ...e, [key]: val });
@@ -58,7 +60,8 @@ function WorkItemBody({ e, onChange }) {
   const roleTab = Math.max(0, roles.findIndex((r, i) => keyOf(r, i) === roleKey));
   const role = roles[roleTab];
   const present = presentSubRole(e);
-  const newTitle = present && present.name && present.name !== NEW_ROLE && present.name !== e.role ? present.name : '';
+  const follows = hasRoles && !!e.titleFromRole;
+  const newTitle = !follows && present && present.name && present.name !== NEW_ROLE && present.name !== e.role ? present.name : '';
   const openEnded = present ? roles.filter((r) => r !== present && r.name !== NEW_ROLE && !parseSubRoleDate(r.date).endedOn) : [];
   const saveRoles = (next) => onChange({ ...e, roles: orderSubRoles({ ...e, roles: next }) });
 
@@ -75,6 +78,20 @@ function WorkItemBody({ e, onChange }) {
     saveRoles(next);
   };
 
+  // Someone may switch sub-role or type while a logo is still on its way, so it is stored by ID.
+  const latest = React.useRef(e);
+  latest.current = e;
+  const logoSlot = (r) => (
+    <ImageSlot key={r ? 'logo-' + (r.id || roleTab) : 'logo'} card="logo" label={r ? `Logo for ${r.name || 'this sub-role'}` : 'Company logo'} canRemove
+      hint="Shown on a white screen. Drop a file or search."
+      findName={r ? (r.name && r.name !== NEW_ROLE ? r.name : '') : (e.company || '')}
+      target={TARGETS.logo} storageKey={`work/${e.id || 'company'}${r ? '-' + (r.id || roleTab) : ''}-logo`} value={(r ? r.logo : e.logo) || ''}
+      onChange={(url) => {
+        const now = latest.current;
+        onChange(r ? { ...now, roles: (now.roles || []).map((x) => (x.id === r.id ? { ...x, logo: url } : x)) } : { ...now, logo: url });
+      }} />
+  );
+
   return (
     <>
       <div className="row">
@@ -82,10 +99,14 @@ function WorkItemBody({ e, onChange }) {
         <Field label="Short label" hint="sidebar tab"><Input value={e.short} onChange={(v) => set('short', v)} /></Field>
       </div>
       <div className="row">
-        <Field label="Role / title">
+        <Field label="Role / title" hint={hasRoles ? (follows ? 'follows the sub-role' : 'stays the same') : undefined}>
           <div className="inp-action">
-            <Input value={e.role} onChange={(v) => set('role', v)} />
-            {newTitle && <button type="button" className="iconbtn" title={`Use present sub-role: ${newTitle}`} aria-label={`Use present sub-role: ${newTitle}`} onClick={() => set('role', newTitle)}><AdminIcon name="sync" size={13} /></button>}
+            {follows
+              ? <Input value={experienceView(e).title} readOnly title="The title is the name of the sub-role a visitor opens" />
+              : <Input value={e.role} onChange={(v) => set('role', v)} />}
+            {hasRoles && <button type="button" className="iconbtn" data-on={follows} aria-pressed={follows} aria-label="Title follows the sub-role"
+              title={follows ? 'The title follows the sub-role. Click to keep one title.' : 'One title for all sub-roles. Click to follow the sub-role.'}
+              onClick={() => set('titleFromRole', !follows)}><AdminIcon name="sync" size={13} /></button>}
           </div>
         </Field>
         <Field label="Subtitle" hint="not shown on the site"><Input value={e.sub} onChange={(v) => set('sub', v)} /></Field>
@@ -105,16 +126,21 @@ function WorkItemBody({ e, onChange }) {
       </div>
       <Field label="Description" hint="✨ to refine"><window.ADMIN_REFINER.RefineField label="Work experience description" context="The role description paragraph shown when a work history entry is selected — scope, impact, and what was built at this company." rows={2} value={e.desc} onChange={(v) => set('desc', v)} /></Field>
 
+      {!(hasRoles && e.logoPerRole) && logoSlot(null)}
+
       <div className="divider" />
       <ToggleRow title="Split into sub-roles" sub="for a progression of titles within one company (e.g. Intern → Consultant → Lead)"
         value={hasRoles}
         onChange={(on) => {
           if (on) onChange({ ...e, roles: [{ id: slug('role 1'), name: 'Role 1', date: formatExpDates(e), bullets: e.bullets || [] }] });
-          else { const { roles, ...rest } = e; onChange({ ...rest, bullets: (e.roles && e.roles[0] && e.roles[0].bullets) || e.bullets || [] }); }
+          else { const { roles, titleFromRole, logoPerRole, ...rest } = e; onChange({ ...rest, stack: e.stack && e.stack.length ? e.stack : (e.roles && e.roles[0] && e.roles[0].stack) || [], bullets: (e.roles && e.roles[0] && e.roles[0].bullets) || e.bullets || [] }); }
         }} />
 
       {hasRoles ? (
         <div style={{ marginTop: 12 }}>
+          <div className="togrow-wrap--current-role">
+            <ToggleRow title="Logo changes with the sub-role" sub="for clients or separate projects: one logo each, and the path above the title says client instead of designation" value={!!e.logoPerRole} onChange={(v) => set('logoPerRole', v)} />
+          </div>
           <HoldReorderPills
             items={roles}
             getKey={keyOf}
@@ -146,6 +172,11 @@ function WorkItemBody({ e, onChange }) {
                   </div>
                 )}
                 <Field label="Bullets" hint="drag to reorder"><BulletEditor reorderable items={role.bullets || []} onChange={(v) => setRole('bullets', v)} /></Field>
+                <Field label="Tech stack" hint={(role.stack || []).length ? 'only for this sub-role' : 'empty: shows the shared one below'}>
+                  <TagInput reorderable value={role.stack || []} onChange={(v) => setRole('stack', v)} placeholder="Add tech + Enter" />
+                  {!(role.stack || []).length && (e.stack || []).length > 0 && <Btn sm kind="ghost" icon="plus" className="subrole-stack" onClick={() => setRole('stack', [...e.stack])}>Start from the shared one</Btn>}
+                </Field>
+                {e.logoPerRole && logoSlot(role)}
               </div>
             </div>
           )}
@@ -155,7 +186,7 @@ function WorkItemBody({ e, onChange }) {
       )}
 
       <div className="divider" />
-      <Field label="Tech stack" hint="drag pills to reorder · multiple tags"><TagInput reorderable value={e.stack || []} onChange={(v) => set('stack', v)} placeholder="Add tech + Enter" /></Field>
+      <Field label={hasRoles ? 'Shared tech stack' : 'Tech stack'} hint={hasRoles ? 'for sub-roles without their own' : 'drag pills to reorder · multiple tags'}><TagInput reorderable value={e.stack || []} onChange={(v) => set('stack', v)} placeholder="Add tech + Enter" /></Field>
     </>
   );
 }
@@ -180,7 +211,7 @@ function WorkEditor({ content, setAt }) {
           renderItem={(e, i, { gripProps }) => (
             <ListItem layout="card" gripProps={gripProps} icon={<AdminIcon name="work" size={15} />}
               title={<span className="item__title-inline">{e.company}{e.current && <span className="item__current-role"><span className="current-dot" aria-hidden="true" /><span className="current-role-label">Current role</span></span>}</span>}
-              sub={`${e.role} · ${formatExpDates(e)}${e.roles ? ' · ' + e.roles.length + ' sub-roles' : ''}`}
+              sub={`${window.SHARED_SCHEMA.experienceView(e).title} · ${formatExpDates(e)}${e.roles ? ' · ' + e.roles.length + ' sub-roles' : ''}`}
               open={open === i} onToggle={() => setOpen(open === i ? null : i)}
               onDelete={() => { setAt('experience', list.filter((_, j) => j !== i)); setOpen(null); }}>
               <WorkItemBody e={e} onChange={(next) => update(i, next)} />
@@ -192,15 +223,19 @@ function WorkEditor({ content, setAt }) {
 }
 
 /* ============ PROJECTS ============ */
+const LAYOUTS = [
+  { id: 'side', label: 'Side by side', text: 'Image left, text right' },
+  { id: 'stacked', label: 'Image on top', text: 'Best for wide screenshots' },
+  { id: 'auto', label: 'Automatic', text: 'Follows the image shape' },
+];
 // `marks` and `badLinks` are for the Review page: fields to check, and link rows that are not valid.
-// `canShape`: whether the thumbnail can be wide. Review items have no field for it.
-function ProjectBody({ p, expertise, onChange, marks = [], badLinks = [], canShape = false }) {
+function ProjectBody({ p, expertise, onChange, marks = [], badLinks = [] }) {
   const { Field, Input, TagInput, AdminIcon } = window.ADMIN_UI;
   const { ImageSlot } = window.ADMIN_CROP;
   const { TARGETS } = window.ADMIN_EDITORS;
   const set = (key, val) => onChange({ ...p, [key]: val });
-  const isWide = canShape && p.thumbShape === 'wide';
-  const withShape = ({ thumbShape, ...rest }, shape) => (shape === 'wide' ? { ...rest, thumbShape: shape } : rest);
+  // What counts now. A project from before the field has a pick of its own (data.jsx).
+  const layout = p.layout || window.PROJECT_LAYOUT_PICKS[p.id] || 'auto';
   const skills = p.skills || [];
   const toggleSkill = (icon) => set('skills', skills.includes(icon) ? skills.filter((s) => s !== icon) : [...skills, icon]);
   const mark = (key, hint) => (marks.includes(key) ? { className: 'field--check', hint: 'check this' } : { hint });
@@ -209,24 +244,28 @@ function ProjectBody({ p, expertise, onChange, marks = [], badLinks = [], canSha
   return (
     <>
       <div className="projimgs">
-        <ImageSlot card="folder" label="Thumbnail" value={p.image} target={canShape ? TARGETS.projThumb : TARGETS.projThumb.slice(0, 1)} shape={isWide ? 'wide' : 'square'} storageKey={'projects/' + (p.id || 'p') + '-thumb'}
-          hint="The folder on your desktop" onChange={(url, shape) => onChange(canShape ? withShape({ ...p, image: url }, shape) : { ...p, image: url })}
-          extra={canShape && (
-            <div className="seg" role="group" aria-label="Thumbnail shape">
-              {TARGETS.projThumb.map(({ id, label }) => (
-                <button key={id} type="button" data-on={(isWide ? 'wide' : 'square') === id} aria-pressed={(isWide ? 'wide' : 'square') === id} onClick={() => onChange(withShape(p, id))}>{label}</button>
-              ))}
-            </div>
-          )} />
+        <ImageSlot card="folder" label="Thumbnail" value={p.image} target={TARGETS.projThumb} storageKey={'projects/' + (p.id || 'p') + '-thumb'}
+          hint="The folder on your desktop" onChange={(url) => set('image', url)} />
         <ImageSlot card="gallery" label="Gallery image" value={p.gallery} target={TARGETS.projGallery} shape="original" storageKey={'projects/' + (p.id || 'p') + '-gallery'}
           hint="The large image when a project opens" onChange={(url) => set('gallery', url)} />
       </div>
+      <Field label="Project window" {...mark('layout')}>
+        <div className="layoutpick" role="group" aria-label="Project window layout">
+          {LAYOUTS.map(({ id, label, text }) => (
+            <button key={id} type="button" data-on={layout === id} aria-pressed={layout === id} onClick={() => set('layout', id)}>
+              <span className="layoutpick__art" data-layout={id} aria-hidden="true"><i /><i /></span>
+              <span><b>{label}</b><small>{text}</small></span>
+            </button>
+          ))}
+        </div>
+      </Field>
       <div className="row">
         <Field label="Title" {...mark('title')}><Input aria-label="Title" value={p.title} onChange={(v) => set('title', v)} /></Field>
         <Field label="Category" {...mark('cat')}><Input aria-label="Category" value={p.cat} onChange={(v) => set('cat', v)} /></Field>
         <Field label="Type" {...mark('type', '.ext badge')}><Input aria-label="Type" value={p.type} onChange={(v) => set('type', v)} /></Field>
       </div>
       <Field label="Description" {...mark('desc', '✨ to refine')}><window.ADMIN_REFINER.RefineField label="Project description" context="The project description shown in the portfolio project folder modal — what it is, what was built, and the outcome." rows={3} value={p.desc} onChange={(v) => set('desc', v)} /></Field>
+      <Field label="Result" {...mark('result', 'one line with a number, shown above the description')}><Input aria-label="Result" value={p.result || ''} placeholder="e.g. 150+ active users" onChange={(v) => set('result', v)} /></Field>
       <Field label="Tags" {...mark('tags', 'drag pills to reorder')}><TagInput reorderable value={p.tags || []} onChange={(v) => set('tags', v)} placeholder="Add tag + Enter" /></Field>
       <Field label="Filter skills" {...mark('skills', 'which expertise modules surface this project')}>
         <div className="tags" style={{ minHeight: 0, gap: 6 }}>
@@ -271,13 +310,16 @@ function ProjectsEditor({ firstOpenId, content, setAt }) {
   const update = (i, next) => setAt('projects', list.map((p, j) => j === i ? next : p));
   // Hidden projects stay in the list and in Review's duplicate check; the portfolio leaves them out.
   const toggleHidden = (i) => { const { hidden, ...shown } = list[i]; update(i, hidden ? shown : { ...shown, hidden: true }); };
+  const MAX_FEATURED = 4; // one row
+  const featuredCount = list.filter((p) => p.featured).length;
+  const toggleFeatured = (i) => { const { featured, ...rest } = list[i]; update(i, featured ? rest : { ...rest, featured: true }); };
   const hiddenCount = list.filter((p) => p.hidden).length;
   const add = () => { const next = [...list, { id: slug('project ' + (list.length + 1)), title: 'New project', cat: '', type: '.app', image: '', gallery: '', desc: '', tags: [], skills: [], links: [] }]; setAt('projects', next); setOpen(next.length - 1); };
 
   return (
     <div className="canvas--narrow">
-      <PageHead eyebrow="/PROJECTS.DIR" title="Projects">Each project is a folder on the desktop. Open one to change its images, text, tags and links. The eye hides it from your portfolio without deleting it. Drag to reorder.</PageHead>
-      <Panel className="panel--projects" title="Project folders" sub={`${list.length} items${hiddenCount ? ` · ${hiddenCount} hidden` : ''}`} actions={<div className="panel__actions">
+      <PageHead eyebrow="/PROJECTS.DIR" title="Projects">Each project is a folder on the desktop. Open one to change its images, text, tags and links. The star puts up to 4 on the top row. The eye hides a project from your portfolio without deleting it. Drag to reorder.</PageHead>
+      <Panel className="panel--projects" title="Project folders" sub={`${list.length} items${featuredCount ? ` · ${featuredCount} featured` : ''}${hiddenCount ? ` · ${hiddenCount} hidden` : ''}`} actions={<div className="panel__actions">
         <button className="btn btn--sm btn--tall btn--primary" type="button" title="Add project" onClick={add}><AdminIcon name="plus" size={13} /><span className="btn__label">Add project</span></button>
       </div>}>
         <Reorderable items={list} getKey={(p, i) => p.id || i} onReorder={(next) => setAt('projects', next)}
@@ -286,11 +328,15 @@ function ProjectsEditor({ firstOpenId, content, setAt }) {
               thumb={p.image || undefined}
               icon={!p.image ? <AdminIcon name="projects" size={15} /> : undefined}
               title={p.hidden ? <span className="item__title-inline item__title-inline--hidden">{p.title}<span className="item__hidden">Hidden</span></span> : p.title} sub={[p.cat, p.type].filter(Boolean).join(' · ') || '—'}
-              headRight={<button type="button" className="iconbtn" aria-label={`${p.hidden ? 'Show' : 'Hide'} ${p.title || 'project'} on portfolio`} title={p.hidden ? 'Hidden. Click to show on portfolio' : 'Shown. Click to hide from portfolio'}
-                onClick={(ev) => { ev.stopPropagation(); toggleHidden(i); }}><AdminIcon name={p.hidden ? 'eye-off' : 'eye'} size={14} /></button>}
+              headRight={<>
+                <button type="button" className="iconbtn iconbtn--star" aria-label={`Feature ${p.title || 'project'}`} aria-pressed={!!p.featured} disabled={!p.featured && featuredCount >= MAX_FEATURED}
+                  title={p.featured ? 'Featured. Click to move it back to the rest' : featuredCount >= MAX_FEATURED ? `${MAX_FEATURED} are featured already` : 'Click to feature it on the top row'}
+                  onClick={(ev) => { ev.stopPropagation(); toggleFeatured(i); }}><AdminIcon name="star" size={14} /></button>
+                <button type="button" className="iconbtn" aria-label={`${p.hidden ? 'Show' : 'Hide'} ${p.title || 'project'} on portfolio`} title={p.hidden ? 'Hidden. Click to show on portfolio' : 'Shown. Click to hide from portfolio'}
+                onClick={(ev) => { ev.stopPropagation(); toggleHidden(i); }}><AdminIcon name={p.hidden ? 'eye-off' : 'eye'} size={14} /></button></>}
               open={open === i} onToggle={() => setOpen(open === i ? null : i)}
               onDelete={() => { setAt('projects', list.filter((_, j) => j !== i)); setOpen(null); }}>
-              <ProjectBody canShape p={p} expertise={content.expertise} onChange={(next) => update(i, next)} />
+              <ProjectBody p={p} expertise={content.expertise} onChange={(next) => update(i, next)} />
             </ListItem>
           )} />
       </Panel>

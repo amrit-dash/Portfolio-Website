@@ -6,6 +6,7 @@ const { labelOf } = require('./error-label');
 // name -> async (body, deps) => ({ status, body })
 const ACTIONS = {
   ...require('./accounts').actions,
+  ...require('./logos').actions,
   ...require('./pipeline').actions,
   ...require('./review').actions,
   ...require('./runner').actions,
@@ -25,6 +26,7 @@ const ERROR_STATUS = {
   'review-item-rejected': 409,
   'review-busy': 409,
   'invalid-request': 400,
+  'logo-unusable': 422,
   'invalid-fields': 400,
   'missing-fields': 400,
   'nothing-selected': 400,

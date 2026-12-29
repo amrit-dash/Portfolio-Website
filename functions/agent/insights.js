@@ -246,6 +246,7 @@ async function readAnalytics(db, { eventLimit } = {}) {
       return {
         id: d.id,
         type: data.type,
+        guest: data.guest || null,
         source: data.source,
         country: data.country,
         at: data.at,
@@ -257,11 +258,27 @@ async function readAnalytics(db, { eventLimit } = {}) {
     const d = await db.collection('stats_daily').orderBy('date', 'desc').limit(14).get();
     daily = d.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   } catch (e) { /* empty */ }
-  return { global, events, daily };
+  let guests = { total: 0, returning: 0, visits: 0, latest: [] };
+  try {
+    const [totals, latest] = await Promise.all([
+      db.doc('stats/guests').get(),
+      db.collection('guests').orderBy('lastSeen', 'desc').limit(20).get(),
+    ]);
+    const t = totals.exists ? totals.data() : {};
+    guests = {
+      total: t.last || 0, returning: t.returning || 0, visits: t.visits || 0,
+      // Without the ID: it is what the visitor's browser proves itself with.
+      latest: latest.docs.map((doc) => {
+        const g = doc.data();
+        return { name: `guest${g.number}`, visits: g.visits, chats: g.chats || 0, city: g.city, country: g.country, source: g.source, lastSeen: tsToMs(g.lastSeen) };
+      }),
+    };
+  } catch (e) { /* empty */ }
+  return { global, events, daily, guests };
 }
 
 async function getAnalyticsInsights(db) {
-  const { global, daily } = await readAnalytics(db, { eventLimit: 0 });
+  const { global, daily, guests } = await readAnalytics(db, { eventLimit: 0 });
   const days = daily.slice(0, 14);
   const thisWeek = days.slice(0, 7);
   const lastWeek = days.slice(7, 14);
@@ -291,6 +308,7 @@ async function getAnalyticsInsights(db) {
       projectOpens: global.projectOpens || 0,
       cvDownloads: global.cvDownloads || 0,
     },
+    guests: { total: guests.total, returning: guests.returning, visits: guests.visits },
     weekOverWeek: wow,
     topReferrers: topEntries(bySource, 8),
     topProjects: topEntries(byProject, 8),

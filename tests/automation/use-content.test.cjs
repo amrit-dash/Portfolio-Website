@@ -140,7 +140,7 @@ const START = { hero: { name: 'Old', line: 'x' }, projects: [{ id: 'p1', title: 
 const APPROVED = { id: 'new', title: 'Approved', tags: [] };
 
 // `local` is the copy in this browser. `state` sets the stand-in for Firestore before sign-in.
-async function openAdmin({ draft = START, published = START, isEchoFirst = false, local, state = {}, isLoaded = true, ...docs } = {}) {
+async function openAdmin({ draft = START, published = START, isEchoFirst = false, local, stored = {}, state = {}, isLoaded = true, ...docs } = {}) {
   const server = fakeFirestore({
     ...(draft && { 'content/draft': { content: structuredClone(draft), updatedAt: { toMillis: () => 900 } } }),
     'content/published': { content: structuredClone(published), updatedAt: { toMillis: () => 800 } },
@@ -148,6 +148,7 @@ async function openAdmin({ draft = START, published = START, isEchoFirst = false
   });
   Object.assign(server, { isEchoFirst }, state);
   const storage = new Map(local ? [['amritos.draft', JSON.stringify(local)]] : []);
+  Object.entries(stored).forEach(([key, value]) => storage.set(key, JSON.stringify(value)));
   const timers = new Map();
   let lastTimer = 0;
   const { React, render } = fakeReact();
@@ -733,6 +734,49 @@ shared('the notice names what was changed on both sides, and a deleted project',
   assert.match(lines[0], /Yours was kept. Check: Hero & intro\./);
   assert.match(lines[1], /"Two" \(Projects\) was deleted elsewhere/);
   assert.deepEqual([admin.hero, admin.projects], ['Mine', ['p1']]);
+});
+
+/* ---------- a draft changed outside this browser ---------- */
+
+const status = ({ hook }) => [hook.draftDiffersFromPublished, hook.hasUnpublishedEdits, hook.canPublish, hook.showSyncFromLive];
+const [IN_SYNC, UNPUBLISHED, LIVE_IS_NEWER] = [[false, false, false, false], [true, true, true, false], [true, false, false, true]];
+const NEW_TEXT = { ...START, hero: { name: 'New text', line: 'x' } };
+const at = (ms) => new Date(ms).toISOString();
+
+shared('a draft changed on the server while the admin was closed can be published', async (open) => {
+  // This browser last saw the draft and the site equal, at the last publish.
+  const admin = await open({ draft: NEW_TEXT, stored: { 'amritos.publishedAt': at(800), 'amritos.draftUpdatedAt': at(800) } });
+  assert.deepEqual(status(admin), UNPUBLISHED);
+  const changes = () => JSON.parse(JSON.stringify(admin.hook.draftChanges));
+  assert.deepEqual(changes(), [{ label: 'Hero & intro', route: 'hero' }]);
+  assert.equal((await admin.hook.publish()).ok, true);
+  await settle();
+  assert.equal(admin.server.docs['content/published'].content.hero.name, 'New text');
+  assert.deepEqual(changes(), []);
+  assert.deepEqual(status(admin), IN_SYNC);
+});
+
+shared('the time of the last publish comes from the server too', async (open) => {
+  const admin = await open({ draft: NEW_TEXT, stored: { 'amritos.publishedAt': at(5000), 'amritos.draftUpdatedAt': at(5000) } });
+  assert.deepEqual(status(admin), UNPUBLISHED);
+});
+
+shared('publishing and changing the draft on the server shows in an open admin', async (open) => {
+  const admin = await open();
+  assert.deepEqual(status(admin), IN_SYNC);
+  admin.server.server('content/draft', { content: NEW_TEXT });
+  await settle();
+  assert.deepEqual(status(admin), UNPUBLISHED);
+  admin.server.server('content/published', { content: NEW_TEXT });
+  await settle();
+  assert.deepEqual(status(admin), IN_SYNC);
+});
+
+shared('only a site newer than the draft offers to sync from live', async (open) => {
+  const admin = await open();
+  admin.server.server('content/published', { content: NEW_TEXT });
+  await settle();
+  assert.deepEqual(status(admin), LIVE_IS_NEWER);
 });
 
 /* ---------- an agent request that is dropped ---------- */

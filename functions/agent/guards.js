@@ -54,6 +54,7 @@ const INBOX_RESTRICTED_TOOLS = new Set([
   'publish', 'undoLastChange', 'generateImage', 'clearAnalytics', 'clearChatHistory',
   'syncDraftFromPublished', 'setConsoleTheme', 'setLimits',
   'listWorkflows', 'createWorkflow', 'updateWorkflow', 'listReviewItems', 'draftProjectFromRepo',
+  'findCompanyLogo', 'setCompanyLogo',
 ]);
 
 function filterToolsForMode(tools, { inboxMode } = {}) {

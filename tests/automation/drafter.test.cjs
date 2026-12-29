@@ -209,6 +209,14 @@ test('an answer that is not a listed number falls back', async () => {
   assert.deepEqual([failed.result.failed, ...slots(failed)], [true, 'u:icon.png', 'u:wide.png', []]);
 });
 
+test('the model chooses the layout of the project window, and only a known one counts', async () => {
+  const layoutOf = async (over, more) => (await choose(over, more)).result.proposal.layout;
+  assert.equal(await layoutOf({ layout: 'stacked' }), 'stacked');
+  assert.equal(await layoutOf({ layout: 'side' }), 'side');
+  assert.equal(await layoutOf({ layout: 'sideways' }), undefined);
+  assert.equal(await layoutOf({ layout: 'side' }, { candidates: [] }), undefined);
+});
+
 test('null leaves a slot empty, and an empty thumbnail is unsure', async () => {
   assert.deepEqual(slots(await choose({ image: null, gallery: null })), ['', '', ['cat', 'image']]);
   assert.deepEqual(slots(await choose({ image: 1, gallery: null })), ['u:wide.png', '', ['cat']]);

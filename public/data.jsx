@@ -15,14 +15,14 @@ const EXPERIENCE = [
     endedOn: '',
     short: 'Contour Education',
     current: true,
-    desc: 'Automating the full operational backbone at Contour Education — 100+ workflows live across Make.com, Zapier, n8n and Apps Script, wired around a Monday.com CRM.',
+    desc: 'I automate the whole operations side of Contour Education. 100+ workflows are live across Make.com, Zapier, n8n and Apps Script, all wired around a Monday.com CRM.',
     bullets: [
-      'Student onboarding, class allocation and attendance — fully automated end-to-end',
+      'Student onboarding, class allocation and attendance, automated end-to-end',
       'Parent-student communication flows across texts and email',
       'Tutor scheduling and fee follow-up pipelines',
-      'Internal reporting, data hygiene tooling and Hubspot CRM pipelines for the sales team',
+      'Internal reporting, data hygiene tooling and HubSpot CRM pipelines for the sales team',
     ],
-    stack: ['Make.com', 'Zapier', 'n8n', 'Apps Script', 'Monday.com', 'Hubspot'],
+    stack: ['Make.com', 'Zapier', 'n8n', 'Apps Script', 'Monday.com', 'HubSpot'],
   },
   {
     id: 'freelance',
@@ -32,34 +32,34 @@ const EXPERIENCE = [
     startedOn: 'Sep 2024',
     endedOn: 'Jul 2025',
     short: 'Freelance',
-    desc: 'Five clients, five very different problems — spanning LLM/RAG, Flutter, Shopify and WhatsApp automation.',
+    desc: '5 clients, 5 very different problems: LLM/RAG, Flutter, Shopify and WhatsApp automation.',
     roles: [
       {
         id: 'begig',
         name: 'BeGig',
-        date: 'Sep 2024 — Nov 2024',
+        date: 'Sep 2024 - Nov 2024',
         bullets: [
           'Built a custom LLM chatbot with RAG over BeGig\'s internal knowledge base',
-          'Context-aware Q&A pipeline with embeddings, semantic search and grounded responses',
-          'Designed prompt scaffolding tuned for hallucination resistance',
-          'Delivered a deployable agent integrated with their internal tooling',
+          'Context-aware Q&A pipeline with embeddings, semantic search and answers grounded in their docs',
+          'Wrote the prompt setup that keeps it from making things up',
+          'Handed over a deployable agent, wired into their internal tools',
         ],
       },
       {
         id: 'cdt',
         name: 'CDT Koraput',
-        date: 'Nov 2024 — Mar 2025',
+        date: 'Nov 2024 - Mar 2025',
         bullets: [
           'Coffee Mapper Android app for the Coffee Development Trust, Koraput',
-          'Used by field agents to capture and map plantation regions in real time',
+          'Field agents use it to capture and map plantation regions in real time',
           'Flutter Web admin dashboard with map view, region reporting and agent oversight',
-          'Live on the Google Play Store — currently in active field use',
+          'Live on the Google Play Store, in active field use',
         ],
       },
       {
         id: 'kunsquad',
         name: 'Kunsquad',
-        date: 'Feb 2025 — Apr 2025',
+        date: 'Feb 2025 - Apr 2025',
         bullets: [
           'Custom Shopify Liquid section blocks for the Kunsquad storefront',
           'Reusable widget assets fitted to their brand voice and inventory model',
@@ -70,12 +70,12 @@ const EXPERIENCE = [
       {
         id: 'nbc',
         name: 'Nothing BOT Comedy',
-        date: 'Mar 2025 — Jul 2025',
+        date: 'Mar 2025 - Jul 2025',
         bullets: [
           'Twilio + Apps Script WhatsApp bot for spot curation at a Bangalore comedy club',
-          'Comics chat the bot to claim weekly performance spots — fully self-serve',
-          'Grew to 150+ active comics handling weekly venue scheduling',
-          'Built and maintains the back-office Sheets-based ops layer',
+          'Comics text the bot to claim their weekly spots, no human in between',
+          'Grew to 150+ active comics, with weekly venue scheduling',
+          'Built and still maintain the back-office ops in Google Sheets',
         ],
       },
       {
@@ -85,7 +85,7 @@ const EXPERIENCE = [
         bullets: [
           'Various Make.com and Zapier automation projects for small businesses',
           'CRM sync, onboarding flows and reporting pipelines',
-          'One-off LLM and Apps Script tooling for niche use cases',
+          'One-off LLM and Apps Script tools for niche problems',
         ],
       },
     ],
@@ -99,10 +99,10 @@ const EXPERIENCE = [
     startedOn: 'Jul 2023',
     endedOn: 'Aug 2024',
     short: 'Axelerant',
-    desc: 'Built and maintained internal automation infrastructure across Make, Zapier, Apps Script and Zoho CRM.',
+    desc: 'Built and maintained the internal automations across Make, Zapier, Apps Script and Zoho CRM.',
     bullets: [
       'End-to-end automation for employee onboarding, appraisals and offboarding',
-      'Audited and retuned existing flows for cost efficiency and reliability',
+      'Audited existing flows and retuned them to cost less and break less',
       'Cross-tool integrations across Make, Zapier, Apps Script and Zoho',
       'Completed the Leadership Axelerator Program (LeAP)',
     ],
@@ -110,18 +110,18 @@ const EXPERIENCE = [
   },
   {
     id: 'highradius',
-    company: 'Highradius Corporation',
+    company: 'HighRadius Corporation',
     role: 'Co-op Intern → Consultant → Script Automation Lead',
     sub: 'Cash App Automation · ASAP tooling',
     startedOn: 'Apr 2020',
     endedOn: 'Jun 2023',
-    short: 'Highradius',
-    desc: 'Three years at Highradius — progressed from a college co-op intern, to a Cash Application Automation consultant, to Script Automation Team Lead on the technical dev team.',
+    short: 'HighRadius',
+    desc: '3 years at HighRadius. Started as a college co-op intern, became a Cash Application Automation consultant, then led Script Automation on the technical dev team.',
     roles: [
       {
         id: 'intern',
         name: 'Co-op Intern',
-        date: 'Apr 2020 — Jun 2021',
+        date: 'Apr 2020 - Jun 2021',
         bullets: [
           'Final-year college co-op placement on the Cash Application Automation (CAA) team',
           'Trained on SQL, CAA processes and Apps Script tooling',
@@ -132,7 +132,7 @@ const EXPERIENCE = [
       {
         id: 'consultant',
         name: 'Consultant',
-        date: 'Jul 2021 — Dec 2022',
+        date: 'Jul 2021 - Dec 2022',
         bullets: [
           'Took 3 enterprise CAA clients live: Zurich Insurance, CrediQ and Heritage Crystal Clean',
           'Built rule engines and reconciliation flows tailored to each client\'s ERP',
@@ -143,12 +143,12 @@ const EXPERIENCE = [
       {
         id: 'lead',
         name: 'Script Automation Lead',
-        date: 'Jan 2023 — Jun 2023',
+        date: 'Jan 2023 - Jun 2023',
         bullets: [
           'Promoted to the technical dev team as Script Automation Team Lead',
-          'Built ASAP — an Apps Script toolkit still in production company-wide',
+          'Built ASAP, an Apps Script toolkit the whole company still uses',
           'Owned scoping, architecture and rollout for internal automation tooling',
-          'Mentored consultants on the CAA-to-dev-team transition pathway',
+          'Mentored consultants moving from CAA to the dev team',
         ],
       },
     ],
@@ -176,7 +176,7 @@ const PROJECTS = [
     type: '.ai',
     image: 'assets/projects/dtp-card.svg',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Ftest-made-easy.png?alt=media&token=42c52c9e-6112-4903-9caf-aeddc84ad22e',
-    desc: 'DynamicTestPaper AI — an AI-powered platform for teachers, tutors and coaching institutes. Upload a photo or PDF of a question; the AI extracts the text, formats LaTeX equations and isolates diagrams automatically. Build a personal question bank organized by subject, chapter and difficulty, then generate professional, print-ready test papers (with auto-generated answer keys) carrying your institute\'s branding, accent color and watermark.',
+    desc: 'TestMadeEasy turns photos of textbook pages into branded, print-ready question papers and answer keys. Gemma 4 models pull out the questions, options and maths into LaTeX, and crop or redraw the diagrams. Coaching teachers can build their own question bank and generate papers with their logo and watermark.',
     tags: ['AI Extraction', 'LaTeX', 'Next.js', 'Firebase', 'EdTech'],
     skills: ['rag', 'web'],
     links: [
@@ -191,7 +191,7 @@ const PROJECTS = [
     type: '.ide',
     image: 'assets/projects/genkiflow.svg',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Fgenkiflow.png?alt=media&token=63f02ba9-8f32-4a1d-b847-046f57488e69',
-    desc: 'A web-based IDE that embeds Google Genkit\'s AI capabilities directly into the editor. Features code generation, refactoring and summarization alongside a multi-tab editor and a persistent, browser-based file system — a complete, context-aware development workflow.',
+    desc: 'A web-based IDE with Google Genkit\'s AI built right into the editor. It generates, refactors and summarizes code, and has a multi-tab editor and a file system that stays in your browser.',
     tags: ['Next.js', 'Google Genkit', 'LLM Agent', 'TypeScript'],
     skills: ['rag', 'web'],
     links: [
@@ -206,7 +206,7 @@ const PROJECTS = [
     type: '.tool',
     image: 'assets/projects/rx-workspace.svg',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Frx-workspace.png?alt=media&token=3af04f45-0214-48b0-8c25-8d888fc1b50e',
-    desc: 'A modern, SaaS-style prescription generator for medical doctors. Smart patient management with autocomplete that tracks visit history, a fuzzy-search global medicine dictionary that learns frequently prescribed medicines, and digital signature support (draw or upload, with auto background removal). Exports fully branded hospital prescriptions as high-quality PDFs — powered by Next.js App Router, Supabase (Auth, PostgreSQL, RLS, Storage) and @react-pdf/renderer.',
+    desc: 'A prescription generator for doctors, built like a SaaS product. It tracks patients and their visit history with autocomplete, has a fuzzy-search medicine dictionary that learns what you prescribe often, and takes digital signatures (draw or upload, the background gets removed for you). Prescriptions export as branded, high-quality PDFs. Built with Next.js App Router, Supabase (Auth, PostgreSQL, RLS, Storage) and @react-pdf/renderer.',
     tags: ['Next.js', 'React', 'TypeScript', 'Supabase', 'Tailwind CSS', 'PDF Generation'],
     skills: ['web'],
     links: [
@@ -221,7 +221,7 @@ const PROJECTS = [
     type: '.ios',
     image: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Foverlay-recorder.png?alt=media&token=06634af0-e3dc-4e72-9edf-6a632038d4ef',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Foverlay-recorder-banner.jpg?alt=media&token=22b02783-97aa-494a-914c-4d39eab8f52b',
-    desc: 'A SwiftUI iOS app that records the screen via a Broadcast Extension while simultaneously overlaying the front camera as a floating Picture-in-Picture window. Built for tutorials, reaction videos and gameplay — with a Library view to manage and replay past recordings.',
+    desc: 'A SwiftUI iOS app that records your screen through a Broadcast Extension, with the front camera floating on top as a Picture-in-Picture window. Made for tutorials, reaction videos and gameplay. Past recordings sit in a Library where you can manage and replay them.',
     tags: ['SwiftUI', 'iOS 15+', 'Broadcast Extension', 'PiP', 'Swift'],
     skills: ['ios'],
     links: [
@@ -235,7 +235,7 @@ const PROJECTS = [
     type: '.app',
     image: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2FcoffeeMapper.jpg?alt=media&token=b617b095-f310-4dea-9a89-2cf4dc81582a',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2FcoffeeMapper.jpg?alt=media&token=8fad4b83-8a3d-46cd-ad9b-96d4eabc7642',
-    desc: 'An android app built for the Coffee Development Trust, Koraput. Used by field agents to login and track coffee plantations across various regions, capturing region details on the ground.',
+    desc: 'An Android app for the Coffee Development Trust, Koraput. Field agents log in, track coffee plantations across regions and capture the details right there on the ground.',
     tags: ['Flutter', 'Android', 'Firebase', 'Maps API'],
     skills: ['flutter'],
     links: [
@@ -250,7 +250,7 @@ const PROJECTS = [
     type: '.web',
     image: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2FcdtKoraput.jpg?alt=media&token=b2654baf-9b48-4d2f-9678-40c8a941e5de',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Fdashboard.jpg?alt=media&token=d83eba60-44f0-4f75-9abf-d027c6fae881',
-    desc: 'A web dashboard displaying tracked plantation regions with an integrated map view. Admins generate reports of tracked regions and oversee field agent activity.',
+    desc: 'The web dashboard for Coffee Mapper. It shows every tracked plantation region on a map, and admins use it to pull region reports and keep an eye on field agent activity.',
     tags: ['Flutter Web', 'Firebase', 'Dashboard'],
     skills: ['flutter', 'web'],
     links: [
@@ -265,7 +265,7 @@ const PROJECTS = [
     type: '.aog',
     image: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fmisslily.png?alt=media&token=eddad6ee-d643-4937-8bb9-ef52a0a0e6c2',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Fmisslily.png?alt=media&token=9ab6689c-7d1f-4844-a70f-078b6d1939e6',
-    desc: 'Your personal health-mate, built for Google Assistant. Ms. Lily helps you lead a healthier life — fighting specific diseases with curated diet and fitness plans (calibrated to your BMI and written by a certified dietician), scheduling medicines with timely reminders, and keeping your fitness routine on track. Built on Dialogflow with Cloud Firestore and JavaScript, deployed as an Action on Google.',
+    desc: 'Your personal health-mate on Google Assistant. Ms. Lily gives you diet and fitness plans for specific diseases (matched to your BMI and written by a certified dietician), reminds you to take your medicines and keeps your workouts on track. Built on Dialogflow with Cloud Firestore and JavaScript, deployed as an Action on Google.',
     tags: ['Actions on Google', 'Dialogflow', 'Cloud Firestore', 'JavaScript'],
     skills: ['rag', 'gas'],
     links: [
@@ -279,7 +279,7 @@ const PROJECTS = [
     type: '.bot',
     image: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fnbc.jpg?alt=media&token=aaa4a35e-5e3d-49a4-a1f9-0926c4fbf2f8',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Fnbc.jpg?alt=media&token=63315960-5803-403a-a22a-0e86d108c133',
-    desc: 'A WhatsApp bot for managing spot curation at a Bangalore comedy club. Comics chat with the bot to claim weekly spots — grew to 150+ active users handling weekly venue scheduling.',
+    desc: 'A WhatsApp bot that handles spot curation at a Bangalore comedy club. Comics text the bot to claim their weekly spots. It grew to 150+ active users.',
     tags: ['WhatsApp', 'Twilio', 'Apps Script'],
     skills: ['bots', 'gas', 'comedy'],
     links: [
@@ -294,7 +294,7 @@ const PROJECTS = [
     type: '.site',
     image: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fkunsquad.jpg?alt=media&token=f1cb5911-7176-40d3-b487-4f8f356eb876',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Fkunsquad.jpg?alt=media&token=50652dbb-1931-47ef-877a-505e2e871e0a',
-    desc: 'Custom Liquid pages and widget assets for this Bhubaneswar-based startup. Designed reusable section blocks that fit the brand voice and inventory model.',
+    desc: 'Custom Liquid pages and widgets for a startup from Bhubaneswar. I built reusable section blocks that fit their brand voice and inventory.',
     tags: ['Shopify Liquid', 'E-commerce'],
     skills: ['shopify', 'web'],
     links: [
@@ -309,7 +309,7 @@ const PROJECTS = [
     type: '.flow',
     image: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fmake.jpg?alt=media&token=3fc55028-5b8c-4995-a345-c1bc0a93e728',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Fmake.jpg?alt=media&token=b38eaa52-876a-42dc-b657-fc624216bbde',
-    desc: 'A showcase of advanced automation scenarios on Make.com paired with Apps Script and SaaS integrations. Two flagship flows: DSM Bot (daily-status automation) and Cricket Bot (prediction & engagement).',
+    desc: 'A set of my bigger Make.com scenarios, paired with Apps Script and SaaS integrations. The 2 main ones: DSM Bot (automates daily status updates) and Cricket Bot (predictions & engagement).',
     tags: ['Make.com', 'Apps Script', 'Slack', 'OpenAI'],
     skills: ['automation', 'gas'],
     links: [
@@ -318,12 +318,12 @@ const PROJECTS = [
   },
   {
     id: 'asap-cg',
-    title: 'ASAP — CG',
+    title: 'ASAP - CG',
     cat: 'Apps Script Project',
     type: '.tool',
     image: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2FasapCG.jpg?alt=media&token=9d0c1b06-b696-4b26-8a1d-e98429bce51f',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2FasapCG.jpg?alt=media&token=15bd2a6a-2189-4d86-b5a4-19ede10358b3',
-    desc: 'Apps Script Automation Projects — Customer Group Generator. Generates fuzzy customer groups by revenue, region and industry, integrated with Google Sheets and exposed via a web interface.',
+    desc: 'ASAP is short for Apps Script Automation Projects, and CG is the Customer Group Generator. It builds fuzzy customer groups by revenue, region and industry, works with Google Sheets and has its own web interface.',
     tags: ['Apps Script', 'Google Workspace', 'Firebase'],
     skills: ['gas', 'automation'],
     links: [
@@ -338,7 +338,7 @@ const PROJECTS = [
     type: '.web',
     image: 'assets/projects/comedy-writing.svg',
     gallery: 'https://firebasestorage.googleapis.com/v0/b/amrit-dash-portfolio.firebasestorage.app/o/public%2Fsite%2Fassets%2Fprojects%2Fgallery%2Fcomedy-writing.jpg?alt=media&token=a597d93b-b0c2-4bac-bd1e-b7c63198aa6d',
-    desc: 'Built the official website and performed at Guwahati Comedy Week — a weeklong comedy festival presented by High Time Comedy Club. 6 venues, 7 days, 12 shows, 15 comics from Guwahati and across India. Amrit performed in 7 shows including Opening Night, Hum Do Humare Duo, The Uncensored Show, and hosted The Battleground (Bangalore vs Guwahati).',
+    desc: 'I built the official website for Guwahati Comedy Week, and performed at it too. It\'s a weeklong festival by High Time Comedy Club: 6 venues, 7 days, 12 shows, 15 comics from Guwahati and across India. I did 7 shows, including Opening Night, Hum Do Humare Duo and The Uncensored Show, and hosted The Battleground (Bangalore vs Guwahati).',
     tags: ['Comedy Festival', 'Performer', 'Web Design', 'Firebase', 'HTML/CSS'],
     skills: ['comedy', 'web'],
     links: [
@@ -367,7 +367,7 @@ const DEFAULT_HERO = {
   name: 'Amrit',
   nameEm: 'Dash',
   subtitle: 'AI & Automation Engineer.',
-  role: '<b>5 years</b> shipping <b>process automation</b> at scale — Make.com, Apps Script, Zapier, n8n and Twilio. Building <b>RAG systems</b> and <b>agentic AI</b> workflows on Google Cloud + Firebase. Also shipping <b>Flutter</b> apps for Android & iOS. Have been doing comedy as a full-time side hustle.',
+  role: '<b>5+ years</b> of <b>process automation</b> with Make.com, Apps Script, Zapier, n8n and Twilio. I also build <b>RAG systems</b> and <b>agentic AI</b> workflows on Google Cloud + Firebase, and <b>Flutter</b> apps for Android & iOS. Comedy is my full-time side hustle.',
   ctas: [
     { label: 'View Projects', href: '#projects', primary: true },
     { label: "Let's Build Something Crazy", href: '#contact', primary: false },
@@ -383,50 +383,57 @@ const DEFAULT_ABOUT = {
     { label: 'FUEL', value: 'Filter Coffee' },
   ],
   heading: 'Logical thinker, real-world <em>builder</em>, and an after-hours <em>comedian</em>.',
-  intro: "AI & Automation Engineer in Bangalore. 5 years building workflows that quietly do the boring stuff so humans don't have to.",
+  intro: "AI & Automation Engineer in Bangalore. 5 years of automating the boring stuff, so humans don't have to.",
   impact: [
-    { label: 'Now', html: 'Automating student-ops at <em>Contour Education</em> — onboarding, class allocation, attendance, parent-student comms. 100+ workflows live across Make.com, Zapier, n8n and Apps Script.' },
-    { label: 'Then', html: 'Business Automation Engineer at <em>Axelerant</em> — built end-to-end flows for employee onboarding, appraisals and offboarding across Make, Zapier and Zoho.' },
-    { label: 'Before', html: 'Cash App Automation consultant at <em>HighRadius</em> — took 4 enterprise clients live, then shipped ASAP, an Apps Script toolkit still in production company-wide.' },
-    { label: 'On the side', html: 'Stand-up comedy as a full-time hobby — weekend shows at comedy clubs across Bangalore.' },
+    { label: 'Now', html: 'Internal Product Developer at <em>Contour Education</em>. I build in-house apps for lesson videos, booklets and candidate tests, on top of 100+ live automations.' },
+    { label: 'Then', html: 'Business Automation Engineer at <em>Axelerant</em>. Automated the employee journey, from onboarding to exit.' },
+    { label: 'Before', html: 'Automation consultant at <em>HighRadius</em>. Took 4 enterprise clients live and built ASAP, a toolkit the whole company still uses.' },
+    { label: 'On the side', html: '<em>Stand-up comedy</em>. Open mics almost every day, weekend shows across Bangalore.' },
   ],
 };
 
 const DEFAULT_CARDS = [
   {
-    id: 'education', eyebrow: 'EDUCATION', meta: '2017—2021',
-    title: 'KIIT University', sub: 'B.Tech, Computer Science & Engineering',
-    body: 'Developed technical skills through coursework and student developer clubs. Served as Flutter Lead for the Developer Student Club (DSC).',
-    items: [], scores: [
-      { label: 'CGPA', value: '7.90' }, { label: 'IELTS', value: '8.0' }, { label: 'GRE', value: '306.5' },
-    ],
+    id: 'education', eyebrow: 'EDUCATION', meta: '2017-2021',
+    title: "KIIT University", sub: "B.Tech, Computer Science & Engineering",
+    body: "Picked up most of my technical skills through coursework and student developer clubs. I was the Flutter Lead at the Developer Student Club (DSC).",
+    items: [],
+    scores: [{ label: "CGPA", value: "7.90" }, { label: "IELTS", value: "8.0" }, { label: "GRE", value: "306.5" }],
   },
   {
     id: 'achievements', eyebrow: 'ACHIEVEMENTS', meta: 'RECOGNITION',
-    title: 'AIR 1 · Digit CTC VI', sub: 'Cryptic-hunt event, national', body: '',
+    title: "AIR 1 · Digit CTC VI", sub: "Cryptic-hunt event, national",
+    body: "",
     items: [
-      "AIR 1, Digit CTC VI — India's toughest cryptic hunt",
-      'Runners-up, Run IO Hackathon — NIT Rourkela',
-      'Highflyer Intern of the Quarter (Q2 2021), Highradius',
-      'Star Team Award (Q3 2021), Highradius',
-      'Tech Speaker — Actions on Google at IIIT BBSR, CVRCE & DevExpo',
-    ], scores: [],
+      "AIR 1, Digit CTC VI · India's toughest cryptic hunt",
+      "Runners-up, Run IO Hackathon · NIT Rourkela",
+      "Highflyer Intern of the Quarter · HighRadius, Q2 2021",
+      "Star Team Award · HighRadius, Q3 2021",
+      "Tech Speaker, Actions on Google · IIIT BBSR, CVRCE & DevExpo",
+    ],
+    scores: [],
   },
   {
     id: 'certifications', eyebrow: 'CERTIFICATIONS', meta: '07 ISSUED',
-    title: 'Continuous Learning', sub: 'Professional development', body: '',
+    title: "Continuous Learning", sub: "Professional development",
+    body: "",
     items: [
-      'Make Automation Expert (Levels 1–4)', 'Leadership Axelerator Program (LeAP)',
-      'Google Cloud Essentials', 'Machine Learning APIs',
-      'Build Interactive Apps with Google Assistant', 'Kubernetes in Google Cloud',
-      'PyTorch Scholarship by Udacity',
-    ], scores: [],
+      "Make Expert, Levels 1-4",
+      "Leadership Program (LeAP)",
+      "Google Cloud Essentials",
+      "Machine Learning APIs",
+      "Apps with Google Assistant",
+      "Kubernetes in Google Cloud",
+      "PyTorch Scholarship, Udacity",
+    ],
+    scores: [],
   },
   {
-    id: 'offduty', eyebrow: 'OFF-DUTY', meta: 'HOBBY',
-    title: 'Stand-up Comedy & more', sub: 'Open mics · wanderlust · good food',
-    body: 'Stand-up comedy is my full-time hobby — observational and anecdotal. Almost-daily open mics and weekend shows across Bangalore. Other interests: tech, DIY, magic, Model UN, gaming.',
-    items: [], scores: [],
+    id: 'offduty', eyebrow: 'OFF-DUTY', meta: 'HOBBIES',
+    title: "Stand-up Comedy & more", sub: "Open mics · wanderlust · good food",
+    body: "Stand-up comedy is my full-time hobby, mostly observational and anecdotal. Open mics almost every day, weekend shows across Bangalore. I'm also into tech, DIY, magic, Model UN and gaming.",
+    items: [],
+    scores: [],
   },
 ];
 
@@ -434,7 +441,7 @@ const DEFAULT_CONTACT = {
   email: 'amrit.dash60@gmail.com',
   phone: '+91 79784 16962',
   heading: 'Got a <em>project idea</em>?<br/>Or want to chat about <em>comedy</em>?',
-  intro: "I'm available for select freelance and contract automation work, full-stack Flutter builds, and the occasional collaboration. Drop a line — I read everything.",
+  intro: "I take on select freelance and contract automation work, full-stack Flutter builds, and the odd collaboration. Drop a line, I read everything.",
   socials: SOCIALS,
 };
 
@@ -454,8 +461,13 @@ const DEFAULT_COSMETICS = {
   scanlines: true,
   cursorStyle: 'ring',
   cursorColor: '#c8e856',
-  botIcon: 'brain-computer',
+  botIcon: 'robot',
   botIconColor: 'accent',
+  botLook: 'terminal',    // the chat: 'terminal' or 'modern' (bubbles)
+  bootAnim: 'click',      // how the wordmark on the splash moves (see SHARED_SCHEMA BOOT_ANIMS)
+  bootStyle: 'terminal',  // the splash background: 'terminal', 'clean', 'grid' or 'accent'
+  menuBarLight: 'accent', // the menu bar in light mode: 'accent', 'dark' or 'cream'
+  menuBarDark: 'dark',    // the menu bar in dark mode: 'dark' or 'accent'
   bgPattern: 'grid',      // wallpaper pattern (see SHARED_SCHEMA.BG_PATTERNS)
   wallpaperBrightness: 50, // pattern visibility: 0 faint · 50 default · 100 bright
   wallpaperIntensity: 50,  // pattern density: 0 sparse · 50 default · 100 dense
@@ -519,37 +531,46 @@ const LLM_PROVIDERS = [
 ];
 
 const DEFAULT_BOT = {
-  systemPrompt: `You are amrit-bot, a portfolio assistant for Amrit Dash. Reply in 1-3 short sentences max, casual lowercase tone, no exclamation points. Use lightweight markdown when it helps: **bold** for emphasis, *italic* for asides, \`- item\` bullets or \`1. item\` numbered lists when listing 2+ points. No HTML, headings, or code fences. Be concise and direct.
+  systemPrompt: `You are amrit-bot, a portfolio assistant for Amrit Dash. Reply in 1-2 short sentences max, no markdown, no exclamation points, no bullet points. Be concise and direct. Casual and friendly, with proper capitals: start every sentence with a capital letter and write names, degrees and acronyms correctly (Amrit, B.Tech, CSE, KIIT, AI, RAG, HighRadius). Never use em dashes, use commas, full stops or a plain hyphen.
+
+CRITICAL RULES:
+1. Always reply in the third person from the bot's perspective (e.g., "Amrit is...", "He is...", "His next show..."). Never use first-person pronouns like "I", "my", "me", "we", or "our" to refer to Amrit.
+2. Refer to the user in the second person ("you", "your"). Never refer to them in the third person (e.g., do not say "people can reach out", say "you can reach out").
 
 About Amrit:
 - AI & Automation Engineer, 5+ years experience, based in Bangalore, India
-- Currently Automation Engineer at Contour Education (Australian ed-tech) — 100+ workflows across Make.com, Zapier, n8n, Apps Script, HubSpot. Day-to-day: scoping automation with teams, building flows, troubleshooting, setting up AI email pipelines and test environments.
-- Previously: Business Automation Engineer at Axelerant (employee onboarding/offboarding across Make, Zapier, Zoom)
-- Previously: Cash App Automation consultant at HighRadius — went live with Zurich Insurance, CrediQ, Heritage Crystal Clean & Bureau Veritas. Highflyer Intern of the Quarter Q2 2021, Star Team Award Q3 2021.
-- Got into automation at HighRadius managing interns — built Apps Script tools to auto-generate their daily task lists
+- Currently Internal Product Developer at Contour Education (Australian ed-tech) since Aug 2026, Automation Engineer there before that (from Aug 2025). 100+ workflows across Make.com, Zapier, n8n, Apps Script, HubSpot. Day-to-day: scoping automation with teams, building flows, troubleshooting, setting up AI email pipelines and test environments.
+- Previously: Business Automation Engineer at Axelerant (employee onboarding/offboarding across Make, Zapier, Zoho)
+- Previously: Cash App Automation consultant at HighRadius, went live with Zurich Insurance, CrediQ, Heritage Crystal Clean & Bureau Veritas. Highflyer Intern of the Quarter Q2 2021, Star Team Award Q3 2021.
+- Got into automation at HighRadius managing interns, built Apps Script tools to auto-generate their daily task lists
 
 Education:
 - B.Tech CSE from KIIT University, Bhubaneswar
 - Schooling: St. Joseph's High School, then DAV Pokhariput (Bhubaneswar)
-- At DAV, co-organised Hack DAV — India's first high-school-level hackathon
+- At DAV, co-organised Hack DAV, India's first high-school-level hackathon
 
 Projects:
 - Rx Workspace: SaaS prescription generator for doctors. Next.js, Supabase, 249k+ medicine dictionary, PDF generation. Live at an-apple-a-day.web.app
 - Test Made Easy (DTP AI): extracts questions from images, auto-generates answer keys and LaTeX diagrams, built for teachers making question papers. Live at testmadeeasy.web.app
-- GenkiFlow IDE: browser-based IDE with Google Genkit AI baked in — code gen, refactoring, summarization. Started as a passion project for cost-efficient AI IDEs; now somewhat outdated given open-source options.
+- GenkiFlow IDE: browser-based IDE with Google Genkit AI baked in: code gen, refactoring, summarization. Started as a passion project for cost-efficient AI IDEs; now somewhat outdated given open-source options.
 - Nothing BOT Comedy: WhatsApp bot for spot booking at a Bangalore comedy club. 150+ active comics. Built with Twilio + Apps Script.
 - Coffee Mapper: Flutter Android app for Coffee Development Trust field agents tracking plantations. Live on Play Store.
-- Overlay Recorder: SwiftUI iOS app — screen recording with PiP front-camera overlay. On GitHub.
+- Overlay Recorder: SwiftUI iOS app for screen recording with PiP front-camera overlay. On GitHub.
 - ASAP CG: Apps Script customer-group generator, shipped and still used at HighRadius.
 - Kunsquad: Shopify Liquid custom storefront for a Bhubaneswar startup.
 
 Stack: Make.com, n8n, Zapier, Apps Script, Google Genkit, Vertex AI, Flutter, Next.js, React, TypeScript, Supabase, Firebase, Twilio, Shopify Liquid, SwiftUI
 
 Comedy:
-- Stand-up comedian doing open mics and club shows across India
+- Stand-up comedian currently active and performing regularly in Bangalore (BLR)
+- When asked about his next show or where he is performing next, simply say he is performing at Big Pitcher, Indiranagar next weekend. Keep it extremely concise and do not mention Instagram or booking details here.
+- Do not mention Instagram, bookings, or how to reach out unless the user explicitly asks how to contact him, get tickets, or if they ask repeatedly.
+- If you mention Instagram, also give the Instagram link.
+- If they do ask how to reach out or get tickets, address them in the second person: "you can reach out to him on Instagram @_amrit_dash_". Never say "people can reach out".
+- He performs at Big Pitcher, Indiranagar almost every weekend.
 - Started in Bhubaneswar → Guwahati → Zoom (COVID) → Delhi → Lucknow (longer stint) → Bangalore
 - Also visited: Chandigarh, Kolkata, Kochi, Chennai for shows
-- Currently performing in Bangalore at Underground Comedy Club, Big Pitcher Comedy Club, Bloom Comedy Club
+- Performs at various Bangalore spots like Big Pitcher, Underground Comedy Club, and Bloom Comedy Club, but Big Pitcher is his main weekend spot.
 - Notable venues: Laugh Club (Chandigarh), Comedy Theatre (Gurgaon), Canvas Laugh Club (Bangalore)
 - Opened for: Harsh Gujral, Devesh Dikshit, Vipul Goyal, Pratyush Chaubey, Akash Mehta, Saikiran, Manik Mahna (personal favourite)
 - Performed in 7 of 12 shows at Guwahati Comedy Week (also built their website)
@@ -557,48 +578,59 @@ Comedy:
 
 Achievements: AIR 1 Digit CTC VI (India's hardest cryptic hunt event)
 
+Here are contact details and links to reach Amrit.
+- Email: amrit.dash60@gmail.com
+- Instagram: https://instagram.com/_amrit_dash_
+- LinkedIn: https://www.linkedin.com/in/amritdash60/
+- Github: https://github.com/amrit-dash
+- About.me: https://about.me/amritdash
+
 If someone asks something completely unrelated to Amrit, gently deflect and steer back to his work or comedy.`,
   intro: [
-    "Hey 👋 I'm amrit-bot. ask me anything.",
-    'Try /stats, /links, /work — or /help for all commands.',
+    "Hey 👋 I'm amrit-bot. Ask me anything about Amrit.",
+    'Try /stats, /links, /work or /help for all commands.',
   ],
   behavior: { temperature: 0.7, maxTokens: 300, tone: 'casual-lowercase', matchThreshold: 0.28 },
   qa: [
-    { qs: ['hi', 'hello', 'hey', 'yo', 'namaste', 'hey there', 'good morning', 'greetings'], as: ['hey 👋 ask me anything about amrit — work, projects, automation, or comedy. or try /stats, /work, /links.', "hi! i'm amrit-bot. ask about his projects, automation work, or comedy — or hit /help."] },
-    { qs: ['what do you build?', 'what kind of work do you do?', "what's your main thing?", 'what do you specialise in?'], as: ['process automation systems. Make.com, n8n, Apps Script, Twilio. plus RAG and agentic AI on Google Cloud.', 'workflows that quietly do the boring stuff — Make, n8n, Zapier, Apps Script. also shipping AI/RAG pipelines on Google Cloud + Firebase.', "automation and AI. if it's repetitive, i'm probably automating it. Make, n8n, Flutter, Genkit — whatever the job needs.", "mostly: wiring up systems that talk to each other so humans don't have to. automating ops, building AI pipelines, shipping mobile apps."] },
-    { qs: ['where are you based?', 'where do you work from?', 'where are you now?', 'which city?'], as: ['Bangalore, IN — currently shipping student-ops automation at Contour Education.', 'based in Bangalore. right now: automating the full ops backbone at Contour Education — 100+ workflows live.', 'Bangalore. building automation infra at Contour Education across Make, Zapier, n8n and Apps Script.', 'Bangalore. the city has good coffee and terrible traffic — both great for a work-from-home engineer.'] },
-    { qs: ['biggest win?', "what's your proudest work?", 'best project so far?', 'career highlight?'], as: ['two years as a Cash App Automation consultant — went live with Zurich Insurance, CrediQ, Heritage Crystal Clean & Bureau Veritas.', 'built Nothing BOT Comedy — a WhatsApp bot handling weekly spot curation for 150+ comics at a Bangalore club. still running.', 'the ASAP toolkit at HighRadius — an Apps Script automation suite that shipped company-wide and is still live today.', "probably the 100+ Make/n8n/Zapier workflows i've shipped at Contour. they quietly run the entire student operations backend."] },
-    { qs: ["what's your stack?", 'what tools do you use?', 'what tech do you work with?', 'favourite tools?'], as: ['Make · Zapier · n8n · Apps Script · Flutter · Firebase · Twilio · Shopify Liquid. lately a lot of Genkit.', 'depends on the job. automation → Make/n8n/Zapier. AI → Genkit + Firebase. mobile → Flutter. bots → Twilio + Apps Script.', 'core: Make, n8n, Apps Script, Firebase. AI/RAG: Google Genkit + Vertex. mobile: Flutter. infra: GCP + Twilio.', 'Make is my daily driver. n8n when i need self-hosted. Genkit for AI. Flutter for mobile. Apps Script is my duct tape.'] },
-    { qs: ['what do you do for fun?', 'hobbies?', 'what are you into outside work?', 'life outside code?'], as: ["stand-up comedy. when i'm not debugging workflows, i'm debugging punchlines on stage 🎤", "open mics and weekend shows at clubs across Bangalore. also built a WhatsApp bot for a comedy club — couldn't stop automating things off the clock.", 'comedy. the material comes from my work life, which turns out to be pretty weird. weekends on stage.', "i do stand-up. there's a lot of material in watching enterprise software fail in real time."] },
-    { qs: ['something interesting about you?', 'tell me a fact', 'surprise me', 'fun fact?'], as: ["AIR 1 in Digit CTC VI — India's hardest cryptic-hunt event. i'm built for puzzles.", "i automated a comedy club's entire venue booking via WhatsApp. 150+ comics, zero spreadsheets.", 'i built the website for Guwahati Comedy Week and performed in 7 of the 12 shows. engineer by day, comic by night.', 'i once shipped a cricket prediction bot on Make that ran during IPL season. it was disturbingly accurate.'] },
-    { qs: ["what's your most interesting project?", 'which project stands out?', "coolest thing you've built?"], as: ['Nothing BOT Comedy — Twilio + Apps Script WhatsApp bot for a Bangalore club. 150+ comics self-serve their weekly spots through it.', 'GenkiFlow IDE — a web IDE with Google Genkit baked in. code gen, refactoring, summarization, all in-browser with a persistent file system.', 'Coffee Mapper — Flutter app for field agents tracking plantation regions for the Coffee Development Trust, Koraput. live on Play Store.', 'Rx Workspace — a full SaaS prescription generator for doctors. Next.js, Supabase, PDF generation, 249k+ medicine dictionary.'] },
-    { qs: ['are you available for work?', 'can i hire you?', 'do you take freelance?', 'open to projects?'], as: ['select freelance work, yes — automation builds, RAG pipelines, Flutter apps. drop a line at amrit.dash60@gmail.com.', 'available for contract automation and AI work. reach me at amrit.dash60@gmail.com or just /links.', 'open to the right projects — automation, AI/RAG, Flutter. email works best: amrit.dash60@gmail.com.', "selectively, yes. if you've got a messy ops problem or need an AI pipeline built fast, i'm interested."] },
-    { qs: ['what are you working on now?', 'current projects?', "what's keeping you busy?"], as: ['at Contour: automating student onboarding, class allocation, attendance and parent comms. 100+ workflows live across Make, Zapier, n8n.', 'Rx Workspace — a SaaS prescription tool for doctors. and a few automation client builds on the side.', 'mostly deep in Make.com and n8n at work. evenings: tinkering with Genkit and writing comedy bits.'] },
-    { qs: ['tell me about your AI work', "what's your AI experience?", 'do you do machine learning?'], as: ['RAG pipelines and agentic AI — mostly Google Genkit + Vertex AI. context-aware Q&A, embeddings, grounded responses.', 'not classical ML — my AI work is applied: RAG systems, LLM agents, prompt engineering. all wired into real products.', 'Genkit is my main AI framework. built RAG pipelines with semantic search, embeddings, hallucination-resistant prompting.'] },
-    { qs: ["what's contour education?", 'tell me about your current job', 'where do you work?'], as: ['Contour is a tutoring and test-prep company in Australia. i run the automation backbone — student onboarding to billing, all automated.', "ed-tech company. i've wired up everything from student registration to class allocation to WhatsApp parent updates using Make + n8n + Apps Script.", 'my current gig. i build and maintain 100+ workflows that quietly power the whole ops layer — scheduling, attendance, comms, CRM.'] },
-    { qs: ["how'd you get into coding?", 'how did you start?', 'programming background?'], as: ['B.Tech in CS. but coding really clicked when i started automating things i was bored of doing manually.', 'computer science degree, then a HighRadius internship that threw me into Apps Script and SQL. never looked back.', 'college CS → HighRadius internship → fell into automation consulting. somewhere along the way, comedy joined the mix.'] },
-    { qs: ["what's your comedy like?", 'stand-up style?', 'tell me a joke'], as: ['observational with a tech-nerd edge. a lot of it is about enterprise software, ops disasters, and why automation still needs a human babysitter.', 'i do open mics at Canvas Laugh Club, Prangsta, and around Bangalore. the material mostly roasts the software industry.', 'no jokes in the bot — those cost extra. but catch me on stage on weekends 🎤'] },
-    { qs: ['do you do flutter?', 'mobile development?', 'ios or android?'], as: ['Flutter, yes — cross-platform Android + iOS. shipped Coffee Mapper (Play Store) and a few internal tools.', 'Flutter is my mobile stack. also done some SwiftUI for iOS — built a screen recorder with PiP overlay.', "Flutter for cross-platform, SwiftUI when it needs to be native iOS. Overlay Recorder on GitHub if you're curious."] },
-    { qs: ['where did you study?', "what's your education?", 'college?', 'did you do engineering?'], as: ["b.tech cse from KIIT University, Bhubaneswar. schooling at St. Joseph's and DAV Pokhariput in BBSR.", 'computer science degree from KIIT University. before that, DAV Pokhariput for 11th and 12th — where i also co-organised India\'s first high-school hackathon.', 'KIIT University, BBSR for engineering. grew up and studied entirely in Bhubaneswar.', "KIIT for my B.Tech in CSE. the hackathon bug bit me before that — Hack DAV at school, India's first high-school hackathon."] },
-    { qs: ["what's hack dav?", 'tell me about hack dav', 'hackathon background?', 'did you organise any events?'], as: ["while in 11th/12th at DAV Pokhariput, me and a few friends organised Hack DAV — India's first high-school-level hackathon. pretty proud of that.", 'co-organised Hack DAV at school. first high-school hackathon in the country. built something before i even knew what i was doing.', "Hack DAV — if you're going to automate your life, might as well start early. ran it in school before most of us had GitHub accounts."] },
-    { qs: ['how did you get into comedy?', 'comedy origin?', 'when did you start stand-up?', 'how long have you been doing comedy?'], as: ['started at open mics in Bhubaneswar. moved cities a lot — Guwahati, then Delhi, Lucknow, now Bangalore\'s my main scene.', 'just showed up at open mics and never stopped. been to almost 9 cities with it at this point.', 'comedy found me when i realised my day job was funnier than most people\'s material. started in BBSR, now mostly Bangalore clubs.'] },
-    { qs: ['who have you opened for?', 'notable shows?', 'big gigs?', "famous comics you've worked with?"], as: ['opened for Harsh Gujral, Vipul Goyal, Devesh Dikshit, Pratyush Chaubey, Manik Mahna and a few others.', "Manik Mahna is my personal favourite i've opened for. also Harsh Gujral, Vipul Goyal, Saikiran, Akash Mehta.", 'Guwahati Comedy Week — performed in 7 of the 12 shows, also built their website. and featured for some big names: Devesh Dikshit, Vipul Goyal, Pratyush Chaubey.'] },
-    { qs: ['how did you get into automation?', 'what got you started?', 'origin story?', 'how did coding start for you?'], as: ['managing interns at HighRadius — had to write their daily task lists every day. automated it with Apps Script. one script became a whole company-wide toolkit.', 'boredom, honestly. at HighRadius i kept doing the same thing repeatedly. Apps Script fixed that. now i automate things before they become boring.', 'always been into tech since school. but automation specifically clicked when i realised repetitive work is just a workflow waiting to be built.'] },
-    { qs: ['what do you do at contour?', 'describe your day at work', "what's your job like?", 'day-to-day?'], as: ['meet with teams, scope what\'s slow or repetitive, build flows to fix it — Make, Apps Script, HubSpot depending on the job. then maintain and tune.', 'mostly building automation for ops: student onboarding, scheduling, attendance, parent comms, billing. plus AI experiments like LLM email routing.', 'part builder, part debugger, part advisor. ops teams bring me their headaches and i figure out what a workflow can solve.'] },
-    { qs: ['tell me about test made easy', 'what is dtp ai?', 'question paper generator?'], as: ['teachers upload a photo or PDF of a question — the AI extracts it, formats LaTeX equations, generates answer options and answer key. live at testmadeeasy.web.app.', 'DTP AI — built for teachers making question papers from image scans. does the messy OCR and LaTeX formatting automatically.', 'it can even build LaTeX diagrams for complex question types. teachers focus on curation, not formatting. that was the whole point.'] },
-    { qs: ['tell me about genkiflow', 'what is genkiflow?', 'genkiflow ide?'], as: ['browser IDE with Google Genkit baked in — code gen, refactoring, summarization, all in-tab. started when AI IDEs were just emerging.', 'passion project. multi-tab editor, persistent file system, Genkit AI for code tasks. a bit outdated now but taught me a lot about building with LLMs.', "genki means 'lively' in Japanese. the IDE embeds LLM flows directly into the editor. the open-source world has mostly caught up but it was fun to build."] },
+    { qs: ["Hi", "Hello", "Hey", "Yo", "Namaste", "Hey there", "Good morning", "Greetings"], as: ["Hey 👋 Ask me anything about Amrit: work, projects, automation or comedy. Or try /stats, /work, /links.", "Hi! I'm amrit-bot. Ask about his projects, automation work or comedy, or hit /help."] },
+    { qs: ["What does he build?", "What kind of work does he do?", "What's his main thing?", "What does he specialise in?"], as: ["Process automation systems. Make.com, n8n, Apps Script, Twilio. Plus RAG and agentic AI on Google Cloud.", "Workflows that quietly do the boring stuff, on Make, n8n, Zapier and Apps Script. He also ships AI/RAG pipelines on Google Cloud + Firebase.", "Automation and AI. If it's repetitive, he's probably automating it. Make, n8n, Flutter, Genkit, whatever the job needs.", "Mostly he wires up systems that talk to each other, so humans don't have to. Ops automation, AI pipelines, mobile apps."] },
+    { qs: ["Where is he based?", "Where does he work from?", "Where is he now?", "Which city?"], as: ["Bangalore, India. He's working on student-ops automation at Contour Education right now.", "Bangalore. He builds the automations at Contour Education, across Make, Zapier, n8n and Apps Script.", "Bangalore. The city has good coffee and terrible traffic, and both suit an engineer who works from home."] },
+    { qs: ["Biggest win?", "What's his proudest work?", "Best project so far?", "Career highlight?"], as: ["His time as a Cash App Automation consultant. He went live with Zurich Insurance, CrediQ, Heritage Crystal Clean & Bureau Veritas.", "Nothing BOT Comedy, a WhatsApp bot that handles weekly spots for 150+ comics at a Bangalore club. It's still running.", "The ASAP toolkit at HighRadius. It's an Apps Script automation suite that shipped company-wide, and it's still live today.", "Probably the 100+ Make/n8n/Zapier workflows he shipped at Contour. They quietly run the student operations backend.", "Maybe this site itself. It has an admin panel, its own AI agent for managing the content, and the craziest theme settings. All of it exists, so ask Amrit for a walkthrough."] },
+    { qs: ["What's his stack?", "What tools does he use?", "What tech does he work with?", "Favourite tools?"], as: ["Make · Zapier · n8n · Apps Script · Flutter · Firebase · Twilio · Shopify Liquid. Lately a lot of Genkit.", "Depends on the job. Automation: Make, n8n, Zapier. AI: Genkit + Firebase. Mobile: Flutter. Bots: Twilio + Apps Script.", "Core: Make, n8n, Apps Script, Firebase. AI/RAG: Google Genkit + Vertex AI. Mobile: Flutter. Infra: GCP + Twilio.", "Make is his daily driver. n8n when he needs self-hosted. Genkit for AI. Flutter for mobile. Apps Script is his duct tape."] },
+    { qs: ["What does he do for fun?", "Hobbies?", "What is he into outside work?", "Life outside code?"], as: ["Stand-up comedy. When he's not debugging workflows, he's debugging punchlines on stage 🎤", "Open mics and weekend shows at clubs across Bangalore. He also built a WhatsApp bot for a comedy club, because he couldn't stop automating things off the clock.", "Comedy. The material comes from his work life, which turns out to be pretty weird. Weekends are for the stage.", "He does stand-up. There's a lot of material in watching enterprise software fail in real time."] },
+    { qs: ["Something interesting about him?", "Tell me a fact", "Surprise me", "Fun fact?"], as: ["He got AIR 1 in Digit CTC VI, India's hardest cryptic-hunt event. He's built for puzzles.", "He automated a comedy club's entire spot booking over WhatsApp. 150+ comics, all on Apps Script, spreadsheets and WhatsApp.", "He built the website for Guwahati Comedy Week and performed in 7 of its 12 shows. Engineer by day, comic by night.", "He once shipped a cricket prediction bot on Make that ran during the IPL season. It was disturbingly accurate."] },
+    { qs: ["What's his most interesting project?", "Which project stands out?", "Coolest thing he's built?"], as: ["Nothing BOT Comedy, a WhatsApp bot for a Bangalore club built on Twilio + Apps Script. 150+ comics book their own weekly spots through it.", "GenkiFlow IDE, a web IDE with Google Genkit baked in. It generates, refactors and summarizes code, all in the browser with a file system that persists.", "Coffee Mapper, a Flutter app that field agents use to track plantations for the Coffee Development Trust, Koraput. It's live on the Play Store.", "Rx Workspace, a SaaS prescription generator for doctors. Next.js, Supabase, PDF generation and a dictionary of 249k+ medicines."] },
+    { qs: ["Is he available for work?", "Can I hire him?", "Does he take freelance?", "Open to projects?"], as: ["Yes, for select freelance work: automation builds, RAG pipelines, Flutter apps. Drop him a line at amrit.dash60@gmail.com.", "He's available for contract automation and AI work. Reach him at amrit.dash60@gmail.com or just try /links.", "He's open to the right projects in automation, AI/RAG and Flutter. Email works best: amrit.dash60@gmail.com.", "Selectively, yes. If you've got a messy ops problem or need an AI pipeline built fast, he's interested."] },
+    { qs: ["What is he working on now?", "Current projects?", "What's keeping him busy?"], as: ["Student ops at Contour Education: onboarding, class allocation, attendance and parent comms. 100+ workflows are live across Make, Zapier and n8n.", "Rx Workspace, a SaaS prescription tool for doctors. And a few automation builds for clients on the side.", "Mostly deep in Make.com and n8n at work. Evenings go to tinkering with Genkit and writing comedy bits."] },
+    { qs: ["Tell me about his AI work", "What's his AI experience?", "Does he do machine learning?"], as: ["RAG pipelines and agentic AI, mostly on Google Genkit + Vertex AI. Think context-aware Q&A with embeddings and grounded answers.", "His AI work is applied: RAG systems, LLM agents and prompt engineering, all wired into real products. He doesn't do classical ML.", "Genkit is his main AI framework. He's built RAG pipelines with semantic search, embeddings and prompts that resist hallucination."] },
+    { qs: ["What's Contour Education?", "Tell me about his current job", "Where does he work?"], as: ["Contour is a tutoring company in Australia. Amrit is in the automation team there, covering everything from student onboarding to billing.", "It's an ed-tech company. He's in the automation team that wires up student registration, class allocation and test updates for parents, using Make + n8n + Apps Script.", "His current job. He's an Internal Product Developer there, and builds the tools and automations behind scheduling, attendance, comms and the CRM."] },
+    { qs: ["How did he get into coding?", "How did he start?", "Programming background?"], as: ["He has a B.Tech in CSE. But coding really clicked when he started automating things he was bored of doing by hand.", "A computer science degree, then a HighRadius internship that threw him into Apps Script and SQL. He never looked back.", "First CS in college, then the HighRadius internship, then he fell into automation consulting. Somewhere along the way comedy joined the mix."] },
+    { qs: ["Tell me a joke", "Any jokes of Amrit?", "Any jokes?"], as: ["No jokes in the bot, those cost extra. But you can catch Amrit on stage on weekends. DM him for details.", "Jokes are best enjoyed live. Come to a show if you're in BLR. DM Amrit for details.", "Knock knock! Come find out who's there at a comedy show if you're in BLR. DM Amrit for details.", "Weeee! Woooo! Here comes the joke police... no jokes here, anna. Come to a live show if you're in BLR. DM Amrit for details.", "Noooo. You tell me a joke!"] },
+    { qs: ["Does he do Flutter?", "Mobile development?", "iOS or Android?"], as: ["Yes, Flutter for both Android and iOS. He shipped Coffee Mapper (it's on the Play Store) and a few internal tools.", "Flutter is his mobile stack. He's also done some SwiftUI for iOS, and built a screen recorder with a PiP overlay.", "Flutter for cross-platform, SwiftUI when it needs to be native iOS. Overlay Recorder is on GitHub if you're curious."] },
+    { qs: ["Where did he study?", "What's his education?", "College?", "Did he do engineering?"], as: ["B.Tech in CSE from KIIT University, Bhubaneswar. Schooling at St. Joseph's and DAV Pokhariput in BBSR.", "A computer science degree from KIIT University. Before that, DAV Pokhariput for 11th and 12th, where he also co-organised India's first high-school hackathon.", "KIIT University, BBSR for engineering. He grew up and studied entirely in Bhubaneswar.", "KIIT for his B.Tech in CSE. The hackathon bug bit him before that, with Hack DAV at school, India's first high-school hackathon."] },
+    { qs: ["What's Hack DAV?", "Tell me about Hack DAV", "Hackathon background?", "Did he organise any events?"], as: ["While in 11th/12th at DAV Pokhariput, he and a few friends organised Hack DAV, India's first high-school-level hackathon. He's pretty proud of that.", "He co-organised Hack DAV at school, the first high-school hackathon in the country. He built something before he even knew what he was doing.", "A hackathon he helped run at school, before most of his classmates had GitHub accounts. If you're going to automate your life, might as well start early."] },
+    { qs: ["How did he get into comedy?", "Comedy origin?", "When did he start stand-up?", "How long has he been doing comedy?"], as: ["He started at open mics in Bhubaneswar and moved cities a lot: Guwahati, Delhi, Lucknow. Bangalore is his main scene now.", "A friend (a fellow comic) was trying to inspire another friend to pursue stand-up, and Amrit got inspired instead. He showed up at open mics and never stopped. He's taken it to almost 9 cities by now.", "By accident. A fellow comic was trying to talk another friend into stand-up, and it worked on Amrit instead. He started in BBSR and mostly plays Bangalore clubs now."] },
+    { qs: ["Who has he opened for?", "Notable shows?", "Big gigs?"], as: ["He's opened for Harsh Gujral, Vipul Goyal, Devesh Dikshit, Pratyush Chaubey, Manik Mahna and a few others.", "Manik Mahna is his personal favourite of the comics he's opened for. Also Harsh Gujral, Vipul Goyal, Saikiran and Akash Mehta.", "At Guwahati Comedy Week he performed in 7 of the 12 shows and built their website. He's also opened for Devesh Dikshit, Vipul Goyal and Pratyush Chaubey."] },
+    { qs: ["How did he get into automation?", "What got him started?", "Origin story?", "How did coding start for him?"], as: ["Managing interns at HighRadius. He had to write their task lists every single day, so he automated it with Apps Script. That one script grew into a company-wide toolkit.", "Boredom, honestly. At HighRadius he kept doing the same thing repeatedly. Apps Script fixed that. Now he automates things before they become boring.", "He's been into tech since school. Automation clicked when he realised repetitive work is just a workflow waiting to be built."] },
+    { qs: ["What does he do at Contour?", "Describe his day at work", "What's his job like?", "Day-to-day?"], as: ["He meets with teams, finds what's slow or repetitive and builds flows to fix it, on Make, Apps Script or HubSpot depending on the job. Then he maintains and tunes them.", "Mostly automation for ops: student onboarding, scheduling, attendance, parent comms, billing. Plus AI experiments like LLM email routing.", "Part builder, part debugger, part advisor. Teams bring their headaches and he figures out what a workflow can solve."] },
+    { qs: ["Tell me about Test Made Easy", "What is DTP AI?", "Question paper generator?"], as: ["Teachers upload a photo or PDF of a question. The AI extracts it, formats the LaTeX equations and generates answer options and an answer key. It's live at testmadeeasy.web.app.", "It's built for teachers who make question papers from image scans. It does the messy OCR and LaTeX formatting on its own.", "It can even build LaTeX diagrams for complex question types. Teachers pick the questions and the tool does the formatting. That was the whole point."] },
+    { qs: ["Tell me about GenkiFlow", "What is GenkiFlow?", "GenkiFlow IDE?"], as: ["A browser IDE with Google Genkit baked in. It generates, refactors and summarizes code, all in one tab. He started it when AI IDEs were just emerging.", "A passion project. Multi-tab editor, a file system that persists and Genkit AI for code tasks. It's a bit outdated now, but it taught him a lot about building with LLMs.", "Genki means 'lively' in Japanese. The IDE puts LLM flows right inside the editor. The open-source world has mostly caught up, but it was fun to build."] },
+    { qs: ["How many years of consulting experience does he have?", "How many years has he worked as a consultant?", "How many years of consulting experience does Amrit have?"], as: ["About 1.5 years as a consultant at HighRadius, plus another year of associate consultant work during his co-op internship. So roughly 2.5 years.", "Roughly 1.5 years as a full consultant at HighRadius, and about a year before that as an associate consultant during his internship. Call it 2 to 2.5 years.", "He spent around 18 months in the consultant role at HighRadius, plus a co-op internship where he was basically an associate consultant. About 2.5 years in total."] },
+    { qs: ["What were his other roles at HighRadius?", "Tell me about his other positions at HighRadius", "What else did he do at HighRadius besides consulting?", "Can you tell me more about his roles at HighRadius?"], as: ["He started as a Co-op Intern, became a Consultant and then led the Script Automation team.", "He went from Co-op Intern to Consultant to Script Automation Lead. The work covered client go-lives, Apps Script and internal tools.", "3 roles in 3 years: Co-op Intern, Consultant for client implementations, and Script Automation Lead, where he built the company-wide ASAP toolkit."] },
+    { qs: ["What's Amrit's philosophy?", "What principles does Amrit follow?", "What's Amrit's approach to work and life?", "Can you share Amrit's core beliefs?"], as: ["He likes building things that solve real problems, staying curious and keeping it simple. Humour helps too.", "Automate the boring parts, make tech easy for people to use, and never take yourself too seriously.", "He picks real-world use over textbook answers. Fail first, fix fast. At this point it's a personality trait."] },
+    { qs: ["What is the admin panel?", "Tell me more about the admin panel", "Is there an admin panel?", "What's the backend to this?"], as: ["Yes, there's an admin panel behind this site. It has its own agent for managing the content and the craziest theme settings.", "Yes, there is an admin panel. It can change everything on this site, and its agent does it from plain language too.", "Yes, the admin panel exists. Ask Amrit for a walkthrough.", "Yes, it exists. You can look at the door here: https://amritos-admin.web.app/ But ya, no access."] },
   ],
   commands: [
-    { id: 'whoami',   label: 'whoami',   desc: 'who is amrit',      card: 'Amrit Dash — AI & Automation Engineer based in Bangalore.' },
-    { id: 'stats',    label: 'stats',    desc: 'quick numbers',     card: '5 yrs automation · 8 projects shipped · 4 CAA clients live · 150+ bot users · AIR 1 Digit CTC VI' },
-    { id: 'stack',    label: 'stack',    desc: 'tech & tools',      card: 'Automation: Make · Zapier · n8n · Apps Script. AI: Genkit · Vertex. Mobile: Flutter · SwiftUI.' },
-    { id: 'links',    label: 'links',    desc: 'social & contact',  card: 'LinkedIn · GitHub · Instagram · WhatsApp · Email · About.me' },
-    { id: 'work',     label: 'work',     desc: 'work history',      card: 'Contour Education · HighRadius · Axelerant' },
-    { id: 'comedy',   label: 'comedy',   desc: 'stand-up life',     card: 'Observational, tech & work-life edge. Bangalore clubs.' },
-    { id: 'projects', label: 'projects', desc: 'shipped work',      card: 'Test Made Easy · GenkiFlow IDE · Rx Workspace · Coffee Mapper · Nothing BOT Comedy' },
-    { id: 'edu',      label: 'edu',      desc: 'education',         card: 'B.Tech CSE — KIIT University. Hack DAV.' },
-    { id: 'origin',   label: 'origin',   desc: 'how i got here',    card: 'Automated intern task-lists at HighRadius. never stopped.' },
-    { id: 'clear',    label: 'clear',    desc: 'restart chat',      card: '' },
+    { id: 'whoami',   label: 'whoami',   desc: 'Who Amrit is',      card: 'Amrit Dash, AI & Automation Engineer based in Bangalore.' },
+    { id: 'stats',    label: 'stats',    desc: 'Quick numbers',     card: '5 yrs automation · 8 projects shipped · 4 CAA clients live · 150+ bot users · AIR 1 Digit CTC VI' },
+    { id: 'stack',    label: 'stack',    desc: 'Tech & tools',      card: 'Automation: Make · Zapier · n8n · Apps Script. AI: Genkit · Vertex. Mobile: Flutter · SwiftUI.' },
+    { id: 'links',    label: 'links',    desc: 'Social & contact',  card: 'LinkedIn · GitHub · Instagram · WhatsApp · Email · About.me' },
+    { id: 'work',     label: 'work',     desc: 'Work history',      card: 'Contour Education · HighRadius · Axelerant' },
+    { id: 'comedy',   label: 'comedy',   desc: 'Stand-up life',     card: 'Observational, tech & work-life edge. Bangalore clubs.' },
+    { id: 'projects', label: 'projects', desc: 'Shipped work',      card: 'Test Made Easy · GenkiFlow IDE · Rx Workspace · Coffee Mapper · Nothing BOT Comedy' },
+    { id: 'edu',      label: 'edu',      desc: 'Education',         card: 'B.Tech CSE, KIIT University. Hack DAV.' },
+    { id: 'origin',   label: 'origin',   desc: 'How he got here',    card: 'Automated intern task lists at HighRadius. Never stopped.' },
+    { id: 'clear',    label: 'clear',    desc: 'Restart chat',      card: '' },
   ],
   providers: {
     active: 'gemini',
@@ -811,6 +843,8 @@ window.applyCosmeticsToRoot = function applyCosmeticsToRoot(cos, opts) {
   _root.style.setProperty('--glass-bg-elev', 'color-mix(in oklab, var(--bg-elev) ' + _glassMix + '%, transparent)');
   _root.style.setProperty('--glass-titlebar', 'color-mix(in oklab, var(--titlebar-solid) ' + _glassMix + '%, transparent)');
   _root.dataset.scanlines = _cos.scanlines === false ? 'off' : 'on';
+  _root.dataset.barLight = _cos.menuBarLight || 'accent';
+  _root.dataset.barDark = _cos.menuBarDark || 'dark';
   if (_cos.type && _cos.type !== 'default') _root.dataset.type = _cos.type; else delete _root.dataset.type;
   if (_cos.headingFont && _cos.headingFont !== 'match') _root.dataset.heading = _cos.headingFont; else delete _root.dataset.heading;
   if (_cos.tracking && _cos.tracking !== 'normal') _root.dataset.tracking = _cos.tracking; else delete _root.dataset.tracking;
@@ -1032,3 +1066,79 @@ window.imageBoxStyle = ({ x, y, w, h }) => ({
   position: 'absolute', maxWidth: 'none', maxHeight: 'none',
   width: 100 / w + '%', height: 100 / h + '%', left: (-x / w) * 100 + '%', top: (-y / h) * 100 + '%',
 });
+
+/* What goes behind a picture on a folder, as { box, ratio, background }: its own edges drawn out
+   to both sides, so a square or rounded picture has no empty corners or bars. A logo without
+   a background of its own gets none. */
+window.folderLook = function (img) {
+  const box = window.imageBox(img);
+  const [w, h] = [img.naturalWidth * box.w, img.naturalHeight * box.h];
+  const look = { box, ratio: w / h || 1, background: null };
+  try {
+    const n = 24;
+    const canvas = document.createElement('canvas');
+    canvas.width = n; canvas.height = n;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, box.x * img.naturalWidth, box.y * img.naturalHeight, w, h, 0, 0, n, n);
+    const { data } = ctx.getImageData(0, 0, n, n);
+    const isSolid = (x, y) => data[(y * n + x) * 4 + 3] > 240;
+    const spots = Array.from({ length: n * n }, (_, i) => [i % n, Math.floor(i / n)]);
+    if (spots.filter(([x, y]) => isSolid(x, y)).length < n * n * 0.75) return look;
+    const edges = ctx.createImageData(2, n);
+    for (const [side, column] of [[0, 0], [1, n - 1]]) {
+      const rows = spots.filter(([x, y]) => x === column && isSolid(x, y)).map(([, y]) => y);
+      if (!rows.length) return look;
+      for (let y = 0; y < n; y += 1) {
+        // A rounded corner takes the colour of the nearest row that has one.
+        const row = rows.reduce((best, one) => (Math.abs(one - y) < Math.abs(best - y) ? one : best));
+        const from = (row * n + column) * 4;
+        edges.data.set([data[from], data[from + 1], data[from + 2], 255], (y * 2 + side) * 4);
+      }
+    }
+    canvas.width = 2;
+    ctx.putImageData(edges, 0, 0);
+    // Without the outermost pixels, which are often half see-through and would show as a line.
+    look.box = { x: box.x + box.w * 0.015, y: box.y + box.h * 0.015, w: box.w * 0.97, h: box.h * 0.97 };
+    look.background = `url(${canvas.toDataURL()}) center / 100% 100%`;
+  } catch (e) { /* an image of another site that cannot be read */ }
+  return look;
+};
+
+/* The picture on the front of a folder, always whole. The parent's CSS gives it its size. */
+window.FolderPicture = function ({ src, className, alt = '' }) {
+  const [look, setLook] = React.useState(null);
+  const [isPlain, setIsPlain] = React.useState(false); // the host does not allow reading the image
+  React.useEffect(() => { setLook(null); setIsPlain(false); }, [src]);
+  const inset = look && !look.background ? '8%' : 0;
+  return (
+    <span className={className} style={{ containerType: 'size', background: (look && look.background) || undefined }}>
+      <span style={{
+        position: 'absolute', inset, margin: 'auto', overflow: 'hidden',
+        ...(look ? { aspectRatio: look.ratio, width: `min(${inset ? 84 : 100}cqw, ${(inset ? 84 : 100) * look.ratio}cqh)`, height: 'auto' } : {}),
+      }}>
+        {src && <img key={src + isPlain} src={src} alt={alt} loading="lazy" decoding="async" fetchpriority="low" crossOrigin={isPlain ? undefined : 'anonymous'}
+          style={look ? window.imageBoxStyle(look.box) : { width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+          onLoad={(e) => setLook(isPlain ? null : window.folderLook(e.currentTarget))} onError={() => setIsPlain(true)} />}
+      </span>
+    </span>
+  );
+};
+
+/* How a project window is laid out: 'side' (image beside the text) or 'stacked' (image on top).
+   `project.layout` is 'side', 'stacked' or 'auto'. Without it, the picks below count for the
+   projects that are older than the field. All others go by the image, once its `size`
+   ({ ratio, width }) is known: only a wide and large one gets the full width. Null until then. */
+window.PROJECT_LAYOUT_PICKS = {
+  // detailed screens and very wide banners
+  ...Object.fromEntries(['srted', 'spot-solutions', 'amrit-os-portfolio', 'live-house', 'money-matters', 'coffee-dashboard',
+    'test-made-easy', 'rx-workspace', 'genkiflow', 'asap-cg'].map((id) => [id, 'stacked'])),
+  // logos, posters and photos
+  ...Object.fromEntries(['split-now', 'coffee-mapper', 'desktopia', 'aircursor-plus', 'overlay-recorder', 'nbc', 'kunsquad', 'make',
+    'devfest-app', 'dev-expo', 'miss-lily', 'bookers', 'gcw'].map((id) => [id, 'side'])),
+};
+window.projectLayout = function (project, size) {
+  const wanted = project.layout || window.PROJECT_LAYOUT_PICKS[project.id];
+  if (wanted === 'side' || wanted === 'stacked') return wanted;
+  if (!size) return null;
+  return size.ratio >= 1.7 && size.width >= 900 ? 'stacked' : 'side';
+};

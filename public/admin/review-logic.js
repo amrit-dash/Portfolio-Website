@@ -6,10 +6,10 @@
   const { isSame } = typeof module !== 'undefined' && module.exports ? require('./draft-merge') : window.DRAFT_MERGE;
 
   const LABELS = {
-    title: 'title', cat: 'category', type: 'type', image: 'thumbnail', gallery: 'gallery image', desc: 'description',
-    tags: 'tags', skills: 'skills', links: 'links', roleLine: 'your role', acceptFields: 'the ticked fields',
+    title: 'title', cat: 'category', type: 'type', image: 'thumbnail', gallery: 'gallery image', desc: 'description', result: 'result',
+    tags: 'tags', skills: 'skills', links: 'links', layout: 'window layout', roleLine: 'your role', acceptFields: 'the ticked fields',
   };
-  const FIELDS = ['title', 'cat', 'type', 'image', 'gallery', 'desc', 'tags', 'skills', 'links'];
+  const FIELDS = ['title', 'cat', 'type', 'image', 'gallery', 'desc', 'result', 'tags', 'skills', 'links', 'layout'];
   const REQUIRED = ['title', 'desc', 'image'];
 
   const list = (fields) => fields.map((field) => LABELS[field] || field).join(', ');

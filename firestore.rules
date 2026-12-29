@@ -38,6 +38,7 @@ service cloud.firestore {
     match /stats/{doc}      { allow read: if isOwner(); allow write: if false; }
     match /stats_daily/{doc}{ allow read: if isOwner(); allow write: if false; }
     match /events/{doc}     { allow read: if isOwner(); allow write: if false; }
+    match /guests/{doc}     { allow read: if isOwner(); allow write: if false; }
     match /bot_questions/{doc} { allow read, write: if isOwner(); }
 
     // Rate-limit bookkeeping — server only.

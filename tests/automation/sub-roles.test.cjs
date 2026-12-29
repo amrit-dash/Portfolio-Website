@@ -6,14 +6,15 @@ const contour = () => ({
   current: true,
   role: 'Automation Engineer',
   roles: [
-    { id: 'role-1', name: 'Automation Engineer', date: 'Aug 2025 – Jul 2026' },
-    { id: 'role-2', name: 'Internal Product Developer', date: 'Aug 2026 – Present' },
+    { id: 'role-1', name: 'Automation Engineer', date: 'Aug 2025 - Jul 2026' },
+    { id: 'role-2', name: 'Internal Product Developer', date: 'Aug 2026 - Present' },
   ],
 });
 const ids = (roles) => roles.map((r) => r.id);
 
 test('reads the dates already stored', () => {
   assert.deepEqual(S.parseSubRoleDate('Aug 2026 – Present'), { startedOn: 'Aug 2026', endedOn: '', current: true });
+  assert.deepEqual(S.parseSubRoleDate('Aug 2026 - Present'), { startedOn: 'Aug 2026', endedOn: '', current: true });
   assert.deepEqual(S.parseSubRoleDate('Sep 2024 — Nov 2024'), { startedOn: 'Sep 2024', endedOn: 'Nov 2024', current: false });
   assert.deepEqual(S.parseSubRoleDate('Ongoing'), { startedOn: 'Ongoing', endedOn: '', current: false });
   assert.deepEqual(S.parseSubRoleDate('Present'), { startedOn: '', endedOn: '', current: true });
@@ -45,11 +46,11 @@ test('without a present sub-role, or in a past company, the order stays', () => 
 
 test('marking one present moves it first and ends the other', () => {
   const next = S.setPresentSubRole(contour(), 0);
-  assert.deepEqual(next.roles.map((r) => [r.id, r.date]), [['role-1', 'Aug 2025 – Present'], ['role-2', 'Aug 2026']]);
+  assert.deepEqual(next.roles.map((r) => [r.id, r.date]), [['role-1', 'Aug 2025 - Present'], ['role-2', 'Aug 2026']]);
 });
 
 test('marking none takes Present away and keeps the other dates', () => {
   const next = S.setPresentSubRole(contour(), -1);
-  assert.deepEqual(next.roles.map((r) => r.date), ['Aug 2025 – Jul 2026', 'Aug 2026']);
+  assert.deepEqual(next.roles.map((r) => r.date), ['Aug 2025 - Jul 2026', 'Aug 2026']);
   assert.equal(S.setPresentSubRole({ current: true, bullets: [] }, -1).roles, undefined);
 });

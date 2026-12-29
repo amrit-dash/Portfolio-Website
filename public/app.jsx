@@ -38,10 +38,35 @@ function logEvent(type, meta) {
     fetch(base + '/track', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, meta, referrer: (typeof document !== 'undefined' && document.referrer) || '' }),
+      body: JSON.stringify({ type, meta, guest: guest.now ? guest.now.id : undefined, referrer: (typeof document !== 'undefined' && document.referrer) || '' }),
       keepalive: true, // survive page navigation (e.g. CV download / external link)
-    }).catch(() => { });
+    }).then((res) => (type === 'view' && res.status === 200 ? res.json() : null))
+      .then((d) => { if (d && d.guest) guest.keep(d.guest); })
+      .catch(() => { });
   } catch (e) { /* never let analytics break the UX */ }
+}
+
+/* The number of this visitor. The server gives it out on the first page view, and the browser
+   keeps it with a random ID; a visitor who deletes both gets the next number. */
+const GUEST_KEY = 'amritos.guest';
+const guest = {
+  now: null,
+  listeners: new Set(),
+  keep({ id, number }) {
+    if (typeof id !== 'string' || !Number.isInteger(number)) return;
+    guest.now = { id, number };
+    try { localStorage.setItem(GUEST_KEY, JSON.stringify(guest.now)); } catch (e) { /* the number lasts for this page */ }
+    guest.listeners.forEach((fn) => fn());
+  },
+  listen(fn) { guest.listeners.add(fn); return () => guest.listeners.delete(fn); },
+};
+try {
+  const kept = JSON.parse(localStorage.getItem(GUEST_KEY));
+  if (kept && typeof kept.id === 'string' && Number.isInteger(kept.number)) guest.now = kept;
+} catch (e) { /* no number yet */ }
+function useGuestName() {
+  const now = React.useSyncExternalStore(guest.listen, () => guest.now);
+  return 'guest' + (now ? now.number : '');
 }
 
 /* Cross-origin `download` on <a> is ignored (Firebase Storage). Fetch the PDF
@@ -180,6 +205,26 @@ function Icon({ name, size = 18 }) {
           <path d="M12 19V5M5 12l7-7 7 7" />
         </svg>);
 
+    case 'link':
+      return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1" /></svg>;
+    case 'check':
+      return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
+    case 'image':
+      return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3.500 17l5-5 4 4 3-3 5 4.500M15.500 8.500h.01" /></svg>;
+    case 'out':
+      return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>;
+    case 'arrow-left':
+      return (
+        <svg {...common}>
+          <path d="M19 12H5M12 5l-7 7 7 7" />
+        </svg>);
+
+    case 'arrow-right':
+      return (
+        <svg {...common}>
+          <path d="M5 12h14M12 5l7 7-7 7" />
+        </svg>);
+
     case 'arrow-ne':
       return (
         <svg {...common}>
@@ -224,6 +269,18 @@ function Icon({ name, size = 18 }) {
           <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.876 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413" data-comment-anchor="add17625c2-path-127-11" />
         </svg>);
 
+    case 'terminal':
+      return (
+        <svg {...common}>
+          <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+          <path d="M7 9.5l3 2.5-3 2.5M12.5 14.5H17" />
+        </svg>);
+    case 'messages': // the frame of 'terminal' with a message from each side
+      return (
+        <svg {...common}>
+          <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+          <path d="M7 9.5h6M11 14.5h6" />
+        </svg>);
     case 'clear':
       return (
         <svg {...common}>
@@ -296,7 +353,7 @@ window.Icon = Icon;
 const BOOT_LINES = [
   { text: '', delay: 60 },
   { text: 'AMRIT.OS v5.0.0 (build 26.05.28)', color: 'acc', delay: 120 },
-  { text: 'Copyright (c) 2017—2026 amrit dash & co.', color: 'dim', delay: 80 },
+  { text: 'Copyright (c) 2017-2026 amrit dash & co.', color: 'dim', delay: 80 },
   { text: '', delay: 80 },
   { text: 'self-test ........... PASS', delay: 90 },
   { text: 'mem check ........... 16384k OK', delay: 90 },
@@ -309,9 +366,79 @@ const BOOT_LINES = [
   { text: '> launching desktop session ...', color: 'acc', delay: 140 }];
 
 
-function BootSequence({ onDone }) {
+/* The bot's mark in the terminal view: a robot head made of characters. It is SVG text,
+   because browsers do not go below a smallest font size. */
+const BOT_ROWS = [
+  '         ::',
+  '         &8',
+  '         ::',
+  '    +%%%%@#%%%%+',
+  '  :8%:        :%#:',
+  '  #%   :    :   %#',
+  '  @+  @@    @#  +@',
+  '  @+  +%    %%  +@',
+  '  8@            &8',
+  '   %@%++++++++%@#',
+  '     :++++++++:'];
+const BOT_WIDTH = 20; // characters
+const AsciiBot = () =>
+  <svg className="term-bot" viewBox={`0 0 ${BOT_WIDTH * 6} ${BOT_ROWS.length * 9}`} aria-hidden="true">
+    {BOT_ROWS.map((row, i) =>
+      <text key={i} y={i * 9 + 7.6} textLength={BOT_WIDTH * 6}>{row.padEnd(BOT_WIDTH).replace(/ /g, '\u00A0')}</text>)}
+  </svg>;
+
+/* The same robot as a line drawing, for the modern view. */
+const RobotIcon = ({ size = 28 }) =>
+  <svg className="robot-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="3.1" r="1.6" />
+    <path d="M12 4.7V8M7.2 8h9.6a5 5 0 0 1 5 5v3a5 5 0 0 1-5 5H7.2a5 5 0 0 1-5-5v-3a5 5 0 0 1 5-5z" />
+    <path className="robot-icon__eyes" d="M8.3 13v2.6M15.7 13v2.6" />
+  </svg>;
+
+/* Beside the bot's messages in the modern view: a prompt mark, so the robot stays the face in the header. */
+const PromptIcon = ({ size = 14 }) =>
+  <svg className="prompt-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l6 6-6 6M13 18h7" /></svg>;
+
+/* The wordmark on the splash, in the block letters of old terminals. It is drawn as shapes,
+   so that no font can pull it apart. Every character is 1 wide and 2 high. */
+const BOOT_AMRIT = [
+  ' █████╗ ███╗   ███╗██████╗ ██╗████████╗',
+  '██╔══██╗████╗ ████║██╔══██╗██║╚══██╔══╝',
+  '███████║██╔████╔██║██████╔╝██║   ██║',
+  '██╔══██║██║╚██╔╝██║██╔══██╗██║   ██║',
+  '██║  ██║██║ ╚═╝ ██║██║  ██║██║   ██║',
+  '╚═╝  ╚═╝╚═╝     ╚═╝╚═╝  ╚═╝╚═╝   ╚═╝'];
+const BOOT_OS = [
+  '    ██████╗ ███████╗',
+  '   ██╔═══██╗██╔════╝',
+  '   ██║   ██║███████╗',
+  '   ██║   ██║╚════██║',
+  '██╗╚██████╔╝███████║',
+  '╚═╝ ╚═════╝ ╚══════╝'];
+/* The double lines a character is made of. */
+const BOOT_STROKES = {
+  '═': ['M0 .8H1', 'M0 1.2H1'], '║': ['M.32 0V2', 'M.68 0V2'],
+  '╗': ['M0 .8H.68V2', 'M0 1.2H.32V2'], '╝': ['M0 1.2H.68V0', 'M0 .8H.32V0'],
+  '╔': ['M1 .8H.32V2', 'M1 1.2H.68V2'], '╚': ['M1 1.2H.32V0', 'M1 .8H.68V0'],
+};
+const bootWord = (rows) => rows.map((row, y) => ({
+  blocks: Array.from(row.matchAll(/█+/g), (run) =>
+    `M${run.index} ${y * 2 + .1}h${run[0].length}v1.8h-${run[0].length}z`).join(''),
+  lines: Array.from(row, (char, x) => ({ x, y: y * 2, d: (BOOT_STROKES[char] || []).join('') })).filter((c) => c.d),
+}));
+const BOOT_MARK = { amrit: bootWord(BOOT_AMRIT), os: bootWord(BOOT_OS) };
+const BootWord = ({ word }) => word.map(({ blocks, lines }, i) =>
+  <g key={i} className="boot__mark-row">
+    <path d={blocks} />
+    <g className="boot__mark-lines">{lines.map(({ x, y, d }) => <path key={x} transform={`translate(${x} ${y})`} d={d} />)}</g>
+  </g>);
+
+/* `anim`: how the wordmark comes to rest (cosmetics.bootAnim). `look`: the background
+   (cosmetics.bootStyle). `isShort`: only the wordmark,
+   for a visitor who has seen the whole boot before. */
+function BootSequence({ onDone, anim, look, isShort }) {
   const [visible, setVisible] = useState(0);
-  const [phase, setPhase] = useState('booting'); // booting → logo → fading
+  const [phase, setPhase] = useState(isShort ? 'logo' : 'booting'); // booting → logo → fading
   const [progress, setProgress] = useState(0);
   const doneRef = useRef(false);
   const finish = useCallback(() => {
@@ -341,8 +468,9 @@ function BootSequence({ onDone }) {
     // Visible "press any key" window. This is the single largest contributor to
     // LCP: the splash is opaque and full-bleed, so the hero underneath cannot
     // count as a contentful paint until it clears. Trimmed 1900 -> 1200; still
-    // long enough to read as a deliberate beat rather than a flicker.
-    const HOLD = 1200;
+    // long enough to read as a deliberate beat rather than a flicker. The wordmark
+    // needs 1 s to come to rest.
+    const HOLD = isShort ? 1050 : 1200;
     const t = setTimeout(() => setPhase('fading'), HOLD);
     return () => clearTimeout(t);
   }, [phase]);
@@ -355,10 +483,9 @@ function BootSequence({ onDone }) {
     return () => clearTimeout(t);
   }, [phase, finish]);
 
-  // Skip only after SYSTEM BOOT completes — early clicks/keys must not dismiss the splash.
+  // A click or a key goes on: from the boot text to the wordmark, and from there to the page.
   useEffect(() => {
-    if (phase !== 'logo' && phase !== 'fading') return;
-    const skip = () => finish();
+    const skip = () => (phase === 'booting' ? setPhase('logo') : finish());
     document.addEventListener('keydown', skip);
     document.addEventListener('click', skip);
     return () => {
@@ -380,6 +507,7 @@ function BootSequence({ onDone }) {
 
   return (
     <div
+      data-style={look}
       className={'boot ' + (phase === 'fading' ? 'boot--fading' : '')}
       onAnimationEnd={handleFadeEnd}
       aria-live="polite"
@@ -406,13 +534,10 @@ function BootSequence({ onDone }) {
 
       {(phase === 'logo' || phase === 'fading') &&
         <div className="boot__logo">
-          <pre className="boot__ascii">{`   █████╗ ███╗   ███╗██████╗ ██╗████████╗
-  ██╔══██╗████╗ ████║██╔══██╗██║╚══██╔══╝
-  ███████║██╔████╔██║██████╔╝██║   ██║
-  ██╔══██║██║╚██╔╝██║██╔══██╗██║   ██║
-  ██║  ██║██║ ╚═╝ ██║██║  ██║██║   ██║
-  ╚═╝  ╚═╝╚═╝     ╚═╝╚═╝  ╚═╝╚═╝   ╚═╝
-              .  O  S`}</pre>
+          <svg className="boot__mark" data-anim={anim} viewBox="0 0 53 11.4" role="img" aria-label="amrit.os">
+            <g className="boot__mark-amrit"><BootWord word={BOOT_MARK.amrit} /></g>
+            <g className="boot__mark-os" transform="translate(39 3) scale(.7)"><BootWord word={BOOT_MARK.os} /></g>
+          </svg>
           <div className="boot__tagline">a software engineer's portfolio</div>
           <div className="boot__hint mono">press any key or click to continue_</div>
         </div>
@@ -424,29 +549,72 @@ function BootSequence({ onDone }) {
    MENU BAR
    ===================================================== */
 
-function CvThemeTip({ theme, nonce, onDismiss }) {
-  const [fading, setFading] = useState(false);
-  const dismiss = useCallback(() => {
-    setFading(true);
-    setTimeout(onDismiss, 380);
-  }, [onDismiss]);
+/* Download CV. While the pointer is on it, a message says that the other theme has its own CV,
+   and html[data-cv-hint] makes the theme button in the menu bar stand out. */
+const CV_HINT_TOUCH_MS = 4500;
+const CV_HINT_ROOM = 84; // px the hint needs under the button (two lines on a phone); with less it opens above
+const CV_HINT_EDGE = 12;  // px it keeps from the sides of the screen; the arrow stays on the button
 
+function keepTipOnScreen(el) {
+  if (!el) return;
+  const middle = parseFloat(el.style.left), half = el.offsetWidth / 2 + CV_HINT_EDGE;
+  const place = Math.max(half, Math.min(document.documentElement.clientWidth - half, middle));
+  el.style.setProperty('--tip-shift', `${Math.round(place - middle)}px`);
+}
+function CvButton({ url, variant, fileName }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [tip, setTip] = useState(null);
+  const ref = useRef(null);
+  const timer = useRef(0);
+  const other = variant === 'dark' ? 'light' : 'dark';
+
+  const show = () => {
+    clearTimeout(timer.current);
+    const box = ref.current.getBoundingClientRect();
+    const above = window.innerHeight - box.bottom < CV_HINT_ROOM;
+    setTip({ above, left: box.left + box.width / 2, top: above ? box.top : box.bottom });
+  };
+  const hide = () => { clearTimeout(timer.current); setTip(null); };
+  const isOpen = !!tip;
   useEffect(() => {
-    if (!nonce) return undefined;
-    setFading(false);
-    const t = setTimeout(dismiss, 6500);
-    return () => clearTimeout(t);
-  }, [nonce, dismiss]);
+    if (!isOpen) return undefined;
+    const root = document.documentElement;
+    root.dataset.cvHint = '';
+    const scroller = document.querySelector('.os-root');
+    scroller && scroller.addEventListener('scroll', hide, { passive: true });
+    return () => {
+      delete root.dataset.cvHint;
+      scroller && scroller.removeEventListener('scroll', hide);
+    };
+  }, [isOpen]);
+  useEffect(() => () => clearTimeout(timer.current), []);
 
-  if (!nonce) return null;
-  const msg = theme === 'dark'
-    ? 'Switch mode to download light schema CV.'
-    : 'Switch mode to download dark schema CV.';
+  const download = async () => {
+    if (busy) return;
+    setFailed(false);
+    setBusy(true);
+    logEvent('cv:download', variant);
+    const result = await downloadCv(url, fileName);
+    setBusy(false);
+    if (!result.ok) setFailed(true);
+  };
   return (
-    <div className={'cv-theme-tip' + (fading ? ' cv-theme-tip--out' : '')} role="status">
-      <p>{msg}</p>
-      <button type="button" className="cv-theme-tip__close" onClick={dismiss} aria-label="Dismiss">×</button>
-    </div>);
+    <>
+      {/* Not `disabled` while it loads: a disabled button does not say when the pointer leaves. */}
+      <button ref={ref} type="button" className="btn btn--primary" aria-disabled={busy} aria-busy={busy}
+        aria-describedby={isOpen ? 'cv-tip' : undefined} onClick={download}
+        onPointerEnter={(e) => { if (e.pointerType === 'mouse') show(); }}
+        onPointerLeave={(e) => { if (e.pointerType === 'mouse') hide(); }}
+        onPointerUp={(e) => { if (e.pointerType !== 'mouse') { show(); timer.current = setTimeout(hide, CV_HINT_TOUCH_MS); } }}
+        onFocus={(e) => { if (e.target.matches(':focus-visible')) show(); }} onBlur={hide}>
+        {busy ? 'Downloading…' : 'Download CV'}
+      </button>
+      {failed && <span className="cv-download-err mono" role="alert">Couldn&apos;t download. Try again.</span>}
+      {tip && ReactDOM.createPortal(
+        <div ref={keepTipOnScreen} className="cv-tip" id="cv-tip" role="tooltip" data-above={tip.above || undefined}
+          style={{ left: tip.left, top: tip.top }}>Switch to {other} mode to get the {other} CV.</div>, document.body)}
+    </>);
 }
 
 function scrollHeroBotIntoView(focusInput) {
@@ -521,13 +689,13 @@ function useMaxWidth(px) {
   return match;
 }
 
-function MenuBar({ theme, onToggleTheme, active, cvThemeTipNonce, onCvThemeTipDismiss, onBotClick, botPanelOpen, onBotPanelClose, botIcon, botIconColor, botPanelInputRef }) {
+function MenuBar({ theme, onToggleTheme, active, onBotClick, botPanelOpen, onBotPanelClose, botIcon, botIconColor, botLook, botPanelInputRef }) {
   const now = useTime();
   const botBtnRef = useRef(null);
   const t = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
   const d = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   const items = [
-    { id: 'intro', label: 'intro' },
+    { id: 'intro', label: 'home' },
     { id: 'about', label: 'about' },
     { id: 'work', label: 'work' },
     { id: 'projects', label: 'projects' },
@@ -536,6 +704,10 @@ function MenuBar({ theme, onToggleTheme, active, cvThemeTipNonce, onCvThemeTipDi
   return (
     <>
     <header className="menubar" data-comment-anchor="25c503c02a-header-216-5">
+      <svg className="menubar__wave" viewBox="0 0 88 26" preserveAspectRatio="none" aria-hidden="true">
+        <path className="menubar__wave-fill" d="M0 0C20 0 18 26 38 26H88V0Z" />
+        <path className="menubar__wave-edge" d="M0 0C20 0 18 26 38 26H88" />
+      </svg>
       <div className="menubar__logo">
         <a
           href="#intro"
@@ -567,7 +739,6 @@ function MenuBar({ theme, onToggleTheme, active, cvThemeTipNonce, onCvThemeTipDi
           <span className="dot" /> amrit-bot</button>
         <span className="menubar__clock">{d}  ·  {t}</span>
         <div className="menubar__theme-wrap">
-          <CvThemeTip theme={theme} nonce={cvThemeTipNonce} onDismiss={onCvThemeTipDismiss} />
           <button className="icon-btn" onClick={onToggleTheme} title={'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode'} aria-label="Toggle theme" data-comment-anchor="ccd391eba6-button-231-9">
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />
           </button>
@@ -579,6 +750,7 @@ function MenuBar({ theme, onToggleTheme, active, cvThemeTipNonce, onCvThemeTipDi
       anchorRef={botBtnRef}
       botIcon={botIcon}
       botIconColor={botIconColor}
+      botLook={botLook}
       inputRef={botPanelInputRef}
       onClose={onBotPanelClose} />
     </>);
@@ -600,14 +772,14 @@ const QUICK_PROMPTS = (Array.isArray(BOT.commands) ? BOT.commands : [])
   .slice(0, 6)
   .map((c) => ({ id: c.id, label: c.label || c.id }));
 const BOT_INTRO = (Array.isArray(BOT.intro) ? BOT.intro : [
-  "Hey 👋 I'm amrit-bot. ask me anything.",
-  'Try /stats, /links, /work — or /help for all commands.',
+  "Hey 👋 I'm amrit-bot. Ask me anything about Amrit.",
+  'Try /stats, /links, /work or /help for all commands.',
 ]);
 const BOT_BEHAVIOR = BOT.behavior || { temperature: 0.7, maxTokens: 300, matchThreshold: 0.28 };
 
 // ─── Local Q&A matcher — fallback when no API key is set; also used as a
 // suggested-answer hint to the LLM when a key is present. ─────────────────
-const STOPWORDS = new Set(['a', 'an', 'the', 'is', 'are', 'am', 'was', 'were', 'do', 'does', 'did', 'you', 'your', 'i', 'me', 'my', 'what', 'who', 'where', 'when', 'why', 'how', 'tell', 'about', 'some', 'any', 'can', 'could', 'would', 'have', 'has', 'had', 'will', 'be', 'been', 'being', 'of', 'in', 'on', 'at', 'to', 'for', 'with', 'by', 'from', 'it', 'its', 'this', 'that', 'these', 'those', 'he', 'she', 'they', 'we', 'or', 'and', 'but', 'if', 'so', 'than', 'too', 'very', 'just', 'get', 'into']);
+const STOPWORDS = new Set(['a', 'an', 'the', 'is', 'are', 'am', 'was', 'were', 'do', 'does', 'did', 'you', 'your', 'i', 'me', 'my', 'what', 'who', 'where', 'when', 'why', 'how', 'tell', 'about', 'some', 'any', 'can', 'could', 'would', 'have', 'has', 'had', 'will', 'be', 'been', 'being', 'of', 'in', 'on', 'at', 'to', 'for', 'with', 'by', 'from', 'it', 'its', 'this', 'that', 'these', 'those', 'he', 'his', 'him', 'she', 'her', 'they', 'we', 'or', 'and', 'but', 'if', 'so', 'than', 'too', 'very', 'just', 'get', 'into']);
 function qaStem(w) { return w.replace(/(ing|tion|tions|ed|er|ly)$/, '').replace(/ies$/, 'y'); }
 function qaTokenize(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !STOPWORDS.has(w)).map(qaStem); }
 function qaJaccard(a, b) { const A = new Set(qaTokenize(a)), B = new Set(qaTokenize(b)); if (!A.size || !B.size) return 0; const inter = [...A].filter(w => B.has(w)).length; return inter / new Set([...A, ...B]).size; }
@@ -639,7 +811,7 @@ async function callBot(query, suggestion) {
       headers.Authorization = 'Bearer ' + (await window.fb.auth.currentUser.getIdToken());
     }
   } catch (e) { /* anonymous visitor — rate-limited path */ }
-  const res = await fetch(base + '/chat', { method: 'POST', headers, body: JSON.stringify({ message: query, suggestion }) });
+  const res = await fetch(base + '/chat', { method: 'POST', headers, body: JSON.stringify({ message: query, suggestion, guest: guest.now ? guest.now.id : undefined }) });
   if (res.status === 429) { const e = new Error('rate-limit'); e.rate = true; throw e; }
   const d = await res.json().catch(() => null);
   if (!d || d.fallback || !d.text) throw new Error('fallback');
@@ -649,7 +821,7 @@ async function callBot(query, suggestion) {
 function BotMsg({ children, typing }) {
   return (
     <div className="bot-msg">
-      <span className="bot-msg__avatar"><Icon name="bots" size={12} /></span>
+      <span className="bot-msg__avatar"><PromptIcon size={14} /></span>
       <div className="bot-msg__bubble">
         {typing ?
           <span className="bot-typing"><span /><span /><span /></span> :
@@ -670,51 +842,51 @@ function UserMsg({ children }) {
 function EduCard() {
   return (
     <div className="bot-card">
-      <div className="bot-card__row"><b>B.Tech CSE</b> &mdash; KIIT University, Bhubaneswar</div>
-      <div className="bot-card__row"><b>Class 11&ndash;12</b> &mdash; DAV Pokhariput, BBSR</div>
-      <div className="bot-card__row"><b>School</b> &mdash; St. Joseph's High School, BBSR</div>
-      <div className="bot-card__row"><b>Hack DAV</b> &mdash; co-organised India's first high-school hackathon</div>
+      <div className="bot-card__row"><b>B.Tech CSE</b>: KIIT University, Bhubaneswar</div>
+      <div className="bot-card__row"><b>Class 11-12</b>: DAV Pokhariput, BBSR</div>
+      <div className="bot-card__row"><b>School</b>: St. Joseph's High School, BBSR</div>
+      <div className="bot-card__row"><b>Hack DAV</b>: Co-organised India's first high-school hackathon</div>
     </div>);
 }
 
 function OriginCard() {
   return (
     <div className="bot-card">
-      <div className="bot-card__row">always been into tech &mdash; tinkering through school, built websites early on</div>
-      <div className="bot-card__row"><b>spark:</b> managing interns at HighRadius, wrote Apps Script to auto-generate their daily task lists</div>
-      <div className="bot-card__row">that one script became a company-wide toolkit. never stopped automating after that.</div>
+      <div className="bot-card__row">Always been into tech. Tinkered through school and built websites early on.</div>
+      <div className="bot-card__row"><b>Spark:</b> managing interns at HighRadius. He wrote Apps Script to auto-generate their daily task lists.</div>
+      <div className="bot-card__row">That one script became a company-wide toolkit, and he never stopped automating after that.</div>
     </div>);
 }
 
 function ComedyCard() {
   return (
     <div className="bot-card">
-      <div className="bot-card__row"><b>Style</b> &mdash; observational, tech &amp; work-life edge</div>
-      <div className="bot-card__row"><b>Currently</b> &mdash; Underground Comedy Club &middot; Big Pitcher &middot; Bloom (Bangalore)</div>
-      <div className="bot-card__row"><b>Cities</b> &mdash; BBSR &rarr; Guwahati &rarr; Zoom &rarr; Delhi &rarr; Lucknow &rarr; Bangalore + Chandigarh, Kolkata, Kochi, Chennai</div>
-      <div className="bot-card__row"><b>Opened for</b> &mdash; Harsh Gujral &middot; Devesh Dikshit &middot; Vipul Goyal &middot; Manik Mahna &amp; more</div>
+      <div className="bot-card__row"><b>Style</b>: Observational, tech &amp; work-life edge</div>
+      <div className="bot-card__row"><b>Currently</b>: Underground Comedy Club &middot; Big Pitcher &middot; Bloom (Bangalore)</div>
+      <div className="bot-card__row"><b>Cities</b>: BBSR &rarr; Guwahati &rarr; Zoom &rarr; Delhi &rarr; Lucknow &rarr; Bangalore + Chandigarh, Kolkata, Kochi, Chennai</div>
+      <div className="bot-card__row"><b>Opened for</b>: Harsh Gujral &middot; Devesh Dikshit &middot; Vipul Goyal &middot; Manik Mahna &amp; more</div>
     </div>);
 }
 
 function ProjectsCard() {
   return (
     <div className="bot-card">
-      <div className="bot-card__row"><b>Test Made Easy</b> — AI question extractor &amp; LaTeX formatter for teachers</div>
-      <div className="bot-card__row"><b>GenkiFlow IDE</b> — web IDE with Google Genkit AI baked in</div>
-      <div className="bot-card__row"><b>Rx Workspace</b> — SaaS prescription generator for doctors</div>
-      <div className="bot-card__row"><b>Overlay Recorder</b> — SwiftUI iOS screen recorder with PiP camera</div>
-      <div className="bot-card__row"><b>Nothing BOT Comedy</b> — WhatsApp spot-booking bot, 150+ users</div>
-      <div className="bot-card__row"><b>Coffee Mapper</b> — Flutter field-agent app, live on Play Store</div>
+      <div className="bot-card__row"><b>Test Made Easy</b>: AI question extractor &amp; LaTeX formatter for teachers</div>
+      <div className="bot-card__row"><b>GenkiFlow IDE</b>: Web IDE with Google Genkit AI baked in</div>
+      <div className="bot-card__row"><b>Rx Workspace</b>: SaaS prescription generator for doctors</div>
+      <div className="bot-card__row"><b>Overlay Recorder</b>: SwiftUI iOS screen recorder with PiP camera</div>
+      <div className="bot-card__row"><b>Nothing BOT Comedy</b>: WhatsApp spot-booking bot, 150+ users</div>
+      <div className="bot-card__row"><b>Coffee Mapper</b>: Flutter field-agent app, live on Play Store</div>
     </div>);
 }
 
 function StackCard() {
   return (
     <div className="bot-card">
-      <div className="bot-card__row"><b>Automation</b> — Make · Zapier · n8n · Apps Script</div>
-      <div className="bot-card__row"><b>AI / RAG</b> — Genkit · Vertex AI · LLMs · Firebase</div>
-      <div className="bot-card__row"><b>Mobile</b> — Flutter · SwiftUI · Android · iOS</div>
-      <div className="bot-card__row"><b>Web / Bots</b> — React · Next.js · Twilio · Shopify Liquid</div>
+      <div className="bot-card__row"><b>Automation</b>: Make · Zapier · n8n · Apps Script</div>
+      <div className="bot-card__row"><b>AI / RAG</b>: Genkit · Vertex AI · LLMs · Firebase</div>
+      <div className="bot-card__row"><b>Mobile</b>: Flutter · SwiftUI · Android · iOS</div>
+      <div className="bot-card__row"><b>Web / Bots</b>: React · Next.js · Twilio · Shopify Liquid</div>
     </div>);
 
 }
@@ -757,7 +929,7 @@ function WorkCard() {
     <div className="bot-card">
       <div className="bot-card__row">
         <b>Contour Education</b><br />
-        Automation Engineer · Aug 2025 → now
+        Internal Product Developer · Aug 2025 to now
       </div>
       <div className="bot-card__row">
         <b>HighRadius</b><br />
@@ -773,6 +945,28 @@ function WorkCard() {
 
 const BotSessionCtx = React.createContext(null);
 
+/* The chat goes on by itself only while somebody can see it and nothing is being written. */
+const botStage = { inView: new Set(), finishWriting: null };
+const canBotGoOn = () => !document.hidden && botStage.inView.size > 0 && !botStage.finishWriting
+  && document.documentElement.dataset.boot !== 'active';
+
+/* Runs each step after its wait. Time during which the chat may not go on does not count,
+   so nothing piles up while the page is in the background. */
+function runBotSteps(steps) {
+  const left = steps.slice();
+  let waited = 0;
+  const timer = setInterval(() => {
+    if (!canBotGoOn()) return;
+    waited += 100;
+    if (waited < left[0].wait) return;
+    waited = 0;
+    const step = left.shift();
+    if (!left.length) clearInterval(timer);
+    step.run();
+  }, 100);
+  return () => clearInterval(timer);
+}
+
 function BotSessionProvider({ children }) {
   const MAX_MSG = 10;
   const trim = (msgs) => msgs.length > MAX_MSG ? msgs.slice(msgs.length - MAX_MSG) : msgs;
@@ -784,35 +978,34 @@ function BotSessionProvider({ children }) {
 
   useEffect(() => {
     if (phase !== 'intro') return;
-    const intro = BOT_INTRO.map((text, i) => ({ type: 'bot', text, delay: i === 0 ? 600 : 600 }));
-    let t = 0;
-    const timers = intro.map((m, i) => {
-      t += m.delay;
-      return setTimeout(() => {
-        setThread((prev) => [...prev, { from: 'bot', body: m.text }]);
-        if (i === intro.length - 1) setPhase('scripted');
-      }, t);
-    });
-    return () => timers.forEach(clearTimeout);
+    if (!BOT_INTRO.length) { setPhase('scripted'); return; }
+    return runBotSteps(BOT_INTRO.map((text, i) => ({
+      wait: 500,
+      run: () => {
+        setThread((prev) => [...prev, { from: 'bot', body: text }]);
+        if (i === BOT_INTRO.length - 1) setPhase('scripted');
+      },
+    })));
   }, [phase]);
 
   useEffect(() => {
-    if (phase !== 'scripted') return;
+    if (phase !== 'scripted' || !BOT_SCRIPT.length) return;
     const item = BOT_SCRIPT[scriptIdx % BOT_SCRIPT.length];
-    const delay = scriptIdx === 0 ? 7500 : 10000;
     const pick = (v) => Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v;
     const q = pick(item.qs || item.q);
     const a = pick(item.as || item.a);
-    const t1 = setTimeout(() => {
-      setThread((prev) => trim([...prev, { from: 'user', body: q }]));
-    }, delay);
-    const t2 = setTimeout(() => setThinking(true), delay + 900);
-    const t3 = setTimeout(() => {
-      setThinking(false);
-      setThread((prev) => trim([...prev, { from: 'bot', body: a }]));
-      setScriptIdx((i) => i + 1);
-    }, delay + 2400);
-    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+    return runBotSteps([
+      { wait: 6000, run: () => setThread((prev) => trim([...prev, { from: 'user', body: q }])) },
+      { wait: 900, run: () => setThinking(true) },
+      {
+        wait: 1500,
+        run: () => {
+          setThinking(false);
+          setThread((prev) => trim([...prev, { from: 'bot', body: a }]));
+          setScriptIdx((i) => i + 1);
+        },
+      },
+    ]);
   }, [phase, scriptIdx]);
 
   const runCommand = useCallback((cmd) => {
@@ -825,7 +1018,7 @@ function BotSessionProvider({ children }) {
       let body;
       switch (cmd) {
         case 'whoami':
-          body = <>Amrit Dash — AI &amp; Automation Engineer based in Bangalore. Specializing in process automation + RAG / agentic AI workflows.</>;
+          body = <>Amrit Dash is an AI &amp; Automation Engineer based in Bangalore. He works on process automation and RAG / agentic AI workflows.</>;
           break;
         case 'stats': body = <StatsCard />; break;
         case 'links': body = <LinksCard />; break;
@@ -849,7 +1042,7 @@ function BotSessionProvider({ children }) {
           setPhase('intro');
           setScriptIdx(0);
           return;
-        default: body = <em>command not found: /{cmd}</em>;
+        default: body = <em>Command not found: /{cmd}</em>;
       }
       setThread((prev) => [...prev, { from: 'bot', body }]);
     }, 480);
@@ -875,8 +1068,8 @@ function BotSessionProvider({ children }) {
     } catch (e) {
       setThinking(false);
       const fallback = e && e.rate
-        ? "you've sent a lot of messages — give it a few minutes and try again."
-        : (matched || "i'm offline right now — try /stats, /links, /work or /comedy.");
+        ? "You've sent a lot of messages. Give it a few minutes and try again."
+        : (matched || "I'm offline right now. Try /stats, /links, /work or /comedy.");
       setThread((prev) => [...prev, { from: 'bot', body: fallback }]);
     }
   }, [input, runCommand]);
@@ -895,7 +1088,170 @@ function useBotSession() {
   return React.useContext(BotSessionCtx);
 }
 
-function AmritBotConsole({ botIcon, botIconColor, inputRef, className }) {
+/* A message keeps its key when older ones leave the list. */
+const msgKeys = new WeakMap();
+let lastMsgKey = 0;
+function keyOfMsg(m) {
+  if (!msgKeys.has(m)) msgKeys.set(m, ++lastMsgKey);
+  return msgKeys.get(m);
+}
+
+/* Writes its content out behind a moving block, once per message. What is not reached yet is
+   hidden, so this works for plain text, formatted text and cards alike. */
+const writtenMsgs = new WeakSet();
+function WriteOut({ msg, onStep, children }) {
+  const ref = useRef(null);
+  React.useLayoutEffect(() => {
+    const box = ref.current;
+    if (writtenMsgs.has(msg) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+    writtenMsgs.add(msg);
+    // One answer is written at a time: a new one completes the one before.
+    if (botStage.finishWriting) botStage.finishWriting();
+    const steps = [];
+    let total = 0;
+    (function collect(parent) {
+      for (const node of parent.childNodes) {
+        if (node.nodeType === 3) {
+          const chars = Array.from(node.data);
+          steps.push({ node, chars, from: total });
+          total += chars.length;
+        } else if (node.nodeType === 1) {
+          steps.push({ node, from: total });
+          if (node.namespaceURI === 'http://www.w3.org/1999/xhtml') collect(node);
+        }
+      }
+    })(box);
+    const isText = (step) => !!step.chars;
+    steps.forEach((step) => { if (isText(step)) step.node.data = ''; else step.node.setAttribute('data-unwritten', ''); });
+    // The same pace for every answer; only a very long one goes a little faster.
+    const speed = Math.min(110, Math.max(65, total / 7)) / 1000;
+    let at = 0;
+    let frame = 0;
+    let last = 0;
+    let written = 0;
+    let writing = null;
+    const mark = (el) => {
+      if (writing === el) return;
+      if (writing) writing.removeAttribute('data-writing');
+      if (el) el.setAttribute('data-writing', '');
+      writing = el;
+    };
+    const show = (count) => {
+      while (at < steps.length && steps[at].from <= count) {
+        const step = steps[at];
+        if (isText(step)) {
+          const chars = Math.min(step.chars.length, count - step.from);
+          step.node.data = step.chars.slice(0, chars).join('');
+          mark(step.node.parentElement);
+          if (chars < step.chars.length) return;
+        } else step.node.removeAttribute('data-unwritten');
+        at += 1;
+      }
+    };
+    const finish = () => {
+      cancelAnimationFrame(frame);
+      show(Infinity);
+      mark(null);
+      if (botStage.finishWriting === finish) botStage.finishWriting = null;
+    };
+    const tick = (now) => {
+      // A hidden page draws no frames. The time away counts as one frame, so writing goes on
+      // where it was instead of catching up.
+      if (last) written += Math.min(now - last, 50) * speed;
+      last = now;
+      show(Math.floor(written));
+      if (onStep) onStep();
+      if (at >= steps.length) { finish(); return; }
+      frame = requestAnimationFrame(tick);
+    };
+    botStage.finishWriting = finish;
+    show(0);
+    frame = requestAnimationFrame(tick);
+    return finish;
+  }, [msg]);
+  return <div className="term-out" ref={ref}>{children}</div>;
+}
+
+/* The text field with an underscore for a cursor, drawn under the place where typing goes on. */
+function TerminalInput({ inputRef, value, onChange, ...rest }) {
+  const own = useRef(null);
+  const ref = inputRef || own;
+  const [caret, setCaret] = useState({ at: 0, left: 0 });
+  const sync = () => {
+    const el = ref.current;
+    if (!el) return;
+    const next = { at: el.selectionStart === el.selectionEnd ? el.selectionEnd : -1, left: el.scrollLeft };
+    setCaret((now) => (now.at === next.at && now.left === next.left ? now : next));
+  };
+  React.useLayoutEffect(sync, [value]);
+  useEffect(() => {
+    document.addEventListener('selectionchange', sync);
+    return () => document.removeEventListener('selectionchange', sync);
+  }, []);
+  return (
+    <span className="term-input">
+      <input ref={ref} type="text" value={value} onChange={onChange} onSelect={sync} onScroll={sync} onFocus={sync} {...rest} />
+      {caret.at >= 0 &&
+        <span className="term-input__line" aria-hidden="true">
+          {/* Starts again with every key, so the cursor stays solid while typing. */}
+          <span style={{ transform: `translateX(${-caret.left}px)` }}>{value.slice(0, caret.at)}<i key={caret.at} /></span>
+        </span>
+      }
+    </span>
+  );
+}
+
+/* Both sides write their name in the same way. */
+function TerminalName({ isBot }) {
+  const guestName = useGuestName();
+  return <span className="term-msg__who">$ {isBot ? 'amrit-bot' : guestName}@amrit.os &gt;</span>;
+}
+
+function TerminalMsg({ msg, onStep }) {
+  const isBot = msg.from === 'bot';
+  const body = typeof msg.body === 'string' && isBot ? renderMd(msg.body) : msg.body;
+  return (
+    <div className="term-msg" data-from={msg.from}>
+      <TerminalName isBot={isBot} />
+      {isBot ? <WriteOut msg={msg} onStep={onStep}>{body}</WriteOut> : <div className="term-out">{body}</div>}
+    </div>
+  );
+}
+
+/* The look of the chat a visitor picked with the button in its header. It holds for every open
+   chat and for the next visit. Without a pick it is the owner's setting, and in the admin
+   preview a pick ends as soon as that setting changes. */
+const IS_ADMIN_PREVIEW = (() => { try { return new URLSearchParams(location.search).has('adminpreview'); } catch (e) { return false; } })();
+const botLookPick = {
+  key: 'amritos.botLook',
+  value: null,
+  listeners: new Set(),
+  set(value) { this.value = value; this.listeners.forEach((listener) => listener(value)); },
+};
+if (!IS_ADMIN_PREVIEW) {
+  try { botLookPick.value = localStorage.getItem(botLookPick.key); } catch (e) { /* storage off */ }
+}
+function useBotLook(ownerLook) {
+  const [picked, setPicked] = useState(botLookPick.value);
+  useEffect(() => {
+    botLookPick.listeners.add(setPicked);
+    setPicked(botLookPick.value);
+    return () => { botLookPick.listeners.delete(setPicked); };
+  }, []);
+  const shown = useRef(ownerLook);
+  useEffect(() => {
+    if (shown.current === ownerLook) return;
+    shown.current = ownerLook;
+    if (IS_ADMIN_PREVIEW) botLookPick.set(null);
+  }, [ownerLook]);
+  const pick = (value) => {
+    if (!IS_ADMIN_PREVIEW) { try { localStorage.setItem(botLookPick.key, value); } catch (e) { /* storage off */ } }
+    botLookPick.set(value);
+  };
+  return [(picked || ownerLook) === 'modern' ? 'modern' : 'terminal', pick];
+}
+
+function AmritBotConsole({ botIcon, botIconColor, botLook, inputRef, className }) {
   const session = useBotSession();
   const bodyRef = useRef(null);
   const thread = session ? session.thread : [];
@@ -911,28 +1267,62 @@ function AmritBotConsole({ botIcon, botIconColor, inputRef, className }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [thread, thinking]);
 
+  const hasSession = !!session;
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return undefined;
+    const watch = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) botStage.inView.add(el); else botStage.inView.delete(el);
+    });
+    watch.observe(el);
+    return () => { watch.disconnect(); botStage.inView.delete(el); };
+  }, [hasSession]);
+
+  const [look, pickLook] = useBotLook(botLook);
+  const isTerminal = look === 'terminal';
+  const otherLook = isTerminal ? 'modern' : 'terminal';
+  const switchLook = () => {
+    // What is on screen already is not written out again.
+    thread.forEach((m) => writtenMsgs.add(m));
+    pickLook(otherLook);
+  };
+  useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'instant' }); }, [look]);
+  const follow = () => { const el = bodyRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }); };
+
   if (!session) return null;
 
   return (
-    <div className={'console' + (className ? ' ' + className : '')} data-comment-anchor="107d543fe3-div-108-5">
+    <div data-look={isTerminal ? 'terminal' : 'modern'} className={'console' + (className ? ' ' + className : '')} data-comment-anchor="107d543fe3-div-108-5">
       <div className="console__head">
-        <span className="console__avatar"><BotAvatarIcon icon={botIcon} size={24} iconColor={botIconColor} /></span>
+        <span className="console__avatar">
+          {isTerminal ?
+            <AsciiBot /> :
+            <BotAvatarIcon icon={botIcon} size={28} iconColor={botIconColor} />}
+        </span>
         <div>
           <div className="console__name">amrit-bot</div>
           <div className="console__sub"><span className="console__dot" /> online · agent v1.0</div>
         </div>
-        <button className="console__clear" onClick={() => setThread([])} title="Clear chat" aria-label="Clear chat">
-          <Icon name="clear" size={14} />
-        </button>
+        <div className="console__tools">
+          <button type="button" className="console__tool" onClick={switchLook} title={`Switch to ${otherLook} view`} aria-label={`Switch to ${otherLook} view`}>
+            <Icon name={isTerminal ? 'messages' : 'terminal'} size={16} />
+          </button>
+          <button type="button" className="console__tool" onClick={() => setThread([])} title="Clear chat" aria-label="Clear chat">
+            <Icon name="clear" size={14} />
+          </button>
+        </div>
       </div>
 
       <div className="console__body" ref={bodyRef} data-comment-anchor="9ae4af3e04-div-552-7">
         {thread.map((m, i) =>
+          isTerminal ? <TerminalMsg key={keyOfMsg(m)} msg={m} onStep={follow} /> :
           m.from === 'bot' ?
             <BotMsg key={i}>{typeof m.body === 'string' ? renderMd(m.body) : m.body}</BotMsg> :
             <UserMsg key={i}>{m.body}</UserMsg>
         )}
-        {thinking && <BotMsg typing />}
+        {thinking && (isTerminal
+          ? <div className="term-msg" data-from="bot"><TerminalName isBot /><span className="term-block" role="img" aria-label="Thinking" /></div>
+          : <BotMsg typing />)}
       </div>
 
       <div className="console__chips" data-comment-anchor="e4fa8aa953-div-515-7">
@@ -949,13 +1339,16 @@ function AmritBotConsole({ botIcon, botIconColor, inputRef, className }) {
       <form
         className="console__input"
         onSubmit={(e) => { e.preventDefault(); sendInput(); }}>
-        <span className="console__prompt">›</span>
-        <input
-          ref={inputRef}
-          type="text"
-          placeholder="ask amrit-bot anything..."
-          value={input}
-          onChange={(e) => setInput(e.target.value)} />
+        <span className="console__prompt">{isTerminal ? '$' : '›'}</span>
+        {isTerminal
+          ? <TerminalInput inputRef={inputRef} placeholder="ask amrit-bot anything..." aria-label="Message to amrit-bot"
+              autoComplete="off" autoCapitalize="none" spellCheck={false} value={input} onChange={(e) => setInput(e.target.value)} />
+          : <input
+              ref={inputRef}
+              type="text"
+              placeholder="ask amrit-bot anything..."
+              value={input}
+              onChange={(e) => setInput(e.target.value)} />}
         <button type="submit" className="console__send" aria-label="Send">
           <Icon name="send" size={14} />
         </button>
@@ -963,7 +1356,7 @@ function AmritBotConsole({ botIcon, botIconColor, inputRef, className }) {
     </div>);
 }
 
-function BotPanel({ open, anchorRef, botIcon, botIconColor, onClose, inputRef }) {
+function BotPanel({ open, anchorRef, botIcon, botIconColor, botLook, onClose, inputRef }) {
   const [pos, setPos] = useState(null);
   const popoutRef = useRef(null);
 
@@ -1023,7 +1416,7 @@ function BotPanel({ open, anchorRef, botIcon, botIconColor, onClose, inputRef })
       role="dialog"
       aria-label="amrit-bot chat"
       style={{ top: pos.top }}>
-      <AmritBotConsole botIcon={botIcon} botIconColor={botIconColor} inputRef={inputRef} className="console--panel" />
+      <AmritBotConsole botIcon={botIcon} botIconColor={botIconColor} botLook={botLook} inputRef={inputRef} className="console--panel" />
     </div>);
 }
 
@@ -1031,7 +1424,7 @@ function BotPanel({ open, anchorRef, botIcon, botIconColor, onClose, inputRef })
    HERO
    ===================================================== */
 
-function Hero({ botIcon, botIconColor }) {
+function Hero({ botIcon, botIconColor, botLook }) {
   const h = useSiteContent().hero || {};
   const ctas = Array.isArray(h.ctas) ? h.ctas : [];
   return (
@@ -1055,17 +1448,166 @@ function Hero({ botIcon, botIconColor }) {
         </div>
       </div>
       <div className="hero__bot" data-reveal data-reveal-type="scale" data-reveal-delay="2">
-        <AmritBotConsole botIcon={botIcon} botIconColor={botIconColor} />
+        <AmritBotConsole botIcon={botIcon} botIconColor={botIconColor} botLook={botLook} />
       </div>
     </section>);
 
 }
 
 /* =====================================================
+   PHOTO REEL — the photos of the About window. No buttons: it moves on by itself, and a
+   swipe, a sideways scroll, a mouse drag or the arrow keys move it by hand. A copy of the
+   last photo sits before the first and one of the first after the last, so that it runs in
+   a circle; on a copy it jumps to the real one, which looks the same.
+   ===================================================== */
+const REEL_WAIT = 5000;
+const REEL_GLIDE = 720;
+function PhotoReel({ photos, onIndex }) {
+  const count = photos.length;
+  const trackRef = useRef(null);
+  const [isSeen, setIsSeen] = useState(false);
+  const latest = useRef(onIndex);
+  latest.current = onIndex;
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return undefined;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let slot = 1; // place in the row; 0 and count + 1 are the copies
+    let frame = 0, rest = 0, next = 0;
+    let drag = null, isTouched = false, isHovered = false, isInView = false;
+    const width = () => track.clientWidth;
+    const real = (n) => ((n - 1 + count) % count) + 1;
+    const report = () => latest.current(real(slot) - 1);
+    const jump = (n) => { slot = n; track.scrollLeft = n * width(); };
+    const plan = () => {
+      clearTimeout(next);
+      if (!isInView || isTouched || isHovered || drag || still.matches || document.hidden || track.matches(':focus-visible')) return;
+      next = setTimeout(() => glide(slot + 1), REEL_WAIT);
+    };
+    const stop = () => { cancelAnimationFrame(frame); frame = 0; };
+    const settle = () => {
+      jump(real(slot));
+      track.style.scrollSnapType = '';
+      report();
+      plan();
+    };
+    const glide = (n) => {
+      stop();
+      clearTimeout(next);
+      slot = Math.max(0, Math.min(count + 1, n));
+      report();
+      if (still.matches) { settle(); return; }
+      const from = track.scrollLeft, way = slot * width() - from, begin = performance.now();
+      track.style.scrollSnapType = 'none';
+      const step = (now) => {
+        const t = Math.min(1, Math.max(0, (now - begin) / REEL_GLIDE));
+        track.scrollLeft = from + way * (1 - Math.pow(1 - t, 4));
+        if (t < 1) { frame = requestAnimationFrame(step); return; }
+        frame = 0;
+        settle();
+      };
+      frame = requestAnimationFrame(step);
+    };
+
+    // Swipes and sideways scrolling are the browser's own; this follows them.
+    const onScroll = () => {
+      if (frame || drag) return;
+      clearTimeout(next);
+      const at = Math.round(track.scrollLeft / (width() || 1));
+      if (at !== slot) { slot = at; report(); }
+      clearTimeout(rest);
+      rest = setTimeout(() => { if (!isTouched && !drag && !frame) settle(); }, 140);
+    };
+    const onTouchStart = () => { isTouched = true; stop(); track.style.scrollSnapType = ''; clearTimeout(next); };
+    const onTouchEnd = () => { isTouched = false; onScroll(); };
+
+    const onDown = (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      stop();
+      clearTimeout(next);
+      clearTimeout(rest);
+      drag = { id: e.pointerId, x: e.clientX, from: track.scrollLeft, slot, last: e.clientX, time: e.timeStamp, speed: 0 };
+      track.setPointerCapture(e.pointerId);
+      track.style.scrollSnapType = 'none';
+      track.dataset.dragging = 'true';
+    };
+    const onMove = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const passed = Math.max(1, e.timeStamp - drag.time);
+      drag.speed = (e.clientX - drag.last) / passed;
+      drag.last = e.clientX;
+      drag.time = e.timeStamp;
+      track.scrollLeft = drag.from - (e.clientX - drag.x);
+    };
+    const onUp = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const { x, last, speed, slot: from } = drag;
+      drag = null;
+      delete track.dataset.dragging;
+      const moved = last - x;
+      const isFar = Math.abs(moved) > width() * .18 || (Math.abs(speed) > .4 && Math.abs(moved) > 12);
+      glide(isFar ? from - Math.sign(moved) : from);
+    };
+    const onKey = (e) => {
+      const way = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!way || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      if (frame) { stop(); jump(real(slot)); }
+      glide(slot + way);
+    };
+    const onEnter = (e) => { if (e.pointerType === 'mouse') { isHovered = true; clearTimeout(next); } };
+    const onLeave = () => { isHovered = false; plan(); };
+
+    const watch = window.IntersectionObserver && new IntersectionObserver(([entry]) => {
+      isInView = entry.isIntersecting;
+      if (isInView) setIsSeen(true);
+      plan();
+    }, { threshold: .4 });
+    if (watch) watch.observe(track); else setIsSeen(true);
+    // The first call sets the starting place, later ones keep it when the width changes.
+    const size = window.ResizeObserver && new ResizeObserver(() => { if (!drag) { stop(); jump(real(slot)); } });
+    if (size) size.observe(track); else jump(1);
+    const on = [['scroll', onScroll], ['touchstart', onTouchStart], ['touchend', onTouchEnd], ['touchcancel', onTouchEnd],
+      ['pointerdown', onDown], ['pointermove', onMove], ['pointerup', onUp], ['pointercancel', onUp],
+      ['pointerenter', onEnter], ['pointerleave', onLeave], ['keydown', onKey], ['focus', plan], ['blur', plan]];
+    on.forEach(([name, run]) => track.addEventListener(name, run, { passive: name !== 'keydown' }));
+    document.addEventListener('visibilitychange', plan);
+    latest.current(0);
+    return () => {
+      stop();
+      clearTimeout(rest);
+      clearTimeout(next);
+      if (watch) watch.disconnect();
+      if (size) size.disconnect();
+      on.forEach(([name, run]) => track.removeEventListener(name, run));
+      document.removeEventListener('visibilitychange', plan);
+    };
+  }, [count]);
+
+  const row = [photos[count - 1], ...photos, photos[0]];
+  return (
+    <div className="about-reel" ref={trackRef} tabIndex={0} role="group" aria-roledescription="carousel"
+      aria-label={`${count} photos of Amrit Dash. Swipe, drag or use the arrow keys.`}>
+      {row.map((photo, i) => {
+        const isCopy = i === 0 || i === count + 1;
+        // The other photos load once the window is in view.
+        return (
+          <div className="about-reel__slide" key={i} aria-hidden={isCopy || undefined}>
+            {(i === 1 || isSeen) &&
+              <img src={photo.src} alt={isCopy ? '' : `Amrit Dash, photo ${i} of ${count}`} draggable={false}
+                loading={i === 1 ? 'lazy' : undefined} decoding="async" fetchpriority="low" />}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* =====================================================
    ABOUT WINDOW
    ===================================================== */
 
-function AboutWindow({ cvUrl, cvVariant, cvFileName, onCvDownloaded }) {
+function AboutWindow({ cvUrl, cvVariant, cvFileName }) {
   const a = useSiteContent().about || {};
   const meta = Array.isArray(a.meta) ? a.meta : [];
   const impact = Array.isArray(a.impact) ? a.impact : [];
@@ -1074,29 +1616,16 @@ function AboutWindow({ cvUrl, cvVariant, cvFileName, onCvDownloaded }) {
     || (window.PORTFOLIO_DEFAULTS && window.PORTFOLIO_DEFAULTS.about && window.PORTFOLIO_DEFAULTS.about.photoStamp)
     || ''
   ).trim();
-  const [cvBusy, setCvBusy] = useState(false);
-  const [cvErr, setCvErr] = useState(false);
-  const onCvClick = async (e) => {
-    e.preventDefault();
-    if (cvBusy) return;
-    setCvErr(false);
-    setCvBusy(true);
-    logEvent('cv:download', cvVariant);
-    const result = await downloadCv(cvUrl, cvFileName);
-    setCvBusy(false);
-    if (result.ok) {
-      if (onCvDownloaded) onCvDownloaded();
-    } else {
-      setCvErr(true);
-    }
-  };
+  const photos = window.SHARED_SCHEMA.aboutPhotos({ ...a, photoStamp });
+  const [photoAt, setPhotoAt] = useState(0);
+  const stamp = (photos[photoAt] || photos[0] || { stamp: photoStamp }).stamp;
   return (
     <section id="about" className="section">
       <div className="section__label" data-reveal data-reveal-type="left">/ABOUT.ME</div>
       <div className="window" data-reveal data-reveal-type="window">
         <div className="window__titlebar">
           <div className="window__lights"><span /><span /><span /></div>
-          <div className="window__title">~/about/amrit.dash — readme.md</div>
+          <div className="window__title">~/about/amrit.dash - readme.md</div>
           <div className="window__meta">88×42</div>
         </div>
         <div className="window__body">
@@ -1107,7 +1636,7 @@ function AboutWindow({ cvUrl, cvVariant, cvFileName, onCvDownloaded }) {
                   <div className="about-stamp-header">
                     <span className="about-stamp-label">
                       <span className="about-stamp-label__bracket" aria-hidden="true">[</span>
-                      {photoStamp}
+                      {stamp}
                       <span className="about-stamp-label__bracket" aria-hidden="true">]</span>
                     </span>
                     <span className="about-stamp-rule" aria-hidden="true" />
@@ -1117,8 +1646,10 @@ function AboutWindow({ cvUrl, cvVariant, cvFileName, onCvDownloaded }) {
                   {/* Below the fold on every viewport — the LCP element is the hero
                       role line, not this. Eager-loading it put ~1 MB on the critical
                       path. .about-photo pins aspect-ratio 4/5 so lazy costs no CLS. */}
-                  <img src={a.photo || 'assets/about-photo.jpg'} alt="Amrit Dash"
-                    loading="lazy" decoding="async" fetchpriority="low" />
+                  {photos.length > 1
+                    ? <PhotoReel photos={photos} onIndex={setPhotoAt} />
+                    : <img src={photos.length ? photos[0].src : 'assets/about-photo.jpg'} alt="Amrit Dash"
+                        loading="lazy" decoding="async" fetchpriority="low" />}
                 </div>
               </div>
               <div className="about-meta" data-reveal data-reveal-delay="1">
@@ -1129,13 +1660,10 @@ function AboutWindow({ cvUrl, cvVariant, cvFileName, onCvDownloaded }) {
               <h2 data-reveal data-reveal-type="up" dangerouslySetInnerHTML={rt(a.heading)} />
               <p data-reveal data-reveal-type="up" data-reveal-delay="1" dangerouslySetInnerHTML={rt(a.intro)} />
               <ul className="about-impact" data-reveal data-reveal-type="up" data-reveal-delay="2">
-                {impact.map((m, i) => <li key={i}><b>{m.label}</b> &mdash; <span dangerouslySetInnerHTML={rt(m.html)} /></li>)}
+                {impact.map((m, i) => <li key={i}><b>{m.label}</b> <span dangerouslySetInnerHTML={rt(m.html)} /></li>)}
               </ul>
               <div className="hero__cta-row" data-reveal data-reveal-type="up" data-reveal-delay="3" style={{ marginTop: '24px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                <button type="button" onClick={onCvClick} className="btn btn--primary" disabled={cvBusy} aria-busy={cvBusy}>
-                  {cvBusy ? 'Downloading…' : 'Download CV'}
-                </button>
-                {cvErr && <span className="cv-download-err mono" role="alert">Couldn&apos;t download — try again.</span>}
+                <CvButton url={cvUrl} variant={cvVariant} fileName={cvFileName} />
                 <a href="https://about.me/amritdash" target="_blank" rel="noreferrer" className="btn">About.me <span className="btn__arrow">↗</span></a>
               </div>
             </div>
@@ -1150,22 +1678,36 @@ function AboutWindow({ cvUrl, cvVariant, cvFileName, onCvDownloaded }) {
    EXPERTISE
    ===================================================== */
 
+/* The chosen skills, shared by the expertise cards and the pills above the folders. */
+function useSkillFilter() {
+  const [skills, setSkills] = useState([]);
+  useEffect(() => {
+    const onFilter = (e) => setSkills(e.detail);
+    window.addEventListener('skill-filter', onFilter);
+    return () => window.removeEventListener('skill-filter', onFilter);
+  }, []);
+  const choose = (next) => window.dispatchEvent(new CustomEvent('skill-filter', { detail: next }));
+  return [skills, choose];
+}
+
+/* Opens a list that phones show shortened. Wider screens show all of it and no button. */
+function ShowMore({ isOpen, more, onToggle }) {
+  return (
+    <button type="button" className="show-more" aria-expanded={isOpen} onClick={onToggle}>
+      {isOpen ? 'Show less' : more}<span className="show-more__arrow" aria-hidden="true" />
+    </button>
+  );
+}
+
 function ExpertiseWindow() {
   const EXPERTISE = useSiteContent().expertise || [];
-  const [activeSkill, setActiveSkill] = useState(null);
+  const [skills, setSkills] = useSkillFilter();
+  const [isLong, setIsLong] = useState(false); // phones start with the first 4 (styles.css)
 
-  // Sync with the projects-side clear event so the active highlight resets if
-  // the user dismisses the filter pill in the Projects section.
-  useEffect(() => {
-    const onClear = () => setActiveSkill(null);
-    window.addEventListener('skill-filter-clear', onClear);
-    return () => window.removeEventListener('skill-filter-clear', onClear);
-  }, []);
-
+  // A card shows only its own projects; the pills above the folders combine several.
   const handleClick = (icon) => {
-    const next = activeSkill === icon ? null : icon;
-    setActiveSkill(next);
-    window.dispatchEvent(new CustomEvent('skill-filter', { detail: next }));
+    const next = skills.length === 1 && skills[0] === icon ? null : icon;
+    setSkills(next ? [next] : []);
     if (next) {
       const root = document.querySelector('.os-root');
       const projects = document.getElementById('projects');
@@ -1181,11 +1723,11 @@ function ExpertiseWindow() {
       <div className="window" data-reveal data-reveal-type="window">
         <div className="window__titlebar">
           <div className="window__lights"><span /><span /><span /></div>
-          <div className="window__title">system/expertise — installed_modules.list</div>
+          <div className="window__title">~/system/expertise<span className="meta-hint"> - installed_modules.list</span></div>
           <div className="window__meta">{EXPERTISE.length.toString().padStart(2, '0')} modules<span className="meta-hint"> · click to filter</span></div>
         </div>
         <div className="window__body" data-comment-anchor="fe2f9673c1-div-233-9">
-          <div className="expertise-grid">
+          <div className="expertise-grid" data-short={!isLong || undefined}>
             {EXPERTISE.map((e, i) =>
               <button
                 type="button"
@@ -1194,19 +1736,20 @@ function ExpertiseWindow() {
                 data-reveal
                 data-reveal-type="up"
                 data-reveal-delay={Math.min(i, 5)}
-                data-active={activeSkill === e.icon}
+                data-active={skills.includes(e.icon)}
                 onClick={() => handleClick(e.icon)}
-                aria-pressed={activeSkill === e.icon}
-                title={activeSkill === e.icon ? 'Click again to clear filter' : 'Filter projects by ' + e.title}>
-                <div className="expertise-card__head">
-                  <div className="expertise-card__icon"><Icon name={e.icon} size={18} /></div>
-                  <div className="expertise-card__num">MOD_{e.num}</div>
-                </div>
+                aria-pressed={skills.includes(e.icon)}
+                title={skills.includes(e.icon) ? 'Click again to clear filter' : 'Filter projects by ' + e.title}>
+                <div className="expertise-card__icon"><Icon name={e.icon} size={30} /></div>
+                <div className="expertise-card__num">MOD_{e.num}</div>
                 <div className="expertise-card__title">{e.title}</div>
                 <div className="expertise-card__sub">{e.sub}</div>
               </button>
             )}
           </div>
+          {EXPERTISE.length > 4 &&
+            <ShowMore isOpen={isLong} more={`Show all ${EXPERTISE.length}`} onToggle={() => setIsLong(!isLong)} />
+          }
         </div>
       </div>
     </section>);
@@ -1217,81 +1760,392 @@ function ExpertiseWindow() {
    EXPERIENCE FOLDER (tabs)
    ===================================================== */
 
+const initialsOf = (name) => String(name || '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+
+/* The logo on an old TV. `state`: 'off' before the visitor gets here, 'tuning' while the
+   set warms up and finds the channel, 'on' after that. `run` restarts the tuning. */
+function CrtLogo({ src, name, channel, state, run, onTuned }) {
+  const [broken, setBroken] = useState(null);
+  const picture = src && broken !== src
+    ? <img src={src} alt="" onError={() => setBroken(src)} />
+    : <span className="crt__name">{initialsOf(name)}</span>;
+  return (
+    <div className="crt" role="img" aria-label={`${name} logo`}>
+      <div className="crt__screen" key={run} data-state={state}
+        onAnimationEnd={(e) => { if (e.animationName === 'crt-end') onTuned(); }}>
+        <div className="crt__picture">{picture}</div>
+        {state === 'tuning' && <>
+          <div className="crt__picture crt__tear" aria-hidden="true">{picture}</div>
+          <div className="crt__picture crt__tear crt__tear--2" aria-hidden="true">{picture}</div>
+          <div className="crt__static" />
+          <div className="crt__band" />
+          <div className="crt__channel" aria-hidden="true">CH {String(channel).padStart(2, '0')}</div>
+          <div className="crt__shutter" />
+          <div className="crt__beam" />
+        </>}
+        <div className="crt__glass" />
+      </div>
+    </div>
+  );
+}
+
+/* Line drawings on a 64 grid. `tube` is the sign, `spark` the small part that has a mind of its own. */
+const NEON_SIGNS = {
+  trophy: {
+    tube: ['M20 10h24v14c0 9-5 15-12 15s-12-6-12-15z', 'M20 15h-8c0 9 3 14 9.500 15', 'M44 15h8c0 9-3 14-9.500 15', 'M32 39v8', 'M23 54c0-4 4-7 9-7s9 3 9 7z'],
+    spark: ['M32 16l2 4.200 4.600.600-3.400 3.200.900 4.600-4.100-2.300-4.100 2.300.900-4.600-3.400-3.200 4.600-.600z'],
+  },
+  certificate: {
+    tube: ['M35 44H12a4 4 0 0 1-4-4V14a4 4 0 0 1 4-4h40a4 4 0 0 1 4 4v18', 'M17 20h22', 'M17 27h15', 'M17 34h9'],
+    spark: ['M46 32a8 8 0 1 0 0 16 8 8 0 0 0 0-16z', 'M41 47l-2 11 7-4 7 4-2-11'],
+  },
+  cap: {
+    tube: ['M5 25l27-12 27 12-27 12z', 'M17 31v13c0 4 7 8 15 8s15-4 15-8V31'],
+    spark: ['M56 27v15', 'M56 42l-3 9h6z'],
+  },
+  school: {
+    tube: ['M20 32H8v22', 'M44 32h12v22', 'M20 54V25l12-9 12 9v29', 'M4 54h56', 'M27 54V43h10v11'],
+    spark: ['M32 16V5h10l-3 3.500 3 3.500H32', 'M32 28a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z'],
+  },
+  mask: {
+    tube: ['M9 13c7 3 15 4.500 23 4.500S48 16 55 13v19c0 13-10 22-23 27C19 54 9 45 9 32z', 'M19 39h26c-1 8-7 12-13 12s-12-4-13-12z'],
+    spark: ['M17 30c2-5 9-5 11 0', 'M36 30c2-5 9-5 11 0'],
+  },
+  mic: {
+    tube: ['M20 22v-5a12 12 0 0 1 24 0v5z', 'M18.500 22h27v5.500h-27z', 'M22 27.500l3 27a4 4 0 0 0 4 3.500h6a4 4 0 0 0 4-3.500l3-27', 'M25 9.500L37.500 22', 'M39 9.500L26.500 22'],
+    spark: ['M32 35v7'],
+  },
+  wand: {
+    tube: ['M8 50l29-29 6 6-29 29z', 'M30 28l6 6'],
+    spark: ['M50 5l2 6 6 2-6 2-2 6-2-6-6-2 6-2z', 'M24 7v8M20 11h8', 'M54 33v8M50 37h8'],
+  },
+};
+
+/* A neon sign with a loose contact: after a random while it flickers a random number of times. */
+function NeonSign({ name }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!window.IntersectionObserver || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+    const between = (from, to) => from + Math.random() * (to - from);
+    let timer = 0;
+    const show = (part, light) => { el.dataset.lit = light; el.dataset.part = part; };
+    const wait = () => { show('all', 'on'); timer = setTimeout(flicker, between(3000, 14000)); };
+    const flicker = () => {
+      const part = Math.random() < .35 ? 'spark' : 'all';
+      const steps = [];
+      for (let left = 1 + Math.floor(Math.random() * 3); left > 0; left--) {
+        steps.push([Math.random() < .5 ? 'off' : 'dim', between(45, 150)], ['on', between(70, 320)]);
+      }
+      if (Math.random() < .25) steps.push(['off', between(350, 1100)]);
+      const step = () => {
+        const next = steps.shift();
+        if (!next) { wait(); return; }
+        show(part, next[0]);
+        timer = setTimeout(step, next[1]);
+      };
+      step();
+    };
+    const seen = new IntersectionObserver(([entry]) => {
+      clearTimeout(timer);
+      if (entry.isIntersecting) flicker(); else show('all', 'on');
+    });
+    seen.observe(el);
+    return () => { clearTimeout(timer); seen.disconnect(); };
+  }, []);
+  const sign = NEON_SIGNS[name];
+  const lines = (className) => ['tube', 'spark'].map((part) =>
+    <g key={part} className={`neon__${part} ${className}`}>{sign[part].map((d) => <path key={d} d={d} />)}</g>);
+  return (
+    <svg ref={ref} className="neon" data-sign={name} data-lit="on" data-part="all" viewBox="0 0 64 64" aria-hidden="true">
+      {lines('neon__glass')}{lines('neon__glow')}{lines('neon__core')}
+    </svg>
+  );
+}
+
+/* The photo of a certificate or an award. */
+/* Keyboard focus for a window over the page: it moves in, Tab stays inside, and on closing it
+   goes back. `getOpener`: what gets it back, if not the element that had it. */
+function useDialogFocus(box, getOpener) {
+  const back = useRef(getOpener);
+  back.current = getOpener;
+  useEffect(() => {
+    const opener = document.activeElement;
+    const onKey = (e) => {
+      if (e.key !== 'Tab' || !box.current) return;
+      const stops = Array.from(box.current.querySelectorAll('a[href], button:not(:disabled), input, select, textarea'))
+        .filter((el) => el.getClientRects().length > 0);
+      const [first, last] = [stops[0], stops[stops.length - 1]];
+      const now = document.activeElement;
+      const isInside = box.current.contains(now) && now !== box.current;
+      if (first && isInside && now !== (e.shiftKey ? first : last)) return;
+      e.preventDefault();
+      if (first) (e.shiftKey ? last : first).focus();
+    };
+    document.addEventListener('keydown', onKey);
+    box.current.focus({ preventScroll: true });
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      const target = (back.current && back.current()) || opener;
+      if (target && target.focus) target.focus({ preventScroll: true });
+    };
+  }, []);
+}
+
+function PhotoModal({ item, onClose }) {
+  const box = useRef(null);
+  useDialogFocus(box);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+    };
+  }, []);
+  const name = item.text.replace(/<[^>]*>/g, '');
+  return (
+    <div className="project-modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="photo-modal window" role="dialog" aria-modal="true" aria-label={name} tabIndex={-1} ref={box}>
+        <div className="window__titlebar">
+          <div className="window__lights"><span style={{ cursor: 'pointer' }} onClick={onClose} title="close" /><span /><span /></div>
+          <div className="window__title">{name}</div>
+          <button className="photo-modal__close" onClick={onClose} aria-label="Close" title="Close"><Icon name="close" size={16} /></button>
+        </div>
+        <div className="photo-modal__body"><img src={item.image} alt={name} /></div>
+        {item.href &&
+          <div className="photo-modal__bar">
+            <a className="btn btn--primary" href={item.href} target="_blank" rel="noreferrer"
+              onClick={() => logEvent('link:click', { label: name, href: item.href })}>View original <span className="btn__arrow">↗</span></a>
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+function CardItem({ item, onPhoto }) {
+  const name = item.text.replace(/<[^>]*>/g, '');
+  // "Levels 1-4" stays on one line.
+  const line = (value) => rt(value.replace(/(\d)[-–](\d)/g, '$1\u2060-\u2060$2'));
+  const text = <span><span dangerouslySetInnerHTML={line(item.text)} />{item.note && <small className="info-item__note" dangerouslySetInnerHTML={line(item.note)} />}</span>;
+  return (
+    <li>
+      {item.image ? <button type="button" className="info-item__open" onClick={onPhoto} title="See the photo">{text}</button> : text}
+      {item.image && <button type="button" className="info-item__go" onClick={onPhoto} aria-label={`See the photo: ${name}`} title="See the photo"><Icon name="image" size={13} /></button>}
+      {item.href &&
+        <a className="info-item__go" href={item.href} target="_blank" rel="noreferrer" aria-label={`Open the link: ${name}`} title="Open the link"
+          onClick={() => logEvent('link:click', { label: name, href: item.href })}><Icon name="out" size={13} /></a>}
+    </li>
+  );
+}
+
+/* Left column, right column, and the lines below both. With a sign beside them, the last line
+   (the last two of an even number) goes below and takes the full width of the card. */
+function listColumns(items, sign) {
+  const below = sign && items.length > 4 ? 2 - items.length % 2 : 0;
+  const top = items.slice(0, items.length - below);
+  const half = Math.ceil(top.length / 2);
+  return [top.slice(0, half), top.slice(half), items.slice(items.length - below)];
+}
+
+/* Education, achievements, certifications, off-duty */
+function InfoCards() {
+  const cards = useSiteContent().cards || [];
+  const [photo, setPhoto] = useState(null);
+  return (
+    <>
+      <div className="dual-col">
+        {cards.map((c, i) => {
+          const { items, sign, points } = window.SHARED_SCHEMA.cardView(c);
+          const scores = Array.isArray(c.scores) ? c.scores : [];
+          const scoreRow = scores.length > 0 &&
+            <div className="score-row">{scores.map((s, k) => <span key={k}><b>{s.label}</b> {s.value}</span>)}</div>;
+          return (
+            <div key={c.id || i} className="info-card" data-list={c.id === 'certifications' ? 'ticks' : undefined} data-reveal data-reveal-type="up" data-reveal-delay={String(i + 1)}>
+              <div className="info-card__head"><span>{c.eyebrow}</span><b>{c.meta}</b></div>
+              {points.map((p, k) =>
+                <div key={k} className="info-point">
+                  <div className="info-point__head">
+                    {p.sign && <NeonSign name={p.sign} />}
+                    <div>
+                      {p.title && <h3>{p.title}</h3>}
+                      {p.sub && <div className="info-card__sub">{p.sub}</div>}
+                    </div>
+                  </div>
+                  {p.body && <p dangerouslySetInnerHTML={rt(p.body)} />}
+                  {k === 0 && scoreRow}
+                </div>
+              )}
+            {items.length > 0 &&
+              <div className="info-list">
+                {sign && <span className="info-card__sign" aria-hidden="true"><NeonSign name={sign} /></span>}
+                {listColumns(items, sign).map((part, j) => part.length > 0 &&
+                  <ul key={j} data-part={j === 2 ? 'below' : undefined}>
+                    {part.map((item, k) => <CardItem key={k} item={item} onPhoto={() => setPhoto(item)} />)}
+                  </ul>)}
+              </div>
+            }
+              {!points.length && scoreRow}
+            </div>
+          );
+        })}
+      </div>
+      {photo && <PhotoModal item={photo} onClose={() => setPhoto(null)} />}
+    </>
+  );
+}
+
+/* The list of companies on a phone: a button that opens the list below it. */
+function CompanyPick({ entries, current, onPick }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const box = useRef(null);
+  const close = () => { setIsOpen(false); box.current.querySelector('.exp-pick__button').focus({ preventScroll: true }); };
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    box.current.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+    const onDown = (e) => { if (!box.current.contains(e.target)) setIsOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [isOpen]);
+  const onKey = (e) => {
+    if (!isOpen) return;
+    if (e.key === 'Escape') { close(); return; }
+    const way = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!way) return;
+    e.preventDefault();
+    const options = Array.from(box.current.querySelectorAll('.exp-pick__option'));
+    options[(options.indexOf(document.activeElement) + way + options.length) % options.length].focus();
+  };
+  const onBlur = (e) => { if (e.relatedTarget && !box.current.contains(e.relatedTarget)) setIsOpen(false); };
+  return (
+    <div className="exp-pick" ref={box} data-open={isOpen || undefined} onKeyDown={onKey} onBlur={onBlur}>
+      <button type="button" className="exp-pick__button" aria-expanded={isOpen} aria-label={`Company: ${current.short || current.company}`} onClick={() => setIsOpen(!isOpen)}>
+        <span className="exp-pick__name">{current.short || current.company}</span>
+        {current.current && <span className="exp-dot" aria-hidden="true" />}
+        <span className="exp-pick__arrow" aria-hidden="true" />
+      </button>
+      {isOpen &&
+        <div className="exp-pick__list" role="group" aria-label="Companies">
+          {entries.map((e) =>
+            <button key={e.id} type="button" className="exp-pick__option" aria-pressed={e.id === current.id} onClick={() => { onPick(e.id); close(); }}>
+              <span className="exp-pick__name">{e.short || e.company}</span>
+              {e.current && <span className="exp-dot" role="img" aria-label="Present company" />}
+              <span className="exp-pick__date">{window.SHARED_SCHEMA.formatExperienceDateRange(e)}</span>
+            </button>
+          )}
+        </div>
+      }
+    </div>
+  );
+}
+
 function ExperienceFolder() {
   const EXPERIENCE = useSiteContent().experience || [];
   const [active, setActive] = useState(() => (EXPERIENCE[0] && EXPERIENCE[0].id));
   const [activeRole, setActiveRole] = useState({});
-  if (!EXPERIENCE.length) return null;
+  const [longKey, setLongKey] = useState('');
+  // The TV tunes in when the section is first seen and on a click on the company name. Any
+  // other change shows the next logo at once.
+  const [tv, setTv] = useState({ state: 'off', run: 0 });
+  const folderRef = useRef(null);
+  const tune = () => {
+    const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTv(({ run }) => ({ state: isStill ? 'on' : 'tuning', run: run + 1 }));
+  };
+  const settle = () => setTv((now) => (now.state === 'tuning' ? { ...now, state: 'on' } : now));
+  const openCompany = (id) => { settle(); setActive(id); };
+  const hasEntries = EXPERIENCE.length > 0;
+  const isOff = tv.state === 'off';
+  // Another company brings a new screen, so watch that one if the TV has not come on yet.
+  useEffect(() => {
+    const screen = isOff && folderRef.current && folderRef.current.querySelector('.exp-detail__top');
+    if (!screen) return undefined;
+    if (!window.IntersectionObserver) { setTv({ state: 'on', run: 0 }); return undefined; }
+    const seen = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      seen.disconnect();
+      tune();
+    }, { threshold: .6 });
+    seen.observe(screen);
+    return () => seen.disconnect();
+  }, [hasEntries, isOff, active]);
   const current = EXPERIENCE.find((x) => x.id === active) || EXPERIENCE[0];
-  const { orderSubRoles, presentSubRole } = window.SHARED_SCHEMA;
-  const subRoles = orderSubRoles(current);
+  const { formatExperienceDateRange, presentSubRole, experienceView } = window.SHARED_SCHEMA;
+  // Fetch the logos behind the sub-roles, so that switching shows them at once.
+  useEffect(() => {
+    if (!current || !current.logoPerRole) return;
+    (current.roles || []).forEach((r) => { if (r && r.logo) new Image().src = r.logo; });
+  }, [current]);
+  if (!hasEntries) return null;
+  const view = experienceView(current, activeRole[current.id]);
+  const { role } = view;
   const presentRole = presentSubRole(current);
-  const currentRole = subRoles.find((r) => r.id === activeRole[current.id]) || subRoles[0] || null;
-  const displayBullets = currentRole ? currentRole.bullets : current.bullets;
-  const formatExpDates = (entry) => (window.SHARED_SCHEMA && window.SHARED_SCHEMA.formatExperienceDateRange(entry)) || entry.date || '';
-  const displayDate = currentRole ? currentRole.date : formatExpDates(current);
-  const displayPath = currentRole ? `~/work/${current.id}/${currentRole.id}/` : `~/work/${current.id}/`;
+  // Phones start with 2 points (styles.css). Another company or role starts short again.
+  const viewKey = `${current.id}/${role ? role.id : ''}`;
+  const isLong = longKey === viewKey;
   return (
     <section id="work" className="section">
       <div className="section__label" data-reveal data-reveal-type="left">/WORK.HISTORY</div>
       <h2 style={{
-        fontFamily: "var(--font-display)", fontSize: 'clamp(26px, 3.4vw, 44px)',
+        fontFamily: "var(--font-display)", fontSize: 'clamp(32px, 3.4vw, 44px)',
         fontWeight: 400, letterSpacing: '-.02em', lineHeight: 1.15, margin: '8px 0 32px',
         textWrap: 'balance'
       }} data-reveal data-reveal-type="up" data-comment-anchor="d6ce5d953f-h2-443-7">
         {EXPERIENCE.length === 1 ? 'One role' : `${['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'][EXPERIENCE.length - 1] || EXPERIENCE.length} roles`},&nbsp;
-        <em style={{ fontStyle: 'italic', color: 'var(--accent)' }}>one throughline</em> &mdash; automate the boring, ship the rest.
+        <em style={{ fontStyle: 'italic', color: 'var(--accent)' }}>one throughline</em>: automate the boring, ship the rest.
       </h2>
 
-      <div className="exp-folder" data-reveal data-reveal-type="window">
+      <div className="exp-folder" ref={folderRef} data-reveal data-reveal-type="window">
         <div className="window__titlebar">
           <div className="window__lights"><span /><span /><span /></div>
-          <div className="window__title">~/work/experience — {EXPERIENCE.length} entries</div>
+          <div className="window__title">~/work/experience - {EXPERIENCE.length} {EXPERIENCE.length === 1 ? 'entry' : 'entries'}</div>
           <div className="window__meta">timeline</div>
         </div>
         <div className="exp-folder__body">
-          <div className="exp-sidebar">
+          <div className="exp-sidebar" role="group" aria-label="Companies">
             {EXPERIENCE.map((e) =>
-              <button
-                key={e.id}
-                className="exp-tab"
-                data-active={e.id === active}
-                data-current={!!e.current}
-                onClick={() => setActive(e.id)}>
-
-                <span className="exp-tab__name">{e.short}</span>
-                <span className="exp-tab__date">
-                  {e.current && <span className="exp-tab__dot" aria-hidden="true" />}
-                  {formatExpDates(e)}
-                </span>
+              <button key={e.id} type="button" className="exp-tab" data-active={e.id === current.id} aria-pressed={e.id === current.id}
+                onClick={() => openCompany(e.id)}>
+                <span className="exp-tab__name">{e.short || e.company}</span>
+                <span className="exp-tab__date">{formatExperienceDateRange(e)}</span>
+                {e.current && <span className="exp-dot" role="img" aria-label="Present company" />}
               </button>
             )}
           </div>
+          <CompanyPick entries={EXPERIENCE} current={current} onPick={openCompany} />
           <div className="exp-detail" key={current.id}>
-            <div className="exp-detail__path">{displayPath}</div>
-            <div className="exp-detail__role">{current.role}</div>
-            <div className="exp-detail__company">{current.company}</div>
-            <div className="exp-detail__date">{displayDate}</div>
-            <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>
-            {subRoles.length > 0 &&
-              <div className="exp-roles">
-                {subRoles.map((r) =>
-                  <button
-                    key={r.id}
-                    className="exp-role-tab"
-                    data-active={r.id === currentRole.id}
-                    onClick={() => setActiveRole((s) => ({ ...s, [current.id]: r.id }))}>
-
-                    {r === presentRole && <span className="exp-tab__dot" role="img" aria-label="Present role" />}
-                    {r.name}
+            <div className="exp-detail__top">
+              <div className="exp-detail__head">
+                <div className="exp-detail__path">{view.path.split('/').map((part, i) => <React.Fragment key={i}>{i > 0 && <>/<wbr /></>}{part}</React.Fragment>)}</div>
+                <h3 className="exp-detail__role">{view.title}</h3>
+              </div>
+              <div className="exp-detail__meta">
+                {view.date && <span className="exp-detail__date">{view.date}</span>}
+                <button type="button" className="exp-detail__company" onClick={tune} title="Replay the logo">{current.company}</button>
+              </div>
+              <CrtLogo src={view.logo} name={view.logoName} channel={EXPERIENCE.indexOf(current) + 1} state={tv.state} run={tv.run} onTuned={settle} />
+            </div>
+            {current.desc && <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>}
+            {view.roles.length > 0 &&
+              <div className="exp-roles" role="group" aria-label={`Roles at ${current.company}`}>
+                {view.roles.map((r) =>
+                  <button key={r.id} type="button" className="exp-role-tab" data-active={r === role} aria-pressed={r === role}
+                    onClick={() => { settle(); setActiveRole((s) => ({ ...s, [current.id]: r.id })); }}>
+                    {r === presentRole && <span className="exp-dot" role="img" aria-label="Present role" />}
+                    <span className="exp-role-tab__name">{r.name}</span>
                   </button>
                 )}
               </div>
             }
-            {displayBullets &&
-              <ul className="exp-bullets">
-                {displayBullets.map((b) => <li key={b}>{b}</li>)}
+            {view.bullets.length > 0 &&
+              <ul className="exp-bullets" data-short={isLong ? undefined : true}>
+                {view.bullets.map((b) => <li key={b}>{b}</li>)}
               </ul>
+            }
+            {view.bullets.length > 3 &&
+              <ShowMore isOpen={isLong} more={`Show ${view.bullets.length - 2} more`} onToggle={() => setLongKey(isLong ? '' : viewKey)} />
             }
             {current.clients &&
               <ul className="exp-clients">
@@ -1303,32 +2157,16 @@ function ExperienceFolder() {
                 )}
               </ul>
             }
-            <div className="exp-detail__stack">
-              {current.stack.map((s) => <span key={s} className="stack-chip">{s}</span>)}
-            </div>
+            {view.stack.length > 0 &&
+              <div className="exp-detail__stack">
+                {view.stack.map((s) => <span key={s} className="stack-chip">{s}</span>)}
+              </div>
+            }
           </div>
         </div>
       </div>
 
-      {/* Education / Awards / Certs */}
-      <div className="dual-col">
-        {(useSiteContent().cards || []).map((c, i) => (
-          <div key={c.id || i} className="info-card" data-reveal data-reveal-type="up" data-reveal-delay={String(i + 1)}>
-            <div className="info-card__head"><span>{c.eyebrow}</span><b>{c.meta}</b></div>
-            <h3>{c.title}</h3>
-            {c.sub && <div className="info-card__sub">{c.sub}</div>}
-            {c.body && <p dangerouslySetInnerHTML={rt(c.body)} />}
-            {Array.isArray(c.items) && c.items.length > 0 && (
-              <ul>{c.items.map((it, j) => <li key={j} dangerouslySetInnerHTML={rt(it)} />)}</ul>
-            )}
-            {Array.isArray(c.scores) && c.scores.length > 0 && (
-              <div className="score-row" style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px dashed var(--line-2)' }}>
-                {c.scores.map((s, k) => <span key={k}><b>{s.label}</b> {s.value}</span>)}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+      <InfoCards />
     </section>);
 
 }
@@ -1346,10 +2184,10 @@ function FolderIcon({ project, onOpen }) {
     }
   };
   return (
-    <button className="folder-icon" onClick={handleClick} aria-label={'Open ' + project.title} title={project.title}>
-      <div className="folder-icon__art" data-shape={project.thumbShape === 'wide' ? 'wide' : undefined}>
-        {/* The box has a fixed size (styles.css), so lazy thumbs do not move the grid. */}
-        <img src={project.image} alt="" loading="lazy" decoding="async" fetchpriority="low" />
+    <button className="folder-icon" data-project={project.id} onClick={handleClick} aria-label={'Open ' + project.title} title={project.title}>
+      <div className="folder-icon__art">
+        {/* The box has a fixed size (styles.css), so lazy images move nothing. */}
+        <window.FolderPicture className="folder-icon__pic" src={project.image} />
         {project.directLink &&
           <span className="folder-icon__ext-badge" title="Opens external link">↗</span>
         }
@@ -1360,44 +2198,101 @@ function FolderIcon({ project, onOpen }) {
 
 }
 
-/* The large image of a project. The window takes its shape, and a blurred copy fills what is
-   left beside a tall one, so there are never blank bars. */
-function ProjectArt({ src, alt, onRatio }) {
+/* The large image of a project: always whole, on a blurred copy of itself.
+   `onSize({ ratio, width })`: its shape and width in pixels, without blank edges. */
+function ProjectArt({ src, alt, onSize }) {
   const [box, setBox] = useState(null);
   const [isPlain, setIsPlain] = useState(false); // the host does not allow reading the image
   const onLoad = (e) => {
     const img = e.currentTarget;
     const found = isPlain ? { x: 0, y: 0, w: 1, h: 1 } : window.imageBox(img);
-    const ratio = (img.naturalWidth * found.w) / (img.naturalHeight * found.h) || 1.6;
+    const width = img.naturalWidth * found.w;
+    const ratio = width / (img.naturalHeight * found.h) || 1.6;
     setBox({ ...found, ratio });
-    onRatio(ratio);
+    onSize({ ratio, width });
   };
+  const crossOrigin = isPlain ? undefined : 'anonymous';
   return (
     <div className="project-modal__art" data-ready={!!box} data-comment-anchor="3dd5f705f5-div-805-11">
-      {box && <img className="project-modal__fill" src={src} crossOrigin={isPlain ? undefined : 'anonymous'} alt="" aria-hidden="true" />}
-      <div className="project-modal__shot" style={box ? { aspectRatio: box.ratio } : undefined}>
-        <img key={isPlain} src={src} alt={alt} decoding="async" crossOrigin={isPlain ? undefined : 'anonymous'}
+      {box && <img className="project-modal__fill" src={src} crossOrigin={crossOrigin} alt="" aria-hidden="true" />}
+      <div className="project-modal__shot">
+        <img key={isPlain} src={src} alt={alt} decoding="async" crossOrigin={crossOrigin}
           style={box ? window.imageBoxStyle(box) : undefined} onLoad={onLoad} onError={() => setIsPlain(true)} />
       </div>
     </div>
   );
 }
 
-function ProjectModal({ project, onClose }) {
-  const [ratio, setRatio] = useState(1.6);
+/* `list`: the projects the arrows go through, in the order of the folders. */
+function CopyLink({ id }) {
+  const [state, setState] = useState('');
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    if (!state) return undefined;
+    const timer = setTimeout(() => setState(''), 1800);
+    return () => clearTimeout(timer);
+  }, [state]);
+  const copy = async () => {
+    const { origin, pathname } = window.location;
+    try {
+      await navigator.clipboard.writeText(origin + pathname + projectHash(id));
+      setState('copied');
+    } catch (e) { setState('not copied'); }
+  };
+  return (
+    <button type="button" className="copy-link" onClick={copy} data-done={state === 'copied' || undefined} title="Copy a link to this project">
+      <Icon name={state === 'copied' ? 'check' : 'link'} size={13} />
+      <span aria-live="polite">{state || 'copy link'}</span>
+    </button>
+  );
+}
+
+function ProjectModal({ project, list = [], onOpen, onClose }) {
+  const box = useRef(null);
+  // After stepping through, the focus goes to the folder of the project shown last.
+  useDialogFocus(box, () => document.querySelector(`.folder-icon[data-project="${CSS.escape(project.id)}"]`));
+  const [loaded, setLoaded] = useState(null);
+  const size = loaded && loaded.id === project.id ? loaded : null;
+  const at = list.findIndex((p) => p.id === project.id);
+  const hasSteps = at >= 0 && list.length > 1;
+  const prev = hasSteps ? list[(at - 1 + list.length) % list.length] : null;
+  const next = hasSteps ? list[(at + 1) % list.length] : null;
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') return onClose();
+      if (!hasSteps || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+      if (e.key === 'ArrowLeft') onOpen(prev);
+      if (e.key === 'ArrowRight') onOpen(next);
+    };
     document.addEventListener('keydown', onKey);
     document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = '';
     };
-  }, [onClose]);
-  if (!project) return null;
+  }, [onClose, onOpen, prev, next]);
+  // Once this image is there, fetch the ones the arrows lead to.
+  useEffect(() => {
+    if (!size) return;
+    [next, prev].filter(Boolean).forEach((p) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.src = p.gallery || p.image;
+    });
+  }, [size]);
+  const isCode = ({ href }) => /^https?:\/\/(?:www\.)?github\.com\//i.test(href || '');
+  // The site is the main link: it stands out and comes last, in the corner. Code stands out only on its own.
+  const all = project.links || [];
+  const links = [...all.filter(isCode), ...all.filter((l) => !isCode(l))];
+  const known = window.projectLayout(project, size);
+  // Until the next image is there, the window keeps the layout it has.
+  const shown = useRef(null);
+  if (known) shown.current = known;
+  const layout = known || shown.current;
   return (
     <div className="project-modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="project-modal window" role="dialog" aria-modal="true" aria-label={project.title} style={{ '--art-ratio': ratio }}>
+      <div className="project-modal window" role="dialog" aria-modal="true" aria-label={project.title} tabIndex={-1} ref={box}
+        data-layout={layout || 'side'} data-waiting={!layout || undefined} style={{ '--art-ratio': size ? size.ratio : 1.6 }}>
         <div className="window__titlebar">
           <button className="modal-close" onClick={onClose} aria-label="Close" title="Close">
             <Icon name="close" size={16} />
@@ -1407,57 +2302,155 @@ function ProjectModal({ project, onClose }) {
             <span /><span />
           </div>
           <div className="window__title">~/projects/{project.id}.{project.type.replace('.', '')}</div>
-          <div className="window__meta">open</div>
+          <CopyLink key={project.id} id={project.id} />
         </div>
-        <div className="project-modal__body">
-          <ProjectArt src={project.gallery || project.image} alt={project.title} onRatio={setRatio} />
+        <div className="project-modal__body" key={project.id}>
+          <ProjectArt src={project.gallery || project.image} alt={project.title} onSize={(s) => setLoaded({ ...s, id: project.id })} />
           <div className="project-modal__info">
             <div className="project-modal__head">
-              <div>
-                <div className="project-modal__cat">{project.cat}</div>
-                <div className="project-modal__title">{project.title}</div>
+              <div className="project-modal__cat">{project.cat}</div>
+              <div className="project-modal__title">{project.title}</div>
+            </div>
+            <div className="project-modal__text">
+              <div className="project-modal__desc">
+                {project.result && <p className="project-modal__result">{project.result}</p>}
+                {project.desc}
               </div>
+              <div className="project-modal__tags">
+                {(project.tags || []).map((t) => <span key={t} className="stack-chip">{t}</span>)}
+              </div>
+            </div>
+          </div>
+        </div>
+        {(hasSteps || links.length > 0) &&
+          <div className="project-modal__bar">
+            {hasSteps &&
+              <div className="project-modal__steps">
+                <button onClick={() => onOpen(prev)} aria-label={`Previous project: ${prev.title}`} title={prev.title}><Icon name="arrow-left" size={16} /></button>
+                <span aria-live="polite">{at + 1} of {list.length}</span>
+                <button onClick={() => onOpen(next)} aria-label={`Next project: ${next.title}`} title={next.title}><Icon name="arrow-right" size={16} /></button>
+              </div>
+            }
+            {links.length > 0 &&
               <div className="project-modal__buttons" data-comment-anchor="bb9fb0b309-div-929-13">
-                {(project.links || []).map((l, i) =>
-                  <a key={i} href={l.href} target="_blank" rel="noreferrer" className="btn btn--primary"
+                {links.map((l, i) =>
+                  <a key={i} href={l.href} target="_blank" rel="noreferrer" className={isCode(l) && !links.every(isCode) ? 'btn' : 'btn btn--primary'}
                     onClick={() => logEvent('link:click', { label: l.label, href: l.href, project: project.id })}>
                     {l.label} <span className="btn__arrow">↗</span>
                   </a>
                 )}
               </div>
-            </div>
-            <div className="project-modal__desc">{project.desc}</div>
-            <div className="project-modal__tags">
-              {(project.tags || []).map((t) => <span key={t} className="stack-chip">{t}</span>)}
-            </div>
+            }
           </div>
-        </div>
+        }
       </div>
     </div>);
 
 }
 
+/* One row of skills to filter by. Several can be on: a project shows when it has any of them. */
+function SkillPills({ options, chosen, onChange }) {
+  const row = useRef(null);
+  const [edge, setEdge] = useState({ start: true, end: true });
+  useEffect(() => {
+    const el = row.current;
+    const measure = () => {
+      const start = el.scrollLeft < 2;
+      const end = el.scrollLeft + el.clientWidth > el.scrollWidth - 2;
+      setEdge((was) => was.start === start && was.end === end ? was : { start, end });
+    };
+    measure();
+    el.addEventListener('scroll', measure, { passive: true });
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => { el.removeEventListener('scroll', measure); watch.disconnect(); };
+  }, [options.length]);
+  const toggle = (icon) => onChange(chosen.includes(icon) ? chosen.filter((c) => c !== icon) : [...chosen, icon]);
+  const scroll = (way) => row.current.scrollBy({ left: way * row.current.clientWidth * .7, behavior: 'smooth' });
+  return (
+    <div className="skill-pills" role="group" aria-label="Filter projects by expertise">
+      <button type="button" className="skill-pill" aria-pressed={!chosen.length} onClick={() => onChange([])}>All</button>
+      <div className="skill-pills__row" ref={row} data-start={edge.start} data-end={edge.end}>
+        {options.map((o) =>
+          <button type="button" key={o.icon} className="skill-pill" aria-pressed={chosen.includes(o.icon)}
+            aria-label={`${o.title}, ${o.count} ${o.count === 1 ? 'project' : 'projects'}`} onClick={() => toggle(o.icon)}>
+            <Icon name={o.icon} size={15} />{o.title}
+          </button>
+        )}
+      </div>
+      {!(edge.start && edge.end) &&
+        <div className="skill-pills__arrows">
+          <button type="button" onClick={() => scroll(-1)} disabled={edge.start} aria-label="Show earlier expertise"><Icon name="arrow-left" size={14} /></button>
+          <button type="button" onClick={() => scroll(1)} disabled={edge.end} aria-label="Show more expertise"><Icon name="arrow-right" size={14} /></button>
+        </div>
+      }
+    </div>);
+
+}
+
+/* Every project has its own address, #projects/<id>. */
+const projectHash = (id) => '#projects/' + encodeURIComponent(id);
+function projectIdInUrl() {
+  const found = /^#projects\/([^/?#]+)$/.exec(window.location.hash);
+  if (!found) return '';
+  try { return decodeURIComponent(found[1]); } catch (e) { return ''; }
+}
+
 function ProjectsDesktop() {
   const PROJECTS = (useSiteContent().projects || []).filter((p) => !p.hidden);
   const EXPERTISE = useSiteContent().expertise || [];
-  const [open, setOpen] = useState(null);
-  const [filter, setFilter] = useState(null);
+  // An ID and not the project: a link can be to one that is only in the content still loading.
+  const [openId, setOpenId] = useState(projectIdInUrl);
+  const open = PROJECTS.find((p) => p.id === openId) || null;
+  const cameByLink = useRef(!!openId);
+  const [skills, setSkills] = useSkillFilter();
 
-  useEffect(() => {
-    const onFilter = (e) => setFilter(e.detail || null);
-    window.addEventListener('skill-filter', onFilter);
-    return () => window.removeEventListener('skill-filter', onFilter);
-  }, []);
+  const has = (p, icon) => Array.isArray(p.skills) && p.skills.includes(icon);
+  // Only skills that lead to a project, in the order of the expertise cards.
+  const options = EXPERTISE
+    .map((e) => ({ icon: e.icon, title: e.title, count: PROJECTS.filter((p) => has(p, e.icon)).length }))
+    .filter((o) => o.count > 0 || skills.includes(o.icon));
+  const chosen = options.filter((o) => skills.includes(o.icon)).map((o) => o.icon);
+  // The owner's picks stand above the rest. A filter shows one list.
+  const picks = chosen.length ? [] : PROJECTS.filter((p) => p.featured);
+  const filtered = chosen.length ? PROJECTS.filter((p) => chosen.some((icon) => has(p, icon))) : [...picks, ...PROJECTS.filter((p) => !p.featured)];
+  const folder = (p, i) =>
+    <div key={p.id} data-reveal data-reveal-type="scale" data-reveal-delay={Math.min(i, 5)}>
+      <FolderIcon project={p} onOpen={openProject} />
+    </div>;
 
-  const filtered = filter ?
-    PROJECTS.filter((p) => Array.isArray(p.skills) && p.skills.includes(filter)) :
-    PROJECTS;
-  const filterModule = filter ? EXPERTISE.find((e) => e.icon === filter) : null;
-
-  const clearFilter = () => {
-    setFilter(null);
-    window.dispatchEvent(new CustomEvent('skill-filter-clear'));
+  // Opening adds a step to the browser's history, so Back closes the window. The arrows do not.
+  const openProject = (p) => {
+    logEvent('project:open', { id: p.id, title: p.title });
+    cameByLink.current = false;
+    try {
+      if (open) history.replaceState(history.state, '', projectHash(p.id));
+      else history.pushState({ project: true }, '', projectHash(p.id));
+    } catch (e) { /* the window opens all the same */ }
+    setOpenId(p.id);
   };
+  const closeProject = () => {
+    cameByLink.current = false;
+    setOpenId('');
+    try {
+      if (history.state && history.state.project) history.back();
+      else history.replaceState(null, '', '#projects');
+    } catch (e) { /* closed all the same */ }
+  };
+  useEffect(() => {
+    const onMove = () => setOpenId(projectIdInUrl());
+    window.addEventListener('popstate', onMove);
+    return () => window.removeEventListener('popstate', onMove);
+  }, []);
+  useEffect(() => {
+    if (!open || !cameByLink.current) return;
+    cameByLink.current = false;
+    logEvent('project:open', { id: open.id, title: open.title });
+    // Closing the window then leaves the visitor among the projects.
+    const root = document.querySelector('.os-root');
+    const section = document.getElementById('projects');
+    if (root && section) root.scrollTo({ top: root.scrollTop + section.getBoundingClientRect().top - root.getBoundingClientRect().top - 12, behavior: 'instant' });
+  }, [open]);
 
   return (
     <section id="projects" className="section">
@@ -1466,34 +2459,30 @@ function ProjectsDesktop() {
         fontFamily: "var(--font-display)", fontSize: 'clamp(32px, 4.4vw, 56px)',
         fontWeight: 400, letterSpacing: '-.02em', lineHeight: 1.1, margin: '8px 0 14px'
       }} data-reveal data-reveal-type="up" data-comment-anchor="a78875ae98-h2-622-7">
-        Selected work — <em style={{ fontStyle: 'italic', color: 'var(--accent)' }}>click</em> any folder to inspect.
+        Selected work. <em style={{ fontStyle: 'italic', color: 'var(--accent)' }}>Click</em> any folder to inspect.
       </h2>
-      <p style={{
-        color: 'var(--fg-mute)', fontFamily: "'JetBrains Mono', monospace", fontSize: '12px',
-        letterSpacing: '.08em', marginBottom: filterModule ? '16px' : '32px'
-      }} data-reveal data-reveal-type="up" data-reveal-delay="1">
-        {filtered.length} {filtered.length === 1 ? 'ITEM' : 'ITEMS'} · {filterModule ? `FILTERED BY ${filterModule.title.toUpperCase()}` : 'SORTED BY RECENCY · TOTAL 12.4 MB'}
-      </p>
-
-      {filterModule &&
-        <div className="filter-pill" role="status" aria-live="polite">
-          <Icon name={filterModule.icon} size={13} />
-          <span>Filtered by <b>{filterModule.title}</b></span>
-          <button className="filter-pill__close" onClick={clearFilter} aria-label="Clear filter">×</button>
-        </div>
-      }
+      <div className="projects-tools" data-reveal data-reveal-type="up" data-reveal-delay="1">
+        <p className="projects-tools__count" aria-live="polite">
+          {chosen.length ? `${filtered.length} OF ${PROJECTS.length}` : PROJECTS.length} {PROJECTS.length === 1 ? 'ITEM' : 'ITEMS'} · SORTED BY RECENCY{chosen.length ? '' : ' · TOTAL 12.4 MB'}
+        </p>
+        {options.length > 1 && <SkillPills options={options} chosen={chosen} onChange={setSkills} />}
+      </div>
 
       <div className="projects-desktop" data-reveal data-reveal-type="window" data-comment-anchor="a60579f3f5-div-430-7">
         {filtered.length === 0 ?
-          <div className="projects-empty">{filterModule ? `No projects tagged with ${filterModule.title} yet.` : 'No projects to show yet.'}</div> :
-          filtered.map((p, i) =>
-            <div key={p.id} data-reveal data-reveal-type="scale" data-reveal-delay={Math.min(i, 5)}>
-              <FolderIcon project={p} onOpen={(proj) => { logEvent('project:open', { id: proj.id, title: proj.title }); setOpen(proj); }} />
-            </div>
-          )}
+          <div className="projects-empty">{chosen.length ? 'No projects with this expertise yet.' : 'No projects to show yet.'}</div> :
+          <>
+            {picks.length > 0 &&
+              <div className="projects-picks" role="group" aria-label="Featured projects">
+                <div className="projects-picks__label" aria-hidden="true">★ featured</div>
+                {picks.map(folder)}
+              </div>
+            }
+            {filtered.slice(picks.length).map(folder)}
+          </>}
       </div>
 
-      {open && <ProjectModal project={open} onClose={() => setOpen(null)} />}
+      {open && <ProjectModal project={open} list={filtered} onOpen={openProject} onClose={closeProject} />}
     </section>);
 
 }
@@ -1514,7 +2503,7 @@ function ContactWindow() {
       <div className="window contact-window" data-reveal data-reveal-type="window">
         <div className="window__titlebar">
           <div className="window__lights"><span /><span /><span /></div>
-          <div className="window__title">~/mailbox/new_message — compose</div>
+          <div className="window__title">~/contact/new_message - compose</div>
           <div className="window__meta">to: amrit</div>
         </div>
         <div className="window__body">
@@ -1587,6 +2576,7 @@ function Dock() {
    ===================================================== */
 
 const BOT_ICON_OPTIONS = [
+  { value: 'robot', label: 'Robot' },
   { value: 'brain-computer', label: 'Brain + Computer' },
   { value: 'brain', label: 'Brain (original)' },
   { value: 'brain14', label: 'Brain Outline' },
@@ -1606,6 +2596,7 @@ const BOT_ICON_SRCS = {
 };
 
 function BotAvatarIcon({ icon, size = 24, iconColor = 'white' }) {
+  if (icon === 'robot') return <span className="robot" data-color={iconColor}><RobotIcon size={size} /></span>;
   if (icon === 'brain' || !icon) return <Icon name="brain" size={size} />;
   const src = BOT_ICON_SRCS[icon];
   if (!src) return <Icon name="brain" size={size} />;
@@ -1635,8 +2626,13 @@ const _COSMETICS_BASE = /*EDITMODE-BEGIN*/{
   "scanlines": true,
   "cursorStyle": "ring",
   "cursorColor": "#c8e856",
-  "botIcon": "brain-computer",
+  "botIcon": "robot",
   "botIconColor": "accent",
+  "botLook": "terminal",
+  "bootAnim": "click",
+  "bootStyle": "terminal",
+  "menuBarLight": "accent",
+  "menuBarDark": "dark",
   "type": "default",
   "fontScale": 100,
   "headingFont": "match",
@@ -3317,6 +4313,11 @@ const TWEAK_DEFAULTS = (() => {
     cursorColor: typeof c.cursorColor === 'string' ? c.cursorColor : _COSMETICS_BASE.cursorColor,
     botIcon: typeof c.botIcon === 'string' ? c.botIcon : _COSMETICS_BASE.botIcon,
     botIconColor: typeof c.botIconColor === 'string' ? c.botIconColor : _COSMETICS_BASE.botIconColor,
+    botLook: typeof c.botLook === 'string' ? c.botLook : _COSMETICS_BASE.botLook,
+    bootAnim: typeof c.bootAnim === 'string' ? c.bootAnim : _COSMETICS_BASE.bootAnim,
+    bootStyle: typeof c.bootStyle === 'string' ? c.bootStyle : _COSMETICS_BASE.bootStyle,
+    menuBarLight: typeof c.menuBarLight === 'string' ? c.menuBarLight : _COSMETICS_BASE.menuBarLight,
+    menuBarDark: typeof c.menuBarDark === 'string' ? c.menuBarDark : _COSMETICS_BASE.menuBarDark,
     type: typeof c.type === 'string' ? c.type : _COSMETICS_BASE.type,
     fontScale: typeof c.fontScale === 'number' ? c.fontScale : _COSMETICS_BASE.fontScale,
     headingFont: typeof c.headingFont === 'string' ? c.headingFont : _COSMETICS_BASE.headingFont,
@@ -3384,15 +4385,20 @@ const CURSOR_STYLE_OPTIONS = _SCHEMA.CURSOR_STYLES || ['ring', 'pixel', 'dot', '
 const RADIUS_OPTIONS = ['sharp', 'soft', 'round'];
 
 function App() {
-  // Splash on every normal page load (booted resets on refresh — no localStorage skip).
-  // Admin live-preview (?adminpreview) skips splash by default; ?showboot=1 replays it.
+  // Splash on every normal page load: the whole boot on the first visit, only the wordmark after that.
+  // Admin live-preview (?adminpreview) skips splash by default; ?showboot=1 plays the whole
+  // boot and ?showboot=short the wordmark.
   const [booted, setBooted] = useState(() => {
     try {
       const params = new URLSearchParams(location.search);
       const isPreview = params.has('adminpreview');
-      const showBootInPreview = params.get('showboot') === '1';
-      if (isPreview) return !showBootInPreview;
-      return false;
+      return isPreview && !['1', 'short'].includes(params.get('showboot'));
+    } catch (e) { return false; }
+  });
+  const [isShortBoot, setIsShortBoot] = useState(() => {
+    try {
+      if (IS_ADMIN_PREVIEW) return new URLSearchParams(location.search).get('showboot') === 'short';
+      return localStorage.getItem('amritos.boot') === 'seen';
     } catch (e) { return false; }
   });
   // Live content: starts from the synchronous snapshot, then streams from
@@ -3441,7 +4447,7 @@ function App() {
     if (!liveCos) return;
     const merged = resolveLiveCos(liveCos);
     const next = {};
-    ['accent', 'accentTone', 'scanlines', 'cursorStyle', 'cursorColor', 'botIcon', 'botIconColor', 'type', 'fontScale',
+    ['accent', 'accentTone', 'scanlines', 'cursorStyle', 'cursorColor', 'botIcon', 'botIconColor', 'botLook', 'bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark', 'type', 'fontScale',
       'headingFont', 'tracking', 'bgPattern', 'wallpaperBrightness', 'wallpaperIntensity', 'wallpaperAnimSpeed', 'wallpaperAnimPaused', 'wallpaperRandomness',
       'rainDirection', 'waveDirection', 'starSize', 'moonScale', 'cometDensity', 'cometDirection',
       'particleSize', 'particleDensity', 'particleOpacity', 'particleDrift', 'numberFormat', 'binaryFontSize',
@@ -3505,7 +4511,19 @@ function App() {
 
   const handleBootDone = useCallback(() => {
     setBooted(true);
+    if (!IS_ADMIN_PREVIEW) { try { localStorage.setItem('amritos.boot', 'seen'); } catch (e) { /* storage off */ } }
   }, []);
+  // In the admin preview, another splash animation or style plays as soon as it is chosen.
+  const { bootAnim, bootStyle } = uiCos;
+  const splash = `${bootAnim} ${bootStyle}`;
+  const lastSplash = useRef(splash);
+  useEffect(() => {
+    if (lastSplash.current === splash) return;
+    lastSplash.current = splash;
+    if (!isPreview) return;
+    setIsShortBoot(true);
+    setBooted(false);
+  }, [splash, isPreview]);
 
   const navActive = active === 'expertise' ? 'about' : active;
   const inIntro = active === 'intro';
@@ -3547,9 +4565,6 @@ function App() {
     || (theme === 'dark' ? 'assets/Amrit Dash - CV 2025 (Dark).pdf' : 'assets/Amrit Dash - CV 2025.pdf');
   const cvFileName = (cvMedia && cvMedia.name) || 'Amrit-Dash-CV.pdf';
 
-  const [cvThemeTipNonce, setCvThemeTipNonce] = useState(0);
-  const showCvThemeTip = useCallback(() => setCvThemeTipNonce((n) => n + 1), []);
-  const dismissCvThemeTip = useCallback(() => setCvThemeTipNonce(0), []);
 
   const { TweaksPanel, TweakSection, TweakColor, TweakToggle, TweakRadio, TweakSelect, TweakSlider } = window;
 
@@ -3570,7 +4585,7 @@ function App() {
 
   return (
     <ContentCtx.Provider value={liveContent}>
-      {!booted && <BootSequence onDone={handleBootDone} />}
+      {!booted && <BootSequence onDone={handleBootDone} anim={bootAnim} look={bootStyle} isShort={isShortBoot} />}
       <AnimatedWallpaper
         pattern={wpCos.bgPattern || 'grid'}
         color={wpTint}
@@ -3604,18 +4619,17 @@ function App() {
         <MenuBar
           theme={theme}
           active={navActive}
-          cvThemeTipNonce={cvThemeTipNonce}
-          onCvThemeTipDismiss={dismissCvThemeTip}
           onToggleTheme={() => chooseTheme(theme === 'dark' ? 'light' : 'dark')}
           onBotClick={handleBotClick}
           botPanelOpen={botPanelOpen && !useHeroBot}
           onBotPanelClose={() => setBotPanelOpen(false)}
           botIcon={uiCos.botIcon}
           botIconColor={uiCos.botIconColor}
+          botLook={uiCos.botLook}
           botPanelInputRef={botPanelInputRef} />
 
-        <Hero botIcon={uiCos.botIcon} botIconColor={uiCos.botIconColor} />
-        <AboutWindow cvUrl={cvUrl} cvVariant={cvVariant} cvFileName={cvFileName} onCvDownloaded={showCvThemeTip} />
+        <Hero botIcon={uiCos.botIcon} botIconColor={uiCos.botIconColor} botLook={uiCos.botLook} />
+        <AboutWindow cvUrl={cvUrl} cvVariant={cvVariant} cvFileName={cvFileName} />
         <ExpertiseWindow />
         <ExperienceFolder />
         <ProjectsDesktop />

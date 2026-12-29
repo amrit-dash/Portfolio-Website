@@ -268,7 +268,7 @@
   const CUSTOM_VIBE_ID_PREFIX = 'custom-';
   const COSMETIC_SNAPSHOT_KEYS = [
     'theme', 'accent', 'accentTone', 'type', 'fontScale', 'headingFont', 'tracking',
-    'scanlines', 'cursorStyle', 'cursorColor', 'botIcon', 'botIconColor',
+    'scanlines', 'cursorStyle', 'cursorColor', 'botIcon', 'botIconColor', 'botLook',
     'bgPattern', 'wallpaperBrightness', 'wallpaperIntensity', 'wallpaperAnimSpeed', 'wallpaperAnimPaused', 'wallpaperRandomness',
     'wallpaperUseAccent', 'wallpaperColor', 'vignetteIntensity', 'vignetteDirection',
     'rainDirection', 'waveDirection', 'starSize', 'moonScale', 'cometDensity', 'cometDirection',
@@ -834,7 +834,7 @@
     const parts = s.split(/\s*[–—-]\s+/);
     if (parts.length < 2) return { startedOn: s, endedOn: '' };
     const startedOn = parts[0].trim();
-    let endedOn = parts.slice(1).join(' – ').trim();
+    let endedOn = parts.slice(1).join(' - ').trim();
     if (/present/i.test(endedOn)) endedOn = '';
     return { startedOn, endedOn };
   }
@@ -843,7 +843,7 @@
     if (!entry || typeof entry !== 'object') return '';
     const started = String(entry.startedOn || '').trim();
     const ended = entry.current ? '' : String(entry.endedOn || '').trim();
-    if (started) return `${started} – ${ended || (entry.current ? 'Present' : '')}`.replace(/ – $/, '');
+    if (started) return `${started} - ${ended || (entry.current ? 'Present' : '')}`.replace(/ - $/, '');
     return String(entry.date || '').trim();
   }
 
@@ -864,7 +864,7 @@
     return row;
   }
 
-  /* Sub-roles keep one `date` string ("Aug 2026 – Present"). These helpers read
+  /* Sub-roles keep one `date` string ("Aug 2026 - Present"). These helpers read
      and write it, so the site, the admin and the agent agree on what it means. */
   function parseSubRoleDate(raw) {
     const s = String(raw || '').trim();
@@ -878,7 +878,7 @@
     const start = String(startedOn || '').trim();
     const end = current ? 'Present' : String(endedOn || '').trim();
     if (!end) return start;
-    return start || current ? [start, end].filter(Boolean).join(' – ') : `– ${end}`;
+    return start || current ? [start, end].filter(Boolean).join(' - ') : `- ${end}`;
   }
 
   /* The sub-role held now. Only a current company has one. */
@@ -907,6 +907,85 @@
     return { ...next, roles: orderSubRoles(next) };
   }
 
+  /* Where an open role lives in the work window: `designation.current` for the one held now,
+     else its number, counted from the first one in time. With a logo per sub-role the
+     sub-roles are separate clients, so the word is `client`. */
+  function experiencePath(entry, role) {
+    const start = (r) => Date.parse(`1 ${parseSubRoleDate(r.date).startedOn}`) || Number.MAX_VALUE; // without a date: last
+    const inTime = (Array.isArray(entry.roles) ? entry.roles : []).filter(Boolean).sort((a, b) => start(a) - start(b));
+    const isCurrent = role ? role === presentSubRole(entry) : !!entry.current;
+    const number = role ? inTime.indexOf(role) + 1 : 1;
+    const folder = String(entry.short || entry.company || entry.id || '').trim().toLowerCase();
+    const word = role && entry.logoPerRole ? 'client' : 'designation';
+    return `~/work/experience/${folder}/${word}.${isCurrent ? 'current' : number}`;
+  }
+
+  /* What the site shows for a company while the sub-role `roleId` is open (the first one
+     when there is no such ID). `titleFromRole`: the title follows the sub-role.
+     `logoPerRole`: each sub-role has its own logo. A sub-role without its own tech
+     stack or date shows the one of the company. */
+  function experienceView(entry, roleId) {
+    const roles = orderSubRoles(entry);
+    const role = roles.find((r) => r && r.id === roleId) || roles[0] || null;
+    const list = (value) => (Array.isArray(value) ? value : []);
+    return {
+      roles,
+      role,
+      title: (role && entry.titleFromRole && role.name) || entry.role || '',
+      date: (role && formatSubRoleDate(parseSubRoleDate(role.date))) || formatExperienceDateRange(entry),
+      path: experiencePath(entry, role),
+      bullets: list(role ? role.bullets : entry.bullets),
+      stack: role && list(role.stack).length ? role.stack : list(entry.stack),
+      logo: (role && entry.logoPerRole ? role.logo : entry.logo) || '',
+      logoName: (role && entry.logoPerRole ? role.name : entry.short || entry.company) || '',
+    };
+  }
+
+  /* One line of an info card: plain text, or `{ text, href, image }` with a link and a
+     photo of the certificate or award. What follows ` | ` or ` · ` is a small second line. */
+  function cardItem(item) {
+    const row = item && typeof item === 'object' ? item : { text: item };
+    const address = (value) => (/^https?:\/\//i.test(String(value || '').trim()) ? String(value).trim() : '');
+    const [text, ...note] = String(row.text || '').split(/\s+[|·]\s+/);
+    return { text: text.trim(), note: note.join(' · ').trim(), href: address(row.href), image: address(row.image) };
+  }
+
+  /* The photos of the About window: `photo` first, then `photos`. Each has a caption of its
+     own: the number in `photoStamp` counts up. */
+  function aboutPhotos(about) {
+    const row = about || {};
+    const all = [row.photo, ...(Array.isArray(row.photos) ? row.photos : [])]
+      .map((src) => (typeof src === 'string' ? src.trim() : '')).filter(Boolean);
+    const stamp = String(row.photoStamp || '').trim();
+    return [...new Set(all)].map((src, i) => ({
+      src,
+      stamp: stamp.replace(/\d+/, (n) => String(Number(n) + i).padStart(n.length, '0')),
+    }));
+  }
+
+  const CARD_SIGNS = ['trophy', 'certificate', 'cap', 'school', 'mask', 'mic', 'wand', 'none'];
+  /* What the four cards show until the owner picks: the first entry, then the ones below it. */
+  const CARD_SIGN_DEFAULTS = {
+    education: ['cap', 'school'], achievements: ['trophy'], certifications: ['certificate'], offduty: ['mask', 'wand'],
+  };
+
+  /* An info card as the site shows it. A card with only a list has no title: its label says
+     what it is. `more`: further entries under the first one, each with a title and a neon
+     sign of its own. */
+  function cardView(card) {
+    const items = (Array.isArray(card.items) ? card.items : []).map(cardItem).filter((i) => i.text);
+    const [first = 'none', next = 'none'] = CARD_SIGN_DEFAULTS[card.id] || [];
+    const signOf = (icon, fallback) => {
+      const sign = CARD_SIGNS.includes(icon) ? icon : fallback;
+      return sign === 'none' ? '' : sign;
+    };
+    const own = { title: card.title, sub: card.sub, body: card.body, sign: signOf(card.icon, first) };
+    const more = (Array.isArray(card.more) ? card.more : []).filter((m) => m && (m.title || m.body))
+      .map((m) => ({ title: m.title, sub: m.sub, body: m.body, sign: signOf(m.icon, next) }));
+    const onlyList = items.length > 0 && !String(card.body || '').trim();
+    return { items, sign: onlyList ? own.sign : '', points: [...(onlyList ? [] : [own]), ...more] };
+  }
+
   function coerceExperienceArray(arr) {
     if (!Array.isArray(arr)) return arr;
     return arr.map(normalizeExperienceEntry);
@@ -926,6 +1005,10 @@
     } else {
       row.tags = row.tags.map((t) => String(t).trim()).filter(Boolean);
     }
+    if (!['side', 'stacked', 'auto'].includes(row.layout)) delete row.layout;
+    if (row.featured !== true) delete row.featured;
+    row.result = typeof row.result === 'string' ? row.result.trim() : '';
+    if (!row.result) delete row.result;
     return row;
   }
 
@@ -934,7 +1017,7 @@
     const row = normalizeProjectItem(item);
     const title = String(row.title || 'New project').trim();
     if (!String(row.desc || '').trim() && title) {
-      row.desc = `${title} — portfolio project showcasing relevant work, stack, and outcomes.`;
+      row.desc = `${title}, one of the projects in this portfolio.`;
     }
     if (!row.tags.length) {
       const fromCat = String(row.cat || '').split(/[·|,]/).map((s) => s.trim()).filter(Boolean);
@@ -1015,10 +1098,16 @@
   function validateVignetteDirection(v) { return VIGNETTE_DIRECTIONS.includes(v); }
   function validateRadius(v) { return RADIUS_VALUES.includes(v); }
   const TRACKING_VALUES = ['tight', 'normal', 'wide'];
-  const BOT_ICON_IDS = ['brain-computer', 'brain', 'brain14', 'intelligence', 'bot-ai', 'brain-pc2', 'brain-pc'];
+  const BOT_ICON_IDS = ['robot', 'brain-computer', 'brain', 'brain14', 'intelligence', 'bot-ai', 'brain-pc2', 'brain-pc'];
   const BOT_ICON_COLORS = ['white', 'accent'];
+  const BOT_LOOKS = ['terminal', 'modern'];
+  const BOOT_ANIMS = ['click', 'rows', 'drop', 'scan', 'type', 'flicker', 'still'];
+  const BOOT_STYLES = ['terminal', 'clean', 'grid', 'accent'];
+  /* The menu bar in each theme. accent: a deep shade of the accent. dark: near black. cream: a darker cream. */
+  const MENU_BARS = { menuBarLight: ['accent', 'dark', 'cream'], menuBarDark: ['dark', 'accent'] }; // the first is the default
+  const OWN_KEYS = ['bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark']; // no vibe changes the splash or the menu bar
   /* All editable cosmetics.leaf keys — used by DEFAULT_COSMETICS + auditCosmeticsSync(). */
-  const COSMETICS_ALL_KEYS = COSMETIC_SNAPSHOT_KEYS.concat(['vibe', 'customVibes']);
+  const COSMETICS_ALL_KEYS = COSMETIC_SNAPSHOT_KEYS.concat(OWN_KEYS, ['vibe', 'customVibes']);
 
   function isHexColor(v) {
     return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim());
@@ -1086,6 +1175,19 @@
         break;
       case 'botIconColor':
         if (!BOT_ICON_COLORS.includes(value)) return { error: 'invalid-cosmetics', message: 'cosmetics.botIconColor must be "white" or "accent"' };
+        break;
+      case 'bootAnim':
+        if (!BOOT_ANIMS.includes(value)) return { error: 'invalid-cosmetics', message: `cosmetics.bootAnim must be one of: ${BOOT_ANIMS.join(', ')}` };
+        break;
+      case 'bootStyle':
+        if (!BOOT_STYLES.includes(value)) return { error: 'invalid-cosmetics', message: `cosmetics.bootStyle must be one of: ${BOOT_STYLES.join(', ')}` };
+        break;
+      case 'menuBarLight':
+      case 'menuBarDark':
+        if (!MENU_BARS[field].includes(value)) return { error: 'invalid-cosmetics', message: `cosmetics.${field} must be one of: ${MENU_BARS[field].join(', ')}` };
+        break;
+      case 'botLook':
+        if (!BOT_LOOKS.includes(value)) return { error: 'invalid-cosmetics', message: 'cosmetics.botLook must be "terminal" or "modern"' };
         break;
       case 'vibe':
         if (!getVibe(value) && !isCustomVibeId(value)) {
@@ -1189,8 +1291,12 @@
         : k === 'wallpaperUseAccent' || k === 'scanlines' ? true
         : k === 'customVibes' ? createDefaultCustomVibes()
         : k === 'vibe' ? 'classic'
-        : k === 'botIcon' ? 'brain-computer'
+        : k === 'botIcon' ? 'robot'
         : k === 'botIconColor' ? 'accent'
+        : k === 'botLook' ? 'terminal'
+        : k === 'bootAnim' ? 'click'
+        : k === 'bootStyle' ? 'terminal'
+        : MENU_BARS[k] ? MENU_BARS[k][0]
         : k === 'bgPattern' ? 'grid'
         : k === 'type' ? 'default'
         : k === 'headingFont' ? 'match'
@@ -1215,7 +1321,7 @@
     });
     const gaps = {
       missingInDefaults: COSMETICS_ALL_KEYS.filter((k) => !(k in def)),
-      missingInSnapshotKeys: defaultKeys.filter((k) => k !== 'vibe' && k !== 'customVibes' && !COSMETIC_SNAPSHOT_KEYS.includes(k)),
+      missingInSnapshotKeys: defaultKeys.filter((k) => !OWN_KEYS.includes(k) && k !== 'vibe' && k !== 'customVibes' && !COSMETIC_SNAPSHOT_KEYS.includes(k)),
       validateOk: validateFields,
       hintMissing: COSMETICS_ALL_KEYS.filter((k) => {
         const tokens = [k, k.replace(/([A-Z])/g, (m) => ' ' + m.toLowerCase()).trim()];
@@ -1237,7 +1343,7 @@
       'Per-pattern: honeycombStyle (outline|fill) · honeycombGlowDensity (0–100 max % of hex cells glowing at once on honeycombGlow) · rainDirection · waveDirection · starSize · moonScale (cosmos crescent scale) · cometDensity · cometDirection · particleSize · particleDensity · particleOpacity · particleDrift · numberFormat · binaryFontSize · fluidSize · fluidMorphSpeed (fluidcore blob scale + morph/flow rate; wallpaperAnimSpeed controls rotation) · cursorInteractStrength · cursorTrailLength (interactive wallpaper trail) · cursorParticleDensity · cursorSweepRadius (snowinteractive)',
       'cursorEffect (none|trail|comet|ripple|spark|glow) — global overlay independent of wallpaper · cursorEffectTrailStyle (glow|line|dotted|particles) · cursorEffectTrailLength · cursorEffectIntensity · cursorEffectRippleCount (ripple burst: 0=1 ring · 100=8 varied) · cursorEffectRippleSpeed (0=slow expansion · 100=fast) · cursorEffectCometDirection (cursor|up|down|random) · cursorEffectCometIntensity · cursorEffectCometSpeed',
       'vignetteIntensity (0=off) · vignetteDirection · glow · radius · scanlines · cursorStyle · cursorColor · cursorRingLag (0=snappy ring follow · 100=floaty trail on ring/trail cursors) · uiGlassOpacity (0=opaque panels · 100=translucent windows/bot/expertise cards with blur)',
-      'botIcon · botIconColor · vibe (built-in preset id or custom-* slot id; segments: dark, light, retro, bold, multi-tone; admin shows ' + getVisibleVibes().length + ' core presets — ' + getExtendedVibes().length + ' extended tier hidden by default; agent applyVibePreset accepts any id) · customVibes (unlimited saved slots). Read: readAppearanceConfig. Write: setContentPath (cosmetics.*), updateAppearance (batch fields), applyVibePreset / applyCustomVibe, saveCustomVibe.',
+      'botIcon · botIconColor · botLook (amrit-bot chat: terminal|modern) · bootAnim (how the splash wordmark moves: ' + BOOT_ANIMS.join('|') + ') · bootStyle (splash background: ' + BOOT_STYLES.join('|') + ') · menuBarLight (menu bar in light mode: ' + MENU_BARS.menuBarLight.join('|') + ') · menuBarDark (menu bar in dark mode: ' + MENU_BARS.menuBarDark.join('|') + ') · vibe (built-in preset id or custom-* slot id; segments: dark, light, retro, bold, multi-tone; admin shows ' + getVisibleVibes().length + ' core presets — ' + getExtendedVibes().length + ' extended tier hidden by default; agent applyVibePreset accepts any id) · customVibes (unlimited saved slots). Read: readAppearanceConfig. Write: setContentPath (cosmetics.*), updateAppearance (batch fields), applyVibePreset / applyCustomVibe, saveCustomVibe.',
       'Multi-tone presets: wallpaperUseAccent false + explicit wallpaperColor for pattern ink; cursorColor often differs from accent and wallpaper tint.',
       'Static honeycomb: honeycombStyle outline (grid lines) · fill (sparse filled cells via wallpaperIntensity). Animated: honeycombGlow (staggered accent hex pulses · honeycombGlowDensity caps simultaneous glow count).',
       'Interactive wallpapers: snowinteractive (continuous snowfall swept by cursor) · ripplepool (cursor disturbs water ripples) · fireflies (motes scatter from cursor).',
@@ -1693,6 +1799,13 @@
     return { patternColor, accentColor: accent };
   }
 
+  /** The color of pattern lines. On light paper a bright accent disappears, so it gets dark ink mixed in. */
+  function patternLine(color, theme) {
+    return theme === 'light'
+      ? 'color-mix(in oklab, color-mix(in oklab, ' + color + ' 45%, #3f4420) 26%, transparent)'
+      : 'color-mix(in oklab, ' + color + ' 38%, transparent)';
+  }
+
   function applyWallpaperVarsToRoot(root, cos, tonedAccent) {
     if (!root) return;
     const c = cos && typeof cos === 'object' ? cos : {};
@@ -1729,8 +1842,7 @@
     root.style.setProperty('--wp-rand-phase-a', (wp.randPhaseA || '0') + 'deg');
     root.style.setProperty('--wp-rand-phase-b', (wp.randPhaseB || '0') + 'deg');
     root.style.setProperty('--wp-column-count', wp.columnCount.toString());
-    const gridMix = root.dataset.theme === 'light' ? '32%' : '38%';
-    root.style.setProperty('--grid', 'color-mix(in oklab, var(--wallpaper-color) ' + gridMix + ', transparent)');
+    root.style.setProperty('--grid', patternLine('var(--wallpaper-color)', root.dataset.theme));
     const bgPat = healBgPattern(c.bgPattern);
     if (bgPat === 'honeycomb') {
       const honeyStyle = HONEYCOMB_STYLES.includes(c.honeycombStyle) ? c.honeycombStyle : 'outline';
@@ -1794,8 +1906,7 @@
     root.style.setProperty('--w2-wp-opacity', wp.opacity.toString());
     root.style.setProperty('--w2-wp-size', wp.size + 'px');
     root.style.setProperty('--w2-wp-field-size', wp.fieldSize + 'px');
-    const gridMix = root.dataset.theme === 'light' ? '32%' : '38%';
-    root.style.setProperty('--w2-grid', 'color-mix(in oklab, var(--w2-wallpaper-color) ' + gridMix + ', transparent)');
+    root.style.setProperty('--w2-grid', patternLine('var(--w2-wallpaper-color)', root.dataset.theme));
     const bgPat = layer.pattern;
     if (layer.static) {
       root.dataset.bg2 = bgPat;
@@ -1852,18 +1963,18 @@
     };
   }
   /* Theme-aware edge tint for wallpaper vignette (painted on body::after, above wallpaper).
-     Dark mode: black ink. Light mode: warm white/cream ink — not dark brown. */
+     Dark mode: black ink. Light mode: olive ink, thinner than the black one; cream on cream paper cannot be seen. */
   function buildWallpaperVignetteOverlay(direction, intensity, theme) {
     const i = clampCosmeticNumber(intensity, 0, 100, 0) / 100;
     if (i <= 0 || !direction || direction === 'none') return null;
     const light = theme === 'light';
     const peak = light
-      ? 0.1 + 0.9 * Math.pow(i, 0.55)
+      ? 0.06 + 0.44 * Math.pow(i, 0.7)
       : 0.14 + 0.86 * Math.pow(i, 0.5);
     const mid = peak * 0.58;
     const reach = Math.round(32 + 68 * i);
     const midStop = Math.round(reach * 0.42);
-    const ink = light ? '255,252,245' : '0,0,0';
+    const ink = light ? '96,88,52' : '0,0,0';
     const c = (a) => 'rgba(' + ink + ',' + Math.min(1, a).toFixed(3) + ')';
     switch (direction) {
       case 'center': {
@@ -1901,51 +2012,52 @@
     }
   }
   /* Optional wallpaper-layer mask (opaque = visible). Supplements overlay at high intensity.
-     Mask luminance is theme-neutral (#000 = visible); overlay carries theme ink color. */
+     #000 = visible; the overlay carries the ink color of the theme. */
   function buildWallpaperVignetteMask(direction, intensity, theme) {
     const i = clampCosmeticNumber(intensity, 0, 100, 0) / 100;
     if (i <= 0 || !direction || direction === 'none') return { mask: 'none', composite: null };
     const edge = Math.round(24 + 62 * i);
     const cornerReach = Math.round(48 + 52 * i);
-    /* CSS mask: black = show wallpaper, transparent = hide. Same shape both themes. */
+    /* CSS mask: black = show wallpaper, transparent = hide. On light paper the edges keep part of it. */
     const vis = '#000';
+    const gone = theme === 'light' ? 'rgba(0,0,0,.45)' : 'transparent';
     switch (direction) {
       case 'center': {
         const inner = Math.round(54 - 50 * i);
         const outer = Math.round(86 - 24 * i);
-        return { mask: 'radial-gradient(ellipse 90% 82% at center, ' + vis + ' ' + inner + '%, transparent ' + outer + '%)', composite: null };
+        return { mask: 'radial-gradient(ellipse 90% 82% at center, ' + vis + ' ' + inner + '%, ' + gone + ' ' + outer + '%)', composite: null };
       }
       case 'all': {
         const inner = Math.round(38 - 34 * i);
         const outer = Math.round(88 - 26 * i);
-        return { mask: 'radial-gradient(ellipse 102% 98% at center, ' + vis + ' ' + inner + '%, transparent ' + outer + '%)', composite: null };
+        return { mask: 'radial-gradient(ellipse 102% 98% at center, ' + vis + ' ' + inner + '%, ' + gone + ' ' + outer + '%)', composite: null };
       }
       case 'top':
-        return { mask: 'linear-gradient(to bottom, transparent 0%, ' + vis + ' ' + edge + '%)', composite: null };
+        return { mask: 'linear-gradient(to bottom, ' + gone + ' 0%, ' + vis + ' ' + edge + '%)', composite: null };
       case 'bottom':
-        return { mask: 'linear-gradient(to top, transparent 0%, ' + vis + ' ' + edge + '%)', composite: null };
+        return { mask: 'linear-gradient(to top, ' + gone + ' 0%, ' + vis + ' ' + edge + '%)', composite: null };
       case 'left':
-        return { mask: 'linear-gradient(to right, transparent 0%, ' + vis + ' ' + edge + '%)', composite: null };
+        return { mask: 'linear-gradient(to right, ' + gone + ' 0%, ' + vis + ' ' + edge + '%)', composite: null };
       case 'right':
-        return { mask: 'linear-gradient(to left, transparent 0%, ' + vis + ' ' + edge + '%)', composite: null };
+        return { mask: 'linear-gradient(to left, ' + gone + ' 0%, ' + vis + ' ' + edge + '%)', composite: null };
       case 'horizontal':
         return {
-          mask: 'linear-gradient(to bottom, transparent 0%, ' + vis + ' ' + edge + '%), linear-gradient(to top, transparent 0%, ' + vis + ' ' + edge + '%)',
+          mask: 'linear-gradient(to bottom, ' + gone + ' 0%, ' + vis + ' ' + edge + '%), linear-gradient(to top, ' + gone + ' 0%, ' + vis + ' ' + edge + '%)',
           composite: 'add',
         };
       case 'vertical':
         return {
-          mask: 'linear-gradient(to right, transparent 0%, ' + vis + ' ' + edge + '%), linear-gradient(to left, transparent 0%, ' + vis + ' ' + edge + '%)',
+          mask: 'linear-gradient(to right, ' + gone + ' 0%, ' + vis + ' ' + edge + '%), linear-gradient(to left, ' + gone + ' 0%, ' + vis + ' ' + edge + '%)',
           composite: 'add',
         };
       case 'top-left':
-        return { mask: 'radial-gradient(ellipse 110% 110% at top left, transparent 0%, ' + vis + ' ' + cornerReach + '%)', composite: null };
+        return { mask: 'radial-gradient(ellipse 110% 110% at top left, ' + gone + ' 0%, ' + vis + ' ' + cornerReach + '%)', composite: null };
       case 'top-right':
-        return { mask: 'radial-gradient(ellipse 110% 110% at top right, transparent 0%, ' + vis + ' ' + cornerReach + '%)', composite: null };
+        return { mask: 'radial-gradient(ellipse 110% 110% at top right, ' + gone + ' 0%, ' + vis + ' ' + cornerReach + '%)', composite: null };
       case 'bottom-left':
-        return { mask: 'radial-gradient(ellipse 110% 110% at bottom left, transparent 0%, ' + vis + ' ' + cornerReach + '%)', composite: null };
+        return { mask: 'radial-gradient(ellipse 110% 110% at bottom left, ' + gone + ' 0%, ' + vis + ' ' + cornerReach + '%)', composite: null };
       case 'bottom-right':
-        return { mask: 'radial-gradient(ellipse 110% 110% at bottom right, transparent 0%, ' + vis + ' ' + cornerReach + '%)', composite: null };
+        return { mask: 'radial-gradient(ellipse 110% 110% at bottom right, ' + gone + ' 0%, ' + vis + ' ' + cornerReach + '%)', composite: null };
       default:
         return { mask: 'none', composite: null };
     }
@@ -1965,7 +2077,7 @@
       return;
     }
     root.style.setProperty('--wp-vignette-overlay', overlay);
-    root.style.setProperty('--wp-vignette-ink', theme === 'light' ? '255,252,245' : '0,0,0');
+    root.style.setProperty('--wp-vignette-ink', theme === 'light' ? '96,88,52' : '0,0,0');
     const { mask, composite } = buildWallpaperVignetteMask(direction, intensity, theme);
     if (mask && mask !== 'none' && intensity >= 18) {
       root.style.setProperty('--wp-vignette-mask', mask);
@@ -2090,6 +2202,11 @@
     presentSubRole,
     orderSubRoles,
     setPresentSubRole,
+    experienceView,
+    aboutPhotos,
+    cardItem,
+    cardView,
+    CARD_SIGNS,
     normalizeProjectItem,
     applyProjectDefaults,
     validateProjectItem,
