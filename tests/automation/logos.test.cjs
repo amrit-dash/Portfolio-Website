@@ -38,6 +38,17 @@ test('a company name leads to the logo on its website', async () => {
   assert.match(logos[0].preview, /^data:image\/svg\+xml;base64,/);
 });
 
+test('the symbol comes before the logo with the company name', async () => {
+  const symbol = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><path d="M0 0h64v64H0z"/></svg>';
+  const { logos } = await findLogos({ query: 'Acme', ...world({ 'https://acme.test.com/icon.svg': () => new Response(symbol) }) });
+  assert.deepEqual(logos.map(({ url }) => url), ['https://acme.test.com/icon.svg', 'https://acme.test.com/img/acme-logo.svg']);
+});
+
+test('a shop icon is asked for in its original size', () => {
+  const html = '<link rel="icon" href="//acme.test.com/cdn/shop/files/icon.png?crop=center&height=32&v=17&width=32">';
+  assert.deepEqual(logoAddresses(html, 'https://acme.test.com/', 'Acme').map(({ address }) => address), ['https://acme.test.com/cdn/shop/files/icon.png?v=17']);
+});
+
 test('an empty name is refused before any request', async () => {
   const w = world();
   await assert.rejects(findLogos({ query: '  ', ...w }), { code: 'invalid-request' });

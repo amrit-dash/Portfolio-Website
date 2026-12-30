@@ -2712,6 +2712,11 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   .info-item__note { max-width: none; text-align: left; }
   .info-point__head { gap: 20px; }
   .info-card:not([data-sign-side="right"]) .info-point__head { margin-left: 4px; }
+  /* Room for a thumb around the small links */
+  .contact-card div:not(.links-row) > a { padding-block: 9px; margin-block: -4px; }
+  .contact-card .links-row a { padding-block: 10px; }
+  .dock-go-top { min-height: 44px; }
+  .console .console__chip, .bot-link { min-height: 36px; }
   .neon { width: 56px; height: 56px; }
   .exp-detail__role { font-size: 21px; }
   .section .window__titlebar { gap: 10px; }

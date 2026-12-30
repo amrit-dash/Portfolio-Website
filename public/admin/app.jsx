@@ -94,7 +94,7 @@ function Overview({ content, analytics, draftChanges, hasUnpublishedEdits, showS
       {!hasData && (
         <div className="callout">
           <AdminIcon name="info" size={16} />
-          <div style={{ flex: 1 }}>No analytics yet. Open the <a href="index.html" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>live portfolio</a> in another tab — page views, CV downloads, project opens and bot chats are logged client-side to <code>localStorage.amritos.events</code> and aggregated here.</div>
+          <div style={{ flex: 1 }}>No visits counted yet. Page views, CV downloads, project opens and bot chats on the live site show up here.</div>
         </div>
       )}
 
@@ -369,6 +369,38 @@ function formatHistoryTime(ts) {
   return iso ? new Date(iso).toLocaleString() : '—';
 }
 
+/* Opens every link of the draft from the server and lists the ones that lead nowhere. */
+function LinkCheck({ go }) {
+  const { Panel, Btn } = window.ADMIN_UI;
+  const [state, setState] = React.useState({}); // { busy, checked, broken, problem }
+  const run = async () => {
+    setState({ busy: true });
+    let answer;
+    try { answer = await window.ADMIN_STORE.Store.automation('checkLinks', {}); } catch (e) { answer = null; }
+    setState(answer && !answer.error ? answer : { problem: (answer && answer.message) || 'The server did not answer. Try again.' });
+  };
+  const { busy, checked, broken, problem } = state;
+  return (
+    <Panel title="Links" sub="projects, contact, cards" actions={<Btn sm icon="search" onClick={run} disabled={busy}>{busy ? 'Checking…' : 'Check links'}</Btn>}>
+      <p className="helptext" style={{ margin: 0 }} role={problem ? 'alert' : 'status'} data-tone={problem ? 'error' : undefined}>
+        {problem || (busy ? 'Opening every link. This can take half a minute.'
+          : !broken ? 'Opens every link in your draft and lists the ones that lead nowhere.'
+          : broken.length ? `${broken.length} of ${checked} links need a look.` : `All ${checked} links work.`)}
+      </p>
+      {broken && broken.length > 0 && (
+        <ul className="linkcheck">
+          {broken.map((l, i) => (
+            <li key={i}>
+              <span><b>{l.where}</b> · {l.label}<small>{l.problem}</small><small className="mono">{l.href}</small></span>
+              <Btn sm kind="ghost" onClick={() => go(l.route)}>Open</Btn>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
 function SyncPage({
   publishedAt, draftArchive, publishedVersions, onPublish, onSyncFromPublished,
   onPreview, onRevertVersion, onRevertDraft, canPublish, publishing, revertingVersionId,
@@ -413,6 +445,8 @@ function SyncPage({
           <p className="helptext sync-deploy__meta">Live site updated {new Date(publishedAt).toLocaleString()}</p>
         )}
       </Panel>
+
+      <LinkCheck go={go} />
 
       <Panel title="Version history" sub="last 3 retained">
         {publishedVersions.length === 0 ? (

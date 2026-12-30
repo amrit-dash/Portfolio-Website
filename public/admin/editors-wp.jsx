@@ -201,6 +201,7 @@ function WorkEditor({ content, setAt }) {
   };
   const add = () => { const next = [...list, { id: slug('role ' + (list.length + 1)), company: 'New company', role: 'Role', sub: '', startedOn: '', endedOn: '', short: 'New', current: false, desc: '', bullets: [], stack: [] }]; setAt('experience', next); setOpen(next.length - 1); };
 
+  const logoOf = (e) => window.SHARED_SCHEMA.experienceView(e).logo;
   return (
     <div className="canvas--narrow">
       <PageHead eyebrow="/WORK.HISTORY" title="Work history">Each company is a tab in the work folder. Expand one to edit titles, dates, bullets, multi-tag tech stacks and optional sub-roles. Drag to reorder.</PageHead>
@@ -209,7 +210,7 @@ function WorkEditor({ content, setAt }) {
       </div>}>
         <Reorderable items={list} getKey={(e, i) => e.id || i} onReorder={(next) => setAt('experience', next)}
           renderItem={(e, i, { gripProps }) => (
-            <ListItem layout="card" gripProps={gripProps} icon={<AdminIcon name="work" size={15} />}
+            <ListItem layout="card" gripProps={gripProps} thumb={logoOf(e) || undefined} icon={logoOf(e) ? undefined : <AdminIcon name="work" size={15} />}
               title={<span className="item__title-inline">{e.company}{e.current && <span className="item__current-role"><span className="current-dot" aria-hidden="true" /><span className="current-role-label">Current role</span></span>}</span>}
               sub={`${window.SHARED_SCHEMA.experienceView(e).title} · ${formatExpDates(e)}${e.roles ? ' · ' + e.roles.length + ' sub-roles' : ''}`}
               open={open === i} onToggle={() => setOpen(open === i ? null : i)}

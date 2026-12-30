@@ -6,6 +6,7 @@ const { labelOf } = require('./error-label');
 // name -> async (body, deps) => ({ status, body })
 const ACTIONS = {
   ...require('./accounts').actions,
+  ...require('./link-check').actions,
   ...require('./logos').actions,
   ...require('./pipeline').actions,
   ...require('./review').actions,

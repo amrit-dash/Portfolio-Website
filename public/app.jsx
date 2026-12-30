@@ -877,15 +877,13 @@ function ComedyCard() {
     </div>);
 }
 
+/* The featured projects, filled up with the newest others. */
 function ProjectsCard() {
+  const all = (useSiteContent().projects || []).filter((p) => p && !p.hidden);
+  const list = [...all.filter((p) => p.featured), ...all.filter((p) => !p.featured)].slice(0, 6);
   return (
     <div className="bot-card">
-      <div className="bot-card__row"><b>Test Made Easy</b>: AI question extractor &amp; LaTeX formatter for teachers</div>
-      <div className="bot-card__row"><b>GenkiFlow IDE</b>: Web IDE with Google Genkit AI baked in</div>
-      <div className="bot-card__row"><b>Rx Workspace</b>: SaaS prescription generator for doctors</div>
-      <div className="bot-card__row"><b>Overlay Recorder</b>: SwiftUI iOS screen recorder with PiP camera</div>
-      <div className="bot-card__row"><b>Nothing BOT Comedy</b>: WhatsApp spot-booking bot, 150+ users</div>
-      <div className="bot-card__row"><b>Coffee Mapper</b>: Flutter field-agent app, live on Play Store</div>
+      {list.map((p) => <div key={p.id} className="bot-card__row"><b>{p.title}</b>{p.cat && `: ${p.cat}`}</div>)}
     </div>);
 }
 
@@ -900,31 +898,31 @@ function StackCard() {
 
 }
 
+/* The key facts of the About section, plus two that only the chat has. */
 function StatsCard() {
+  const stats = window.SHARED_SCHEMA.aboutStats(useSiteContent().about);
   return (
     <div className="bot-card">
-      <div className="bot-card__row"><b>5 yrs</b> building automation</div>
-      <div className="bot-card__row"><b>8</b> projects shipped &amp; live</div>
+      {stats.map((s, i) => <div key={i} className="bot-card__row"><b>{s.value}</b> {s.label}</div>)}
       <div className="bot-card__row"><b>4</b> CAA clients gone live</div>
       <div className="bot-card__row"><b>150+</b> users on shipped bots</div>
-      <div className="bot-card__row"><b>AIR 1</b> Digit CTC VI</div>
     </div>);
 
 }
 
+/* What the Contact section shows, plus About.me. */
 function LinksCard() {
+  const c = useSiteContent().contact || {};
+  const socials = Array.isArray(c.socials) ? c.socials : SOCIALS;
   const links = [
-    { name: 'linkedin', href: 'https://linkedin.com/in/amritdash60', label: 'LinkedIn' },
-    { name: 'github', href: 'https://github.com/amrit-dash', label: 'GitHub' },
-    { name: 'instagram', href: 'https://www.instagram.com/_amrit_dash_', label: 'Instagram' },
-    { name: 'whatsapp', href: 'https://wa.me/917978416962', label: 'WhatsApp' },
-    { name: 'email', href: 'mailto:amrit.dash60@gmail.com', label: 'Email' },
+    ...socials.map((s) => ({ name: s.icon, href: window.SHARED_SCHEMA.webAddress(s.href), label: s.label || s.icon })),
+    ...(c.email ? [{ name: 'email', href: 'mailto:' + c.email, label: 'Email' }] : []),
     { name: 'aboutme', href: 'https://about.me/amritdash', label: 'About.me' }];
 
   return (
     <div className="bot-links">
       {links.map((l) =>
-        <a key={l.name} className="bot-link" href={l.href} target="_blank" rel="noreferrer">
+        <a key={l.label} className="bot-link" href={l.href} target="_blank" rel="noreferrer">
           <Icon name={l.name} size={14} />
           <span>{l.label}</span>
         </a>
@@ -933,21 +931,16 @@ function LinksCard() {
 
 }
 
+/* The companies of the Work section with the title held last. */
 function WorkCard() {
+  const list = useSiteContent().experience;
   return (
     <div className="bot-card">
-      <div className="bot-card__row">
-        <b>Contour Education</b><br />
-        Internal Product Developer · Aug 2025 to now
-      </div>
-      <div className="bot-card__row">
-        <b>HighRadius</b><br />
-        Script Automation Lead · CAA consultant
-      </div>
-      <div className="bot-card__row">
-        <b>Axelerant</b><br />
-        Business Automation Engineer
-      </div>
+      {(Array.isArray(list) ? list : []).filter(Boolean).map((e, i) =>
+        <div key={e.id || i} className="bot-card__row">
+          <b>{e.short || e.company}</b>{e.current && ' · now'}<br />
+          {window.SHARED_SCHEMA.experienceView(e).title}
+        </div>)}
     </div>);
 
 }
@@ -1483,7 +1476,7 @@ function Hero({ botIcon, botIconColor, botLook }) {
         <p className="hero__role" data-reveal data-reveal-type="up" data-reveal-delay="2" dangerouslySetInnerHTML={rt(h.role)} />
         <div className="hero__cta-row" data-reveal data-reveal-type="up" data-reveal-delay="3">
           {ctas.map((c, i) => (
-            <a key={i} href={c.href || '#'} className={'btn' + (c.primary ? ' btn--primary' : '')}
+            <a key={i} href={window.SHARED_SCHEMA.webAddress(c.href) || '#'} className={'btn' + (c.primary ? ' btn--primary' : '')}
               onClick={() => logEvent('cta:click', { label: c.label, href: c.href || '' })}>
               {c.label}{c.primary && <BtnArrow />}
             </a>
@@ -2379,7 +2372,7 @@ function ProjectModal({ project, list = [], onOpen, onClose }) {
             {links.length > 0 &&
               <div className="project-modal__buttons" data-comment-anchor="bb9fb0b309-div-929-13">
                 {links.map((l, i) =>
-                  <a key={i} href={l.href} target="_blank" rel="noreferrer" className={isCode(l) && !links.every(isCode) ? 'btn' : 'btn btn--primary'}
+                  <a key={i} href={window.SHARED_SCHEMA.webAddress(l.href)} target="_blank" rel="noreferrer" className={isCode(l) && !links.every(isCode) ? 'btn' : 'btn btn--primary'}
                     onClick={() => logEvent('link:click', { label: l.label, href: l.href, project: project.id })}>
                     {l.label} <BtnArrow />
                   </a>
@@ -2569,7 +2562,7 @@ function ContactWindow() {
                 <label>SOCIAL</label>
                 <div className="links-row">
                   {socials.map((s, i) => (
-                    <a key={s.label || i} href={s.href} target="_blank" rel="noreferrer"
+                    <a key={s.label || i} href={window.SHARED_SCHEMA.webAddress(s.href)} target="_blank" rel="noreferrer"
                       onClick={() => logEvent('social:click', { label: s.label || s.icon, href: s.href })}>
                       <Icon name={s.icon} size={13} />
                       <span>{s.label}</span>
@@ -2609,7 +2602,7 @@ function Dock() {
         </button>
       </div>
       <div className="dock-rail">
-        <div className="dock-copy"><span style={{ color: 'var(--accent)' }}>©</span> <span style={{ color: 'var(--accent)' }}>AMRIT DASH</span> <span style={{ color: 'var(--accent)' }}>2026</span></div>
+        <div className="dock-copy"><span style={{ color: 'var(--accent)' }}>©</span> <span style={{ color: 'var(--accent)' }}>AMRIT DASH</span> <span style={{ color: 'var(--accent)' }}>{new Date().getFullYear()}</span></div>
         <div className="dock-built">BUILT WITH STACKS OF RED BULLS</div>
       </div>
     </footer>);

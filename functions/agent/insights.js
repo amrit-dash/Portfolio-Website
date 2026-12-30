@@ -1,6 +1,7 @@
 /* Read-only insight helpers — draft summaries, diffs, health, search, analytics. */
 
 const { stripKeys } = require('./publish');
+const { linksOf } = require('../automation/link-check');
 const { deepClone, getAtPath } = require('./content-ops');
 
 function stableStringify(value) {
@@ -168,6 +169,10 @@ function getSiteHealth(content) {
       }
     });
   }
+
+  linksOf(c).forEach(({ href, label, where, route }) => {
+    if (!/^https?:\/\//i.test(href)) issues.push({ severity: 'error', path: route, message: `Link "${label}" (${where}) has no https://: ${href}` });
+  });
 
   if (!Array.isArray(c.expertise) || !c.expertise.length) {
     issues.push({ severity: 'warn', path: 'expertise', message: 'Expertise section is empty' });

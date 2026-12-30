@@ -481,7 +481,7 @@ const Store = {
 
   /* ---------- Operational settings (config/settings, owner-only) ---------- */
   async fsLoadSettings() {
-    const defaults = { botRatePerHour: 30, trackRatePerHour: 120, eventRetentionDays: 30 };
+    const defaults = { botRatePerHour: 30, trackRatePerHour: 120, eventRetentionDays: 30, agentDailyTurnCap: 200 };
     if (!this.fsReady()) return defaults;
     try { const s = await window.fb.db.doc('config/settings').get(); return { ...defaults, ...(s.exists ? s.data() : {}) }; }
     catch (e) { return defaults; }

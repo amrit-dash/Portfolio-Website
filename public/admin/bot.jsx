@@ -542,7 +542,10 @@ function BotAdmin({ content, setAt, saveLLMConfig, synced }) {
               <Field label="Event retention (days)" hint="how long the recent-activity feed keeps individual events">
                 <div className="zoomrow" style={{ marginTop: 0 }}><span className="lbl" style={{ minWidth: 70 }}>{limits.eventRetentionDays}d</span><input className="rng" type="range" min="7" max="180" step="7" value={limits.eventRetentionDays} onChange={(e) => setLimit('eventRetentionDays', Number(e.target.value))} /></div>
               </Field>
-              <p className="helptext" style={{ marginTop: 4 }}>Rate limits take effect immediately on save. Counters (totals) are never deleted — only the per-event feed is pruned to the retention window.</p>
+              <Field label="Agent turns per day" hint="your own agent; projects drafted by workflows count too">
+                <div className="zoomrow" style={{ marginTop: 0 }}><span className="lbl" style={{ minWidth: 70 }}>{limits.agentDailyTurnCap}</span><input className="rng" type="range" min="10" max="500" step="10" value={limits.agentDailyTurnCap} onChange={(e) => setLimit('agentDailyTurnCap', Number(e.target.value))} /></div>
+              </Field>
+              <p className="helptext" style={{ marginTop: 4 }}>Limits take effect as soon as you save. Totals are never deleted, only the activity feed is cut to the days above.</p>
             </Panel>
           )}
         </div>

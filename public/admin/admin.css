@@ -2865,6 +2865,18 @@ body::before {
    padding-top: 14px;
 }
 
+/* On white, as on the site */
+.panel--work .minithumb {
+   padding: 4px;
+   background: #fff;
+   object-fit: contain;
+}
+
+.linkcheck { list-style: none; margin: 14px 0 0; padding: 0; }
+.linkcheck li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.linkcheck li > span { flex: 1; min-width: 0; font-size: 13px; }
+.linkcheck small { display: block; margin-top: 3px; color: var(--fg-mute); font-size: 12px; overflow-wrap: anywhere; }
+
 .panel--projects .minithumb,
 .panel--projects .miniico {
    width: 52px;
@@ -4292,6 +4304,11 @@ body::before {
    .callout--actions {
       flex-wrap: wrap;
       align-items: flex-start;
+   }
+
+   /* Below the text: next to it, a phone leaves neither enough room. */
+   .callout--actions > .callout__actions {
+      flex: 1 1 100%;
    }
 
    .callout__actions {

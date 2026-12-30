@@ -22,6 +22,9 @@ as a full-time side hustle.
 - **Now: Contour Education.** Internal Product Developer. Automating student operations: onboarding, class
   allocation, attendance and parent-student comms. 100+ workflows live across
   Make.com, Zapier, n8n and Apps Script.
+- **In between: Freelance.** A RAG chatbot for BeGig, the Coffee Mapper Android app
+  and dashboard for the Coffee Development Trust in Koraput, Shopify sections for
+  Kunsquad and a WhatsApp spot-booking bot for Nothing BOT Comedy.
 - **Then: Axelerant.** Business Automation Engineer. End-to-end flows for
   employee onboarding, appraisals and offboarding across Make, Zapier and Zoho.
 - **Before: HighRadius.** Cash App Automation consultant. Took 4 enterprise

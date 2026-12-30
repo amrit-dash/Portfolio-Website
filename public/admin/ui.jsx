@@ -170,9 +170,16 @@ function Btn({ kind, sm, icon, children, onClick, type, disabled, title, classNa
 
 /* ---------- Form fields ---------- */
 function Field({ label, hint, req, children, className = '' }) {
+  // The label names the first control in the field: for screen readers, and a click on it goes there.
+  const id = React.useId();
+  const box = React.useRef(null);
+  React.useEffect(() => {
+    const control = box.current.querySelector('input:not([type="hidden"]):not([type="file"]), textarea, select');
+    if (control && !control.id) control.id = id;
+  });
   return (
-    <div className={'field' + (className ? ' ' + className : '')}>
-      {label && <label>{label}{req && <span className="req">*</span>}{hint && <span style={{ marginLeft: 'auto', color: 'var(--fg-mute)', letterSpacing: 0 }}>{hint}</span>}</label>}
+    <div ref={box} className={'field' + (className ? ' ' + className : '')}>
+      {label && <label htmlFor={id}>{label}{req && <span className="req">*</span>}{hint && <span style={{ marginLeft: 'auto', color: 'var(--fg-mute)', letterSpacing: 0 }}>{hint}</span>}</label>}
       {children}
     </div>
   );

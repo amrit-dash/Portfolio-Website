@@ -941,6 +941,12 @@
     };
   }
 
+  /* A link as it was typed. "example.com" would lead to a page of this site, so it gets https://. */
+  function webAddress(href) {
+    const text = String(href == null ? '' : href).trim();
+    return /^(?:[a-z0-9-]+\.)+[a-z]{2,24}(?:[/?#:]|$)/i.test(text) ? 'https://' + text : text;
+  }
+
   /* One line of an info card: plain text, or `{ text, href, image }` with a link and a
      photo of the certificate or award. What follows ` | ` or ` · ` is a small second line. */
   function cardItem(item) {
@@ -2227,7 +2233,7 @@ function aboutPhotos(about) {
     orderSubRoles,
     setPresentSubRole,
     experienceView,
-    aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
+    webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
     cardItem,
     cardView,
     CARD_SIGNS,

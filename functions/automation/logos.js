@@ -153,6 +153,8 @@ function logoAddresses(html, pageUrl, query) {
       const side = parseInt(attribute(tag, 'sizes'), 10) || 0;
       if (rel.includes('apple-touch-icon')) add(attribute(tag, 'href'), 1);
       else if (/\bicon\b/.test(rel) && (side >= 96 || /\.svg(?:$|\?)/i.test(attribute(tag, 'href')))) add(attribute(tag, 'href'), 2);
+      // A Shopify shop links its icon scaled down to 32 pixels. Without the size it is the original.
+      else if (/\bicon\b/.test(rel) && attribute(tag, 'href').includes('/cdn/shop/')) add(attribute(tag, 'href').replace(/(?<=[?&])(?:crop|height|width)=[^&]*&?/g, '').replace(/[?&]$/, ''), 2);
     } else if (type === 'meta') {
       if (/^og:logo$/i.test(attribute(tag, 'property'))) add(attribute(tag, 'content'), 0);
       if (/^og:image$/i.test(attribute(tag, 'property'))) add(attribute(tag, 'content'), 6);
@@ -199,8 +201,11 @@ async function logosOfSite(domain, query, options) {
   return logos.filter((logo) => logo && (!isIcon(logo) || logo === icon));
 }
 
-// -> { sites, logos: [{ url, site, width, height, preview }] }, best first. `preview` is
-// what a page can show without asking the other website.
+// The company's own logo or icon in a square: most likely the symbol without the name.
+const isSymbol = ({ rank, width, height }) => rank !== 3 && rank < 6 && Math.max(width, height) <= 1.3 * Math.min(width, height);
+
+// -> { sites, logos: [{ url, site, width, height, preview }] }, best first: on each website
+// the symbol comes before the logo with the company's name. `preview` is what a page can show without asking the other website.
 async function findLogos({ query, fetchImpl, lookup }) {
   const text = typeof query === 'string' ? query.trim().slice(0, 120) : '';
   if (!text) throw fail('invalid-request', 'Type a company name or website first.');
@@ -209,7 +214,7 @@ async function findLogos({ query, fetchImpl, lookup }) {
   const found = (await Promise.all(sites.map((site) => logosOfSite(site, text, options)))).flat();
   const seen = new Set();
   const logos = found
-    .map((logo, i) => ({ ...logo, order: sites.indexOf(logo.domain) * 1.5 + logo.rank + i / 1000 }))
+    .map((logo, i) => ({ ...logo, order: sites.indexOf(logo.domain) * 1.5 + logo.rank - (isSymbol(logo) ? 5 : 0) + i / 1000 }))
     .sort((a, b) => a.order - b.order)
     .filter(({ buffer }) => {
       const hash = crypto.createHash('sha256').update(buffer).digest('hex');
@@ -247,4 +252,4 @@ const actions = {
   saveLogo: async ({ url }, { fetchImpl, lookup, bucket }) => ({ status: 200, body: await saveLogo({ url, fetchImpl, lookup, bucket }) }),
 };
 
-module.exports = { findLogos, saveLogo, logoAddresses, isPlainSvg, actions };
+module.exports = { get, findLogos, saveLogo, logoAddresses, isPlainSvg, actions };

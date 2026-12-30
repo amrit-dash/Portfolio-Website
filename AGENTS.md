@@ -89,6 +89,7 @@ flowchart TB
 - `repo-images.js` — finds logo/screenshots, copies them to Storage `public/review/`, deletes them when an item is rejected or redrafted
 - `drafter.js` — model call without tools; repository text is wrapped as untrusted, the answer is validated, links are never taken from it
 - `logos.js` — company logos without a model: a company directory gives the website, the website gives its logo; every address is checked against private networks, and the chosen image is copied to Storage `public/logos/`
+- `link-check.js` — opens every link of the draft (projects, cards, contact, hero) and names the dead ones; sites that turn robots away do not count
 - `project-changes.js` — what changed in the repository behind a project + the update it calls for
 - `proposal-fields.js` — checks the owner's edits to a review item
 - `review.js` — save, approve, reject, restore, undo; the only automation code that writes `content/draft`
@@ -122,7 +123,8 @@ flowchart TB
 
 `/automation` actions:
 - Accounts: `githubConnectStart`, `githubConnectPoll`, `githubWatch`, `githubDisconnect`
-- Logos: `findLogos`, `saveLogo`
+- Logos: `findLogos`, `saveLogo` (the square symbol comes before the logo with the company name)
+- Links: `checkLinks` (Sync & deploy, Links)
 - Workflows: `prepareWorkflows`, `saveWorkflow`, `setWorkflowEnabled`, `deleteWorkflow`, `runWorkflow`
 - Drafting: `draftFromLink`, `draftAgain`
 - Review: `saveItem`, `approveItem`, `rejectItems`, `restoreItem`, `undoApproval`, `convertToNew`
@@ -198,6 +200,10 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 **Featured projects and results:** `projects[].featured` puts a project on the top row of larger folders (the star under Projects, up to 4); a filter shows one list. `projects[].result` is one line above the description in the project window. Never make up a number for it.
 
 **Phones:** expertise starts with 4 tiles and a role with 2 points, each with a button for the rest (`ShowMore` in `app.jsx`, the rules in `styles.css`).
+
+**Link addresses:** `webAddress` in `shared-schema.js` adds a missing `https://` when the site shows a link.
+
+**Share picture:** `public/assets/share.jpg` (1200x630) is what a shared link shows. `index.html`, `llms.txt` and that picture are static: update them by hand when the role changes.
 
 **Project links:** each project has the address `#projects/<id>`.
 

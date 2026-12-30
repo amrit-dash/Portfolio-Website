@@ -755,13 +755,10 @@ function MediaEditor({ content, setAt, analytics }) {
   };
   return (
     <div className="canvas--narrow">
-      <PageHead eyebrow="/MEDIA.STORE" title="CV files & assets">Two CV variants are shipped — the site serves the one matching the visitor's theme. Replace either with a new PDF.</PageHead>
-      <div className="callout"><AdminIcon name="download" size={16} /><div><b>{(analytics.cvDownloads || 0).toLocaleString()}</b> CV download{analytics.cvDownloads === 1 ? '' : 's'} captured from the live site so far. Replace either PDF below — the cropped-down URL is what the portfolio's About window links to.</div></div>
-      <CvBox slot="cvLight" title="CV — Light variant" />
-      <CvBox slot="cvDark" title="CV — Dark variant" />
-      <Panel title="On Firebase" sub="after migration">
-        <p className="helptext">Uploaded PDFs are held as data URLs in the draft today. On migration these write to <code>Firebase Storage</code> under <code>cv/{'{'}variant{'}'}.pdf</code> and the field stores the download URL — the site link updates automatically on publish.</p>
-      </Panel>
+      <PageHead eyebrow="/MEDIA.STORE" title="CV files & assets">The site has two CVs and offers the one that fits the visitor's theme. A new PDF goes live when you publish.</PageHead>
+      <div className="callout"><AdminIcon name="download" size={16} /><div><b>{(analytics.cvDownloads || 0).toLocaleString()}</b> CV download{analytics.cvDownloads === 1 ? '' : 's'} on the live site so far.</div></div>
+      <CvBox slot="cvLight" title="Light CV" />
+      <CvBox slot="cvDark" title="Dark CV" />
     </div>
   );
 }
