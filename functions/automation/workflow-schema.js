@@ -2,7 +2,7 @@
 // Pure: no Firebase, no network, no clock.
 
 const RELATIONSHIPS = ['owner', 'collaborator', 'organization_member'];
-const LOGIN = /^[a-z\d][a-z\d_-]{0,38}$/i; // same rule as github-client.js
+const ACCOUNT = /^[a-z\d][a-z\d_-]{0,38}(~private)?$/i; // ID of an account, see accounts.js; the login as in github-client.js
 const TOPIC = /^[a-z\d][a-z\d-]{0,49}$/i;
 const MAX = { name: 80, steps: 20, errors: 20, shown: 40, list: 50 };
 
@@ -48,7 +48,7 @@ const nonEmpty = (list) => (list && list.length ? list : undefined);
 // `all` inside a list would read as an account of that name, so only a list of just that is taken.
 function cleanAccounts(value) {
   if (value === 'all') return value;
-  const list = nonEmpty(cleanList(value, LOGIN));
+  const list = nonEmpty(cleanList(value, ACCOUNT));
   if (!list || !list.includes('all')) return list;
   return list.length === 1 ? 'all' : undefined;
 }

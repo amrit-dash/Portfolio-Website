@@ -1516,7 +1516,7 @@ async function listWorkflows(deps) {
         ok: lastRun.ok === true,
         summary: plainText(lastRun.summary, 500),
         failed: ((run && run.failed) || []).slice(0, 10)
-          .map(({ repo, message }) => ({ repo: plainText(repo, TITLE_MAX), message: plainText(message, 200) })),
+          .map(({ repo, message, private: isPrivate }) => ({ repo: isPrivate ? 'a private repository' : plainText(repo, TITLE_MAX), message: plainText(message, 200) })),
       } : null,
     };
   };

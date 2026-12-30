@@ -39,6 +39,7 @@
     'github-not-found': () => 'GitHub does not show this. It may be private, renamed or deleted.',
     'github-auth': () => 'GitHub did not accept the saved sign-in. Sign in again under GitHub accounts, then try again.',
     'github-not-configured': () => 'GitHub sign-in is not set up for this site yet. You can still watch an account by name.',
+    'github-app-not-configured': () => 'Private access is not set up for this site yet. It needs its own read-only GitHub App, and its client ID in the settings of the server.',
     'not-signed-in': () => 'You are signed out of this console. Sign in again, then try again.',
     forbidden: () => 'Your sign-in to this console was not accepted. Sign out, sign in as the owner, then try again.',
     unreachable: () => 'The server did not answer. Check your connection, then try again.',
@@ -57,8 +58,11 @@
       // Also said when GitHub does not tell what the sign-in may do.
       'github-auth': () => 'This sign-in was not saved, because it may allow more than reading public information. Remove the app in your GitHub settings, then sign in again.',
     },
+    connectPrivate: {
+      'github-auth': () => 'This sign-in was not saved, because the app may do more than read. Give it only read permissions on GitHub, then sign in again.',
+    },
     link: {
-      'github-not-found': () => 'GitHub has no public repository at that link. Check the link. Private repositories cannot be used.',
+      'github-not-found': () => 'No repository can be read at that link. Check it. A private one has to be picked under "Private repositories" above first.',
       unreachable: () => 'The connection was lost. The project may still arrive in Review, so look there in a few minutes before you try again.',
     },
     run: { unreachable: () => 'The server did not answer. Look at the last runs before you start it again.' },
@@ -78,12 +82,15 @@
   // The page of an account or an `owner/name` repository, or '' for anything else.
   const githubUrl = (name) => (typeof name === 'string' && isUrlName(name) ? `https://github.com/${name}` : '');
 
+  // The ID of an account, as a workflow stores it, in words.
+  const accountName = (id) => id.replace(/~private$/, ' (private repositories)');
+
   /* ---------- sign-in with a code ---------- */
 
   const CODE_SECONDS = 900; // what GitHub gives, for a server that does not say it
   const LAST_MS = 1000; // how long before the end of the code the last question is put
   const GIVE_UP_MS = 30e3; // how long after the end a question may stay unanswered
-  const STOPS = ['github-not-configured', 'github-auth', 'not-signed-in', 'forbidden'];
+  const STOPS = ['github-not-configured', 'github-app-not-configured', 'github-auth', 'not-signed-in', 'forbidden'];
 
   /* Fetches a code and asks the server whether it was entered on GitHub. The next question
      is put one interval after the last answer, so two never overlap. The last one is put
@@ -97,6 +104,7 @@
     let nextAt = 0;
     let expiresAt = 0;
     let isAsking = false;
+    let context = 'connect';
     let timers = [];
 
     const clear = () => { timers.forEach(cancel); timers = []; };
@@ -121,7 +129,7 @@
       if (mine !== round || (shown.state !== 'waiting' && result.state !== 'done')) return;
       if (result.state === 'done') end({ state: 'done', account: result.account });
       else if (result.state === 'denied' || result.state === 'expired') end({ state: result.state });
-      else if (STOPS.includes(result.error)) end({ state: 'failed', message: explain(result, 'connect') });
+      else if (STOPS.includes(result.error)) end({ state: 'failed', message: explain(result, context) });
       else if (isLast) end({ state: 'expired' });
       else {
         interval = Math.max(interval, (Number(result.interval) || 0) * 1000);
@@ -138,16 +146,18 @@
       get message() { return shown.message; },
       get hasTrouble() { return !!shown.hasTrouble; },
       msLeft: () => Math.max(0, expiresAt - now()),
-      async start() {
+      // `access` 'private' asks for the private repositories picked on GitHub.
+      async start(access) {
         if (shown.state === 'starting') return;
         round += 1;
         const mine = round;
         clear();
         show({ state: 'starting' });
         const asked = now();
-        const result = await call('githubConnectStart');
+        context = access === 'private' ? 'connectPrivate' : 'connect';
+        const result = await (access ? call('githubConnectStart', { access }) : call('githubConnectStart'));
         if (mine !== round) return;
-        if (result.error) { show({ state: 'failed', message: explain(result, 'connect') }); return; }
+        if (result.error) { show({ state: 'failed', message: explain(result, context) }); return; }
         id = result.id;
         interval = (Number(result.interval) || 5) * 1000;
         expiresAt = asked + (Number(result.expiresIn) || CODE_SECONDS) * 1000;
@@ -170,7 +180,7 @@
   // was used but the answer that said so was lost.
   function connectedSince(before, after) {
     if (!before || !after) return '';
-    const signedIn = (accounts) => accounts.filter(({ kind, status }) => kind === 'signed-in' && status === 'ok');
+    const signedIn = (accounts) => accounts.filter(({ kind, status }) => ['signed-in', 'private'].includes(kind) && status === 'ok');
     const earlier = signedIn(before).map(({ id }) => id);
     const found = signedIn(after).find(({ id }) => !earlier.includes(id));
     return found ? found.login : '';
@@ -232,7 +242,7 @@
     { value: 'organization_member', label: 'Repositories of your organisations that have commits by you' },
   ];
   const STEPS = {
-    'github.findRepos': { title: 'Find repositories on GitHub', text: 'Looks for public repositories in your GitHub accounts.' },
+    'github.findRepos': { title: 'Find repositories on GitHub', text: 'Looks for repositories in your GitHub accounts: public ones, and the private ones you picked.' },
     'github.findProjectChanges': { title: 'Find changes to your projects', text: 'Checks the repositories of projects on your site for a new description, website or release.' },
     'filter.known': { title: 'Skip what is known', text: 'Leaves out what is on your site, or was in Review before.' },
     'images.collect': { title: 'Collect images', text: 'Takes pictures from the repository.' },
@@ -567,7 +577,7 @@
   }
 
   const api = {
-    WEEKDAYS, RELATIONSHIPS, STEPS, SETTING_LABELS, MAX, hourText, indiaTime, clock, explain, errorLines, githubUrl,
+    WEEKDAYS, RELATIONSHIPS, STEPS, SETTING_LABELS, MAX, hourText, indiaTime, clock, explain, errorLines, githubUrl, accountName,
     createSignIn, connectedSince, runState, workflowState, describeSchedule, describeNext, switchBlocker,
     formOf, workflowOf, copyOf, createWorkflowForm, createWorkflowDesk, linkOutcome,
   };

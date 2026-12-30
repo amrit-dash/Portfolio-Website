@@ -328,6 +328,7 @@
     'github-rate-limit': ({ resetAt }) => `GitHub does not take more requests for now. Try again ${resetAt ? `after ${time(resetAt)}` : 'in an hour'}.`,
     'github-not-found': () => 'GitHub does not show this repository any more. It may be private, renamed or deleted.',
     'missing-fields': ({ fields = [] }) => `Add this first: ${list(fields)}.`,
+    'private-name': ({ fields = [] }) => `The name of the private repository is in: ${list(fields)}. Take it out, then approve again.`,
     'invalid-fields': ({ fields = [] }) => `This cannot be saved as it is: ${list(fields)}.`,
     'review-item-not-found': () => 'This item does not exist any more.',
     'review-item-pending': () => 'This item is in Pending already.',

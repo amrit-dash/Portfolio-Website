@@ -1,6 +1,9 @@
 // GitHub API calls and device sign-in. No Firebase imports.
 // Errors never carry a response body, token or device code: only a `code` and
 // a fixed message written here.
+//
+// Two kinds of sign-in: an OAuth App without any scope, which sees public repositories, and
+// a GitHub App, which only reads the private ones its owner picked on GitHub (`isPrivate`).
 
 const API = 'https://api.github.com';
 const DEVICE_URL = 'https://github.com/login/device/code';
@@ -94,7 +97,14 @@ function toRepo(r) {
   };
 }
 
-function createGithubClient({ fetchImpl, token }) {
+// Suspended ones answer with errors, and one that could write is never used.
+const isReadOnly = ({ permissions }) => Object.values(permissions || {}).every((level) => level === 'read');
+const relationshipOf = ({ owner }, login) => {
+  if (owner.login.toLowerCase() === login.toLowerCase()) return 'owner';
+  return owner.type === 'Organization' ? 'organization_member' : 'collaborator';
+};
+
+function createGithubClient({ fetchImpl, token, isPrivate = false }) {
   // `empty` lists the statuses that mean "none" for this call; they give null.
   async function get(path, { query = {}, empty = [] } = {}) {
     const url = new URL(API + path);
@@ -111,21 +121,28 @@ function createGithubClient({ fetchImpl, token }) {
     return res;
   }
 
-  async function getAllPages(path, query) {
+  // `listIn`: the field that holds the list, when the answer is an object.
+  async function getAllPages(path, query, listIn) {
     const all = [];
     for (let page = 1; ; page += 1) {
       const { data, headers } = await get(path, { query: { ...query, per_page: 100, page } });
-      all.push(...data);
-      if (!data.length || !/rel="next"/.test(headers.get('link') || '')) return all;
+      const list = listIn ? data[listIn] || [] : data;
+      all.push(...list);
+      if (!list.length || !/rel="next"/.test(headers.get('link') || '')) return all;
     }
   }
 
+  const getInstallations = async () => (await getAllPages('/user/installations', {}, 'installations'))
+    .filter((one) => !one.suspended_at);
+
   return {
+    isPrivate,
+
     async getRepo(fullName) {
       // A renamed repository answers with a redirect, which fetch follows.
       const res = await get(repoPath(fullName), { empty: [404] });
       const repo = res && toRepo(res.data);
-      return repo && !repo.private ? repo : null;
+      return repo && (isPrivate || !repo.private) ? repo : null;
     },
 
     // `affiliation` (signed in only): comma-separated owner, collaborator, organization_member.
@@ -142,6 +159,22 @@ function createGithubClient({ fetchImpl, token }) {
         raw = await getAllPages(`/users/${assertLogin(login)}/repos`, { type: 'owner' });
       }
       return raw.map(toRepo).filter((r) => !r.private);
+    },
+
+    // GitHub App sign-in only: whether every installation it can use only allows reading.
+    async canOnlyRead() {
+      return (await getInstallations()).every(isReadOnly);
+    },
+
+    // GitHub App sign-in only: the private repositories the app was given.
+    // -> [{ repo, relationship }]
+    async listPrivate(login) {
+      const found = [];
+      for (const { id } of (await getInstallations()).filter(isReadOnly)) {
+        const raw = await getAllPages(`/user/installations/${Number(id)}/repositories`, {}, 'repositories');
+        found.push(...raw.map((r) => ({ repo: toRepo(r), relationship: relationshipOf(r, login) })));
+      }
+      return found.filter(({ repo }) => repo.private);
     },
 
     async getReadme(fullName) {

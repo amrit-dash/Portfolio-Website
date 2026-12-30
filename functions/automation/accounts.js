@@ -3,7 +3,11 @@
 //
 // server_secrets/github_<login>:
 //   { kind: 'token', accessToken, refreshToken|null, expiresAt|null, refreshLease: { id, until }|null }
-// server_secrets/github_device_<uuid>: { kind: 'device', deviceCode, expiresAt }
+// server_secrets/github_device_<uuid>: { kind: 'device', deviceCode, expiresAt, access }
+//
+// Private access is a sign-in of its own, with a read-only GitHub App instead of the OAuth
+// App. Its records have the ID <login>~private, and its account the kind 'private' and the
+// `installUrl` where its owner picks the repositories.
 
 const crypto = require('node:crypto');
 const {
@@ -20,6 +24,14 @@ const SAVE_RETRY_MS = [200, 1000, 3000];
 const VIEWER_RETRY_MS = [500, 2000];
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 
+const PRIVATE = '~private';
+const isPrivateId = (id) => id.endsWith(PRIVATE);
+
+function assertId(id) {
+  assertLogin(typeof id === 'string' && isPrivateId(id) ? id.slice(0, -PRIVATE.length) : id);
+  return id;
+}
+
 const realSleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 // `sleep` is replaceable so tests need not wait.
@@ -29,7 +41,11 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
   const accountRef = (login) => db.collection('github_accounts').doc(login.toLowerCase());
   // A UUID is longer than any login can be, so this never names a token record.
   const deviceRef = (id) => secrets.doc(`github_device_${id}`);
-  const clientId = () => process.env.GITHUB_OAUTH_CLIENT_ID || '';
+  const clientId = (isPrivate) => (isPrivate ? process.env.GITHUB_APP_CLIENT_ID : process.env.GITHUB_OAUTH_CLIENT_ID) || '';
+  const installUrl = () => {
+    const slug = process.env.GITHUB_APP_SLUG || '';
+    return /^[a-z\d-]+$/.test(slug) ? `https://github.com/apps/${slug}/installations/new` : '';
+  };
   const msLeft = (timestamp) => timestamp.toMillis() - now().getTime();
   const after = (ms) => new Date(now().getTime() + ms);
   const tokenFields = (t) => ({
@@ -61,12 +77,14 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
     await Promise.all(docs.filter((d) => msLeft(d.data().expiresAt) <= 0).map((d) => d.ref.delete()));
   }
 
-  async function connectStart() {
-    if (!clientId()) return { error: 'github-not-configured' };
+  // `access` 'private' asks for the private repositories picked on GitHub.
+  async function connectStart({ access } = {}) {
+    const isPrivate = access === 'private';
+    if (!clientId(isPrivate)) return { error: isPrivate ? 'github-app-not-configured' : 'github-not-configured' };
     await cleanupDeviceSignIns();
-    const flow = await startDeviceFlow({ fetchImpl, clientId: clientId() });
+    const flow = await startDeviceFlow({ fetchImpl, clientId: clientId(isPrivate) });
     const id = crypto.randomUUID();
-    await deviceRef(id).set({ kind: 'device', deviceCode: flow.deviceCode, expiresAt: after(flow.expiresIn * 1000) });
+    await deviceRef(id).set({ kind: 'device', deviceCode: flow.deviceCode, expiresAt: after(flow.expiresIn * 1000), access: isPrivate ? 'private' : 'public' });
     return {
       id, userCode: flow.userCode, verificationUri: flow.verificationUri, interval: flow.interval, expiresIn: flow.expiresIn,
     };
@@ -78,30 +96,41 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
     const ref = deviceRef(id);
     const snap = await ref.get();
     if (!snap.exists) return { state: 'expired' };
-    const { deviceCode, expiresAt } = snap.data();
+    const { deviceCode, expiresAt, access } = snap.data();
+    const isPrivate = access === 'private';
     if (msLeft(expiresAt) <= 0) {
       await ref.delete();
       return { state: 'expired' };
     }
-    const { tokens, ...result } = await pollDeviceFlow({ fetchImpl, clientId: clientId(), deviceCode });
+    const { tokens, ...result } = await pollDeviceFlow({ fetchImpl, clientId: clientId(isPrivate), deviceCode });
     if (result.state === 'pending' || result.state === 'slow-down') return result;
     // The device code is used up whatever happens next.
     await ref.delete();
     if (result.state !== 'done') return result;
 
-    const signedIn = createGithubClient({ fetchImpl, token: tokens.accessToken });
-    const viewer = await withRetries(signedIn.getViewer, VIEWER_RETRY_MS, (e) => e.code === 'github-unavailable');
-    if (!viewer.scopes) {
+    const signedIn = createGithubClient({ fetchImpl, token: tokens.accessToken, isPrivate });
+    const isUnavailable = (e) => e.code === 'github-unavailable';
+    const viewer = await withRetries(signedIn.getViewer, VIEWER_RETRY_MS, isUnavailable);
+    if (isPrivate) {
+      // Tokens of GitHub Apps have permissions instead of scopes, and begin with ghu_.
+      const isApp = /^ghu_/.test(tokens.accessToken) && !(viewer.scopes || []).length;
+      if (!isApp || !await withRetries(signedIn.canOnlyRead, VIEWER_RETRY_MS, isUnavailable)) {
+        throw githubError('github-auth', 'This sign-in may do more than read, so it was not saved.');
+      }
+    } else if (!viewer.scopes) {
       throw githubError('github-auth', 'GitHub did not say which permissions this sign-in has, so it was not saved.');
     }
-    if (viewer.scopes.length) {
+    if (!isPrivate && viewer.scopes.length) {
       throw githubError('github-auth', 'This sign-in has more permission than public read access, so it was not saved. Revoke the app in your GitHub settings and sign in again.');
     }
     const login = assertLogin(viewer.login);
-    const account = { login, avatarUrl: viewer.avatarUrl, kind: 'signed-in', status: 'ok' };
+    const account = {
+      login, avatarUrl: viewer.avatarUrl, kind: isPrivate ? 'private' : 'signed-in', status: 'ok', ...(isPrivate ? { installUrl: installUrl() } : {}),
+    };
+    const accountId = isPrivate ? login + PRIVATE : login;
     const batch = db.batch();
-    batch.set(secretRef(login), tokenFields(tokens));
-    batch.set(accountRef(login), account);
+    batch.set(secretRef(accountId), tokenFields(tokens));
+    batch.set(accountRef(accountId), account);
     await batch.commit();
     return { state: 'done', account };
   }
@@ -121,8 +150,9 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
     });
   }
 
+  // From here on `login` is the ID of an account.
   async function disconnect({ login }) {
-    assertLogin(login);
+    assertId(login);
     const batch = db.batch();
     batch.delete(secretRef(login));
     batch.delete(accountRef(login));
@@ -195,7 +225,8 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
   // about to end. Watched accounts get an unsigned client. `refused` is an earlier client
   // GitHub did not accept: the new one has another token, if the old one can be refreshed.
   async function clientFor(login, { refused = null } = {}) {
-    assertLogin(login);
+    assertId(login);
+    const isPrivate = isPrivateId(login);
     const leaseId = crypto.randomUUID();
     const attempts = (2 * LEASE_MS) / LEASE_POLL_MS;
     let waiting = false;
@@ -211,8 +242,8 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
       if (claim.refresh) {
         let tokens;
         try {
-          if (!clientId()) throw githubError('github-not-configured', 'The GitHub OAuth App client ID is not set.');
-          tokens = await refreshToken({ fetchImpl, clientId: clientId(), refreshToken: claim.refresh });
+          if (!clientId(isPrivate)) throw githubError('github-not-configured', 'The client ID of the GitHub app is not set.');
+          tokens = await refreshToken({ fetchImpl, clientId: clientId(isPrivate), refreshToken: claim.refresh });
         } catch (e) {
           if (e.code !== 'github-auth') {
             await endRefresh(login, leaseId);
@@ -226,7 +257,7 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
         // The next pass reads back whatever is stored now.
         await saveRefreshed(login, claim.refresh, tokens);
       } else {
-        const client = createGithubClient({ fetchImpl, token: claim.use });
+        const client = createGithubClient({ fetchImpl, token: claim.use, isPrivate });
         tokenOf.set(client, claim.use);
         return client;
       }
@@ -241,7 +272,7 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
   function requireSignIn(login, client = null) {
     return db.runTransaction(async (tx) => {
       const [accountSnap, secretSnap] = await tx.getAll(accountRef(login), secretRef(login));
-      if (!accountSnap.exists || accountSnap.data().kind !== 'signed-in') return false;
+      if (!accountSnap.exists || accountSnap.data().kind === 'watched') return false;
       if (secretSnap.exists) {
         const { accessToken, refreshToken: current, refreshLease } = secretSnap.data();
         const isRefreshing = !!refreshLease && msLeft(refreshLease.until) > 0;
@@ -260,7 +291,7 @@ function createAccounts({ db, fetchImpl, now, sleep = realSleep }) {
 
 const actions = {
   async githubConnectStart(body, deps) {
-    const result = await createAccounts(deps).connectStart();
+    const result = await createAccounts(deps).connectStart({ access: body.access });
     return { status: result.error ? 400 : 200, body: result };
   },
   async githubConnectPoll(body, deps) {

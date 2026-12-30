@@ -402,10 +402,10 @@ const DEFAULT_CARDS = [
   },
   {
     id: 'achievements', eyebrow: 'ACHIEVEMENTS', meta: 'RECOGNITION',
-    title: "AIR 1 · Digit CTC VI", sub: "Cryptic-hunt event, national",
+    title: "AIR 1, Digit Crack The Code VI", sub: "National cryptic hunt, 2018",
     body: "",
     items: [
-      "AIR 1, Digit CTC VI · India's toughest cryptic hunt",
+      "AIR 1, Digit Crack The Code VI · National cryptic hunt, 2018",
       "Runners-up, Run IO Hackathon · NIT Rourkela",
       "Highflyer Intern of the Quarter · HighRadius, Q2 2021",
       "Star Team Award · HighRadius, Q3 2021",
@@ -430,8 +430,9 @@ const DEFAULT_CARDS = [
   },
   {
     id: 'offduty', eyebrow: 'OFF-DUTY', meta: 'HOBBIES',
-    title: "Stand-up Comedy & more", sub: "Open mics · wanderlust · good food",
-    body: "Stand-up comedy is my full-time hobby, mostly observational and anecdotal. Open mics almost every day, weekend shows across Bangalore. I'm also into tech, DIY, magic, Model UN and gaming.",
+    title: "Stand-up Comedy", sub: "Open mics · weekend shows · Bangalore",
+    body: "Mostly observational. I started at open mics in Bhubaneswar and have played almost 9 cities since. At Guwahati Comedy Week I did 7 of the 12 shows.",
+    more: [{ title: "Off stage", sub: "Magic · Model UN · gaming", body: "DIY, new tech and good food. I also can't stop automating things, so I built the bot that books spots at a Bangalore comedy club." }],
     items: [],
     scores: [],
   },
@@ -576,7 +577,7 @@ Comedy:
 - Performed in 7 of 12 shows at Guwahati Comedy Week (also built their website)
 - Observational style with a tech/work-life edge
 
-Achievements: AIR 1 Digit CTC VI (India's hardest cryptic hunt event)
+Achievements: AIR 1 Digit Crack The Code VI (CTC VI, a national cryptic hunt, 2018)
 
 Here are contact details and links to reach Amrit.
 - Email: amrit.dash60@gmail.com
@@ -598,7 +599,7 @@ If someone asks something completely unrelated to Amrit, gently deflect and stee
     { qs: ["Biggest win?", "What's his proudest work?", "Best project so far?", "Career highlight?"], as: ["His time as a Cash App Automation consultant. He went live with Zurich Insurance, CrediQ, Heritage Crystal Clean & Bureau Veritas.", "Nothing BOT Comedy, a WhatsApp bot that handles weekly spots for 150+ comics at a Bangalore club. It's still running.", "The ASAP toolkit at HighRadius. It's an Apps Script automation suite that shipped company-wide, and it's still live today.", "Probably the 100+ Make/n8n/Zapier workflows he shipped at Contour. They quietly run the student operations backend.", "Maybe this site itself. It has an admin panel, its own AI agent for managing the content, and the craziest theme settings. All of it exists, so ask Amrit for a walkthrough."] },
     { qs: ["What's his stack?", "What tools does he use?", "What tech does he work with?", "Favourite tools?"], as: ["Make · Zapier · n8n · Apps Script · Flutter · Firebase · Twilio · Shopify Liquid. Lately a lot of Genkit.", "Depends on the job. Automation: Make, n8n, Zapier. AI: Genkit + Firebase. Mobile: Flutter. Bots: Twilio + Apps Script.", "Core: Make, n8n, Apps Script, Firebase. AI/RAG: Google Genkit + Vertex AI. Mobile: Flutter. Infra: GCP + Twilio.", "Make is his daily driver. n8n when he needs self-hosted. Genkit for AI. Flutter for mobile. Apps Script is his duct tape."] },
     { qs: ["What does he do for fun?", "Hobbies?", "What is he into outside work?", "Life outside code?"], as: ["Stand-up comedy. When he's not debugging workflows, he's debugging punchlines on stage 🎤", "Open mics and weekend shows at clubs across Bangalore. He also built a WhatsApp bot for a comedy club, because he couldn't stop automating things off the clock.", "Comedy. The material comes from his work life, which turns out to be pretty weird. Weekends are for the stage.", "He does stand-up. There's a lot of material in watching enterprise software fail in real time."] },
-    { qs: ["Something interesting about him?", "Tell me a fact", "Surprise me", "Fun fact?"], as: ["He got AIR 1 in Digit CTC VI, India's hardest cryptic-hunt event. He's built for puzzles.", "He automated a comedy club's entire spot booking over WhatsApp. 150+ comics, all on Apps Script, spreadsheets and WhatsApp.", "He built the website for Guwahati Comedy Week and performed in 7 of its 12 shows. Engineer by day, comic by night.", "He once shipped a cricket prediction bot on Make that ran during the IPL season. It was disturbingly accurate."] },
+    { qs: ["Something interesting about him?", "Tell me a fact", "Surprise me", "Fun fact?"], as: ["He got AIR 1 in Digit Crack The Code VI, a national cryptic hunt. He's built for puzzles.", "He automated a comedy club's entire spot booking over WhatsApp. 150+ comics, all on Apps Script, spreadsheets and WhatsApp.", "He built the website for Guwahati Comedy Week and performed in 7 of its 12 shows. Engineer by day, comic by night.", "He once shipped a cricket prediction bot on Make that ran during the IPL season. It was disturbingly accurate."] },
     { qs: ["What's his most interesting project?", "Which project stands out?", "Coolest thing he's built?"], as: ["Nothing BOT Comedy, a WhatsApp bot for a Bangalore club built on Twilio + Apps Script. 150+ comics book their own weekly spots through it.", "GenkiFlow IDE, a web IDE with Google Genkit baked in. It generates, refactors and summarizes code, all in the browser with a file system that persists.", "Coffee Mapper, a Flutter app that field agents use to track plantations for the Coffee Development Trust, Koraput. It's live on the Play Store.", "Rx Workspace, a SaaS prescription generator for doctors. Next.js, Supabase, PDF generation and a dictionary of 249k+ medicines."] },
     { qs: ["Is he available for work?", "Can I hire him?", "Does he take freelance?", "Open to projects?"], as: ["Yes, for select freelance work: automation builds, RAG pipelines, Flutter apps. Drop him a line at amrit.dash60@gmail.com.", "He's available for contract automation and AI work. Reach him at amrit.dash60@gmail.com or just try /links.", "He's open to the right projects in automation, AI/RAG and Flutter. Email works best: amrit.dash60@gmail.com.", "Selectively, yes. If you've got a messy ops problem or need an AI pipeline built fast, he's interested."] },
     { qs: ["What is he working on now?", "Current projects?", "What's keeping him busy?"], as: ["Student ops at Contour Education: onboarding, class allocation, attendance and parent comms. 100+ workflows are live across Make, Zapier and n8n.", "Rx Workspace, a SaaS prescription tool for doctors. And a few automation builds for clients on the side.", "Mostly deep in Make.com and n8n at work. Evenings go to tinkering with Genkit and writing comedy bits."] },
@@ -1104,11 +1105,26 @@ window.folderLook = function (img) {
   return look;
 };
 
+/* Resolves once the page has loaded and has nothing else to do; never for visitors who save data.
+   Storage takes seconds to answer, so folder pictures start then, before anyone scrolls to them. */
+window.whenPageIdle = new Promise((resolve) => {
+  if (navigator.connection && navigator.connection.saveData) return;
+  const idle = () => (window.requestIdleCallback ? window.requestIdleCallback(resolve, { timeout: 2000 }) : setTimeout(resolve, 500));
+  if (document.readyState === 'complete') idle();
+  else window.addEventListener('load', idle, { once: true });
+});
+
 /* The picture on the front of a folder, always whole. The parent's CSS gives it its size. */
 window.FolderPicture = function ({ src, className, alt = '' }) {
   const [look, setLook] = React.useState(null);
   const [isPlain, setIsPlain] = React.useState(false); // the host does not allow reading the image
+  const [isEarly, setIsEarly] = React.useState(false);
   React.useEffect(() => { setLook(null); setIsPlain(false); }, [src]);
+  React.useEffect(() => {
+    let isGone = false;
+    window.whenPageIdle.then(() => { if (!isGone) setIsEarly(true); });
+    return () => { isGone = true; };
+  }, []);
   const inset = look && !look.background ? '8%' : 0;
   return (
     <span className={className} style={{ containerType: 'size', background: (look && look.background) || undefined }}>
@@ -1116,7 +1132,7 @@ window.FolderPicture = function ({ src, className, alt = '' }) {
         position: 'absolute', inset, margin: 'auto', overflow: 'hidden',
         ...(look ? { aspectRatio: look.ratio, width: `min(${inset ? 84 : 100}cqw, ${(inset ? 84 : 100) * look.ratio}cqh)`, height: 'auto' } : {}),
       }}>
-        {src && <img key={src + isPlain} src={src} alt={alt} loading="lazy" decoding="async" fetchpriority="low" crossOrigin={isPlain ? undefined : 'anonymous'}
+        {src && <img key={src + isPlain} src={src} alt={alt} loading={isEarly ? 'eager' : 'lazy'} decoding="async" fetchpriority="low" crossOrigin={isPlain ? undefined : 'anonymous'}
           style={look ? window.imageBoxStyle(look.box) : { width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
           onLoad={(e) => setLook(isPlain ? null : window.folderLook(e.currentTarget))} onError={() => setIsPlain(true)} />}
       </span>

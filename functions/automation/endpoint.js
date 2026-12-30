@@ -16,6 +16,7 @@ const ACTIONS = {
 // read as a problem with the owner's own admin sign-in.
 const ERROR_STATUS = {
   'github-not-configured': 400,
+  'github-app-not-configured': 400,
   'github-not-found': 404,
   'github-rate-limit': 429,
   'github-auth': 502,
@@ -29,6 +30,7 @@ const ERROR_STATUS = {
   'logo-unusable': 422,
   'invalid-fields': 400,
   'missing-fields': 400,
+  'private-name': 409,
   'nothing-selected': 400,
   'already-project': 409,
   'target-missing': 409,

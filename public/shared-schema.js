@@ -952,7 +952,16 @@
 
   /* The photos of the About window: `photo` first, then `photos`. Each has a caption of its
      own: the number in `photoStamp` counts up. */
-  function aboutPhotos(about) {
+  const FULL_BOOT_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
+// Whether a visit gets only the wordmark: `last` is what `amritos.boot` holds, the time of the last
+// visit. After three days away the whole boot plays again. 'seen' is from before times were kept.
+function isShortBoot(last, now = Date.now()) {
+  if (last === 'seen') return true;
+  const at = Number(last);
+  return at > 0 && now - at < FULL_BOOT_AFTER_MS;
+}
+
+function aboutPhotos(about) {
     const row = about || {};
     const all = [row.photo, ...(Array.isArray(row.photos) ? row.photos : [])]
       .map((src) => (typeof src === 'string' ? src.trim() : '')).filter(Boolean);
@@ -963,15 +972,30 @@
     }));
   }
 
+  /* The row of key facts in the About window. These show until the owner saves a list of their
+     own; an empty list hides the row. */
+  const ABOUT_STATS = [
+    { value: '5+', label: 'years in automation' },
+    { value: '100+', label: 'live automations' },
+    { value: '20+', label: 'projects built' },
+    { value: 'AIR 1', label: 'Digit, Crack The Code' },
+  ];
+  function aboutStats(about) {
+    const list = about && Array.isArray(about.stats) ? about.stats : ABOUT_STATS;
+    return list.map((s) => ({ value: String((s && s.value) || '').trim(), label: String((s && s.label) || '').trim() }))
+      .filter((s) => s.value);
+  }
+
   const CARD_SIGNS = ['trophy', 'certificate', 'cap', 'school', 'mask', 'mic', 'wand', 'none'];
   /* What the four cards show until the owner picks: the first entry, then the ones below it. */
   const CARD_SIGN_DEFAULTS = {
-    education: ['cap', 'school'], achievements: ['trophy'], certifications: ['certificate'], offduty: ['mask', 'wand'],
+    education: ['cap', 'school'], achievements: ['trophy'], certifications: ['certificate'], offduty: ['mic', 'wand'],
   };
 
-  /* An info card as the site shows it. A card with only a list has no title: its label says
-     what it is. `more`: further entries under the first one, each with a title and a neon
-     sign of its own. */
+  /* An info card as the site shows it. A card with only a list has no title: its first line
+     leads the card beside the sign (`lead`) and `items` holds the rest. `more`: further entries
+     under the first one, each with a title and a neon sign of its own. `side`: a list starts
+     under its sign on the left, a text starts at the edge and has the sign on the right. */
   function cardView(card) {
     const items = (Array.isArray(card.items) ? card.items : []).map(cardItem).filter((i) => i.text);
     const [first = 'none', next = 'none'] = CARD_SIGN_DEFAULTS[card.id] || [];
@@ -983,7 +1007,7 @@
     const more = (Array.isArray(card.more) ? card.more : []).filter((m) => m && (m.title || m.body))
       .map((m) => ({ title: m.title, sub: m.sub, body: m.body, sign: signOf(m.icon, next) }));
     const onlyList = items.length > 0 && !String(card.body || '').trim();
-    return { items, sign: onlyList ? own.sign : '', points: [...(onlyList ? [] : [own]), ...more] };
+    return { lead: onlyList ? items[0] : null, items: onlyList ? items.slice(1) : items, sign: onlyList ? own.sign : '', side: onlyList ? 'left' : 'right', points: [...(onlyList ? [] : [own]), ...more] };
   }
 
   function coerceExperienceArray(arr) {
@@ -2203,7 +2227,7 @@
     orderSubRoles,
     setPresentSubRole,
     experienceView,
-    aboutPhotos,
+    aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
     cardItem,
     cardView,
     CARD_SIGNS,

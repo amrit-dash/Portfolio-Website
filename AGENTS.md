@@ -78,7 +78,7 @@ flowchart TB
 **GitHub automation (`functions/automation/`)** — finds public repositories, drafts them as projects, puts them in Review. No Firebase imports: everything arrives through `automationDeps` in `index.js`.
 - `endpoint.js` — `/automation` action dispatch, error statuses, secret redaction
 - `error-label.js` — the only part of an unexpected error that may be logged
-- `accounts.js` — GitHub sign-in (device flow, no scopes), watched accounts, token storage + refresh
+- `accounts.js` — GitHub sign-in (device flow, no scopes), private access (read-only GitHub App), watched accounts, token storage + refresh
 - `github-client.js` — GitHub API + device-flow requests
 - `workflow-schema.js` — workflow steps, validation, due times (Asia/Kolkata), the two ready-made workflows
 - `workflow-store.js` — save/switch/delete workflows, run lease, run log (pruned after 90 days)
@@ -156,7 +156,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 | `workflows/{id}` | Workflow settings, schedule, lease, last run (browser: owner read) |
 | `workflow_runs/{id}` | Run log, kept 90 days (browser: owner read) |
 | `review_items/{id}` | Project proposals: pending, approved, rejected (browser: owner read) |
-| `github_accounts/{login}` | Connected + watched accounts, no tokens (browser: owner read) |
+| `github_accounts/{login}` | Connected + watched accounts, no tokens (browser: owner read); `{login}~private` for private access |
 | `github_repos/{repoId}` | Ledger of repositories seen (browser: owner read) |
 | `server_secrets/{id}` | GitHub tokens + device codes (server-only, no browser access) |
 
@@ -177,19 +177,23 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Work history:** `window.SHARED_SCHEMA.experienceView(entry, roleId)` decides what an open sub-role shows. `titleFromRole`: the title follows the sub-role; `logoPerRole`: each sub-role has its own `logo`, and the path above the title says `client` instead of `designation`; `roles[].stack` replaces the shared `stack`. The logo animation runs when the section is first seen and on a click on the company name, never on a switch.
 
-**Info cards:** a line in `cards[].items` is text or `{ text, href, image }`, and text after ` | ` or ` · ` becomes a small second line; `cardView` in `shared-schema.js` decides what a card shows (`icon`: neon sign, `more`: further entries, each with its own `icon`). A card with only a list has no title.
+**Info cards:** a line in `cards[].items` is text or `{ text, href, image }`, and text after ` | ` or ` · ` becomes a small second line; `cardView` in `shared-schema.js` decides what a card shows (`icon`: neon sign, `more`: further entries, each with its own `icon`). A card with only a list has no title: its first line leads the card beside the sign, the others are rows with the note at the right end. The sign is on the left of a list and on the right of a text (`side`).
 
 **About photos:** `about.photo` comes first, then the image URLs in `about.photos`; `aboutPhotos` in `shared-schema.js` joins them and counts the number in `photoStamp` up. Two or more run as a carousel without buttons (`PhotoReel` in `app.jsx`): autoplay, swipe, sideways scroll, mouse drag, arrow keys. It pauses under the mouse and out of view, and does not start on its own with reduced motion.
+
+**Key facts:** `about.stats` (`{ value, label }`) is the row under the About timeline. Without the field the defaults in `shared-schema.js` (`ABOUT_STATS`) show; an empty list hides the row. Only facts that are true elsewhere on the site.
 
 **Guests:** every visitor has a number (`functions/guests.js`), shown in the terminal chat as `guest5@amrit.os` and in Analytics. The browser keeps `{ id, number }` in `localStorage` (`amritos.guest`); without it the visitor gets the next number. Half an hour without activity ends a visit. Robots and the admin preview get no number. "Clear all" in Analytics starts again at 1.
 
 **Chat look:** `cosmetics.botLook` is `terminal` (default) or `modern`. The button in the chat header switches the view for that visitor only (`amritos.botLook` in `localStorage`).
 
+**Neon frames:** while the chat is in its terminal view, windows, cards and the menu bar have an accent outline that flickers faintly now and then (`useNeonFrames` in `app.jsx`, `data-bot-look` on `<html>`). In the modern view it is gone.
+
 **Menu bar:** `cosmetics.menuBarLight` is `accent` (default), `dark` or `cream`, `cosmetics.menuBarDark` is `dark` (default) or `accent` (Appearance, Menu bar). No vibe changes them; they reach the styles as `data-bar-light` and `data-bar-dark` on `<html>`.
 
 **Copy voice:** `functions/copy-voice.js` holds the writing rules every model prompt gets, and `plainDashes` turns long dashes into hyphens. The visitor bot always speaks about Amrit in the third person.
 
-**Splash:** the first visit gets the whole boot, later ones only the wordmark (`amritos.boot` in `localStorage`). A click or a key goes one step on. `cosmetics.bootAnim` is `click` (default), `rows`, `drop`, `scan`, `type`, `flicker` or `still`, `cosmetics.bootStyle` is `terminal` (default), `clean`, `grid` or `accent` (Appearance, Splash screen); the admin preview plays a new choice at once, `?adminpreview=1&showboot=1` the whole boot and `&showboot=short` the wordmark.
+**Splash:** the first visit gets the whole boot, later ones only the wordmark; after three days away the whole boot plays again (`amritos.boot` in `localStorage` holds the time of the last visit, `isShortBoot` in `shared-schema.js` decides). A click or a key goes one step on. `cosmetics.bootAnim` is `click` (default), `rows`, `drop`, `scan`, `type`, `flicker` or `still`, `cosmetics.bootStyle` is `terminal` (default), `clean`, `grid` or `accent` (Appearance, Splash screen); the admin preview plays a new choice at once, `?adminpreview=1&showboot=1` the whole boot and `&showboot=short` the wordmark.
 
 **Featured projects and results:** `projects[].featured` puts a project on the top row of larger folders (the star under Projects, up to 4); a filter shows one list. `projects[].result` is one line above the description in the project window. Never make up a number for it.
 
@@ -335,6 +339,8 @@ npm run deploy:backend   # functions + firestore:rules + storage (manual / workf
 Hosting CI (`deploy-site.yml` / `deploy-admin.yml`) deploys on push to `amrit-os` when matching paths change. Backend deploy requires broader IAM — kept manual via `deploy:backend` or the GitHub Actions workflow.
 
 GitHub sign-in needs `GITHUB_OAUTH_CLIENT_ID`, the client ID of a GitHub OAuth App with device flow enabled. It is in `functions/.env.amrit-dash-portfolio`, which is committed, so every deploy to that project has it, GitHub Actions included. The ID is public (the device flow has no secret); never put a secret in that file. The emulator project `demo-amritos` does not load it.
+
+**Private repositories** use a second sign-in, with a GitHub App that may only read (Contents and Metadata: read, Device Flow on); the OAuth App has no read-only scope for them. Its client ID and name go into `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_SLUG` in the same file; while they are empty, the Workflows page says that private access is not set up. The owner picks the repositories on GitHub by installing the app. The account is `github_accounts/<login>~private` with the kind `private`. A sign-in or an installation that could write is refused. Projects from private repositories have no GitHub link, no pictures are copied, and approving refuses a project with the `owner/name` of the repository in it. The README does go to the AI provider. Only the owner can draft one from a link, not the agent. "Keep projects current" does not look at private repositories.
 
 Local emulators: `firebase emulators:start` (Auth, Firestore, Functions, Storage, Hosting). Agent smoke: `node scripts/agent-smoke.cjs` with `AGENT_PROVIDER` / `AGENT_KEY` against the Firestore emulator.
 

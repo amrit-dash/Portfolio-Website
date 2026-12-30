@@ -370,7 +370,7 @@ html[data-theme="light"][data-bar-light="cream"] .menubar {
 .menubar__right > :is(.pill, .menubar__clock) { transition: transform var(--swell), background .15s, border-color .15s, color .15s; }
 .menubar__theme-wrap .icon-btn { transition: transform var(--swell), background .25s, color .25s, border-radius .25s, box-shadow .3s; }
 html[data-cv-hint] .menubar__wave { transform: none; }
-html[data-cv-hint] .menubar__right > :is(.pill, .menubar__clock) { transform: translateX(-18px); }
+html[data-cv-hint] .menubar__right > :is(.pill, .menubar__clock) { transform: translateX(-22px); }
 html[data-cv-hint] .menubar__theme-wrap .icon-btn {
   transform: translateY(13px) scale(1.4);
   border-color: transparent; border-radius: 50%;
@@ -792,6 +792,7 @@ html .boot[data-style="accent"] {
   border-radius: 0 4px 4px 0;
   background: color-mix(in srgb, color-mix(in srgb, var(--accent) 18%, var(--bg-card)) max(var(--ui-glass-mix, 100%), 84%), transparent);
 }
+.section__label::before { content: ''; flex: none; width: 18px; height: 2px; background: var(--accent); }
 .section__label--right::after {
   content: '_';
   margin-left: 2px;
@@ -856,8 +857,9 @@ html .boot[data-style="accent"] {
   font-size: 14px;
   color: var(--fg-dim);
   margin-bottom: 36px;
-  max-width: 460px;
+  max-width: 584px; /* its text about as wide as the name above */
   line-height: 1.7;
+  text-wrap: pretty;
   /* See-through: the grid goes on behind the text, softened so that it stays readable */
   background: color-mix(in srgb, var(--bg-card) 26%, transparent);
   backdrop-filter: blur(2px);
@@ -872,12 +874,15 @@ html .boot[data-style="accent"] {
   background: color-mix(in oklab, var(--accent) 14%, transparent);
   padding: 1px 5px;
   border-radius: 3px;
+  /* A highlight stays in one piece; on a phone it may break, with both halves whole. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
+@media (min-width: 641px) { .hero__role b { white-space: nowrap; } }
 .hero__cta-row { display: flex; gap: 14px; flex-wrap: wrap; }
-/* All as wide as the longest. Where they do not fit beside each other, each takes a whole line. */
-.hero__intro .hero__cta-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: max-content; max-width: 100%; }
+/* Each as wide as its text; on a phone each takes a whole line. */
 .hero__intro .btn { min-height: 40px; padding: 0 18px; letter-spacing: .1em; }
-@media (max-width: 640px) { .hero__intro .hero__cta-row { grid-auto-flow: row; width: 100%; } }
+@media (max-width: 640px) { .hero__intro .hero__cta-row { flex-direction: column; } }
 
 /* Buttons */
 .btn {
@@ -911,7 +916,7 @@ html .boot[data-style="accent"] {
   background: transparent;
   color: var(--accent);
 }
-.btn__arrow { transition: transform .2s; }
+.btn__arrow { width: 1.1em; height: 1.1em; flex: none; vertical-align: -.12em; transition: transform .2s; }
 .btn:hover .btn__arrow { transform: translate(2px, -2px); }
 
 /* ---------- AmritBot Console ---------- */
@@ -1377,7 +1382,6 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   display: grid;
   grid-template-columns: 420px 1fr;
   gap: 36px;
-  align-items: start;
 }
 .about-photo-stack {
   display: flex;
@@ -1441,6 +1445,21 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   mix-blend-mode: multiply;
   pointer-events: none;
 }
+/* As tall as the photo column: the buttons end with the line below the photo. */
+.about-text { display: flex; flex-direction: column; }
+.about-text .hero__cta-row { margin-top: auto; padding-top: 18px; justify-content: flex-end; }
+.about-text .btn { min-height: 40px; padding: 0 18px; }
+.about-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px 18px;
+  margin: 18px 0 0;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line-2);
+}
+.about-stats > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 1px; }
+.about-stats dd { margin: 0; font-family: var(--font-display); font-size: 20px; line-height: 1.2; color: var(--accent); }
+.about-stats dt { font-family: var(--font-mono); font-size: 11px; line-height: 1.4; color: var(--fg-dim); }
 .about-text h2 {
   font-family: var(--font-display);
   font-size: clamp(28px, 3.4vw, 44px);
@@ -1792,9 +1811,8 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   display: flex;
   margin: 4px 0 18px;
   border-bottom: 1px solid var(--line-2);
-  overflow-x: auto; scrollbar-width: thin;
+  overflow-x: auto;
 }
-.exp-roles::-webkit-scrollbar { height: 4px; }
 .exp-role-tab {
   flex: none;
   display: flex; align-items: center; gap: 14px;
@@ -1978,45 +1996,41 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   margin-bottom: 4px;
 }
 .info-card .info-card__sub {
+  display: block;
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--fg-mute);
   letter-spacing: .08em;
 }
-.info-card p { margin: 0; color: var(--fg-dim); font-size: 14px; line-height: 1.65; }
-.info-point__head { display: flex; align-items: center; gap: 26px; margin: 6px 0 18px 4px; }
+.info-card p { margin: 0 0 14px; color: var(--fg-dim); font-size: 14px; line-height: 1.65; }
+.info-point__head { display: flex; align-items: center; gap: 26px; margin: 6px 0 18px 14px; }
 .info-point__head > div { min-width: 0; }
+.info-card[data-sign-side="right"] .info-point__head { flex-direction: row-reverse; justify-content: space-between; margin: 6px 22px 18px 0; }
+.info-point > p:last-child { margin-bottom: 0; }
 .info-point + .info-point { margin-top: 18px; padding-top: 18px; border-top: 1px dashed var(--line-2); }
-.info-card .score-row { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line-2); }
-/* Two columns that do not wait for each other: a line that breaks in one leaves the other as it is.
-   A sign stands at the top right, and the last lines run below it over the full width. */
-.info-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 20px; align-items: start; }
-.info-list:has(> .info-card__sign) { grid-template-columns: repeat(2, minmax(0, 1fr)) 94px; column-gap: 12px; }
-.info-list > ul { display: flex; flex-direction: column; gap: 11px; margin: 0; padding: 0; list-style: none; }
-.info-list > ul[data-part="below"] { grid-column: 1 / -1; }
+.info-point:last-child { flex: 1; display: flex; flex-direction: column; }
+.info-card .score-row { margin-top: auto; padding-top: 12px; border-top: 1px dashed var(--line-2); }
+/* One line for each entry, over the full width: the text, dots, the note. */
+.info-list { display: flex; flex-direction: column; gap: 9px; margin: 0; padding: 14px 0 0; border-top: 1px dashed var(--line-2); list-style: none; }
 .info-point + .info-list { margin-top: 18px; }
-.info-card li {
-  position: relative;
-  display: flex; align-items: flex-start; gap: 8px;
-  padding-left: 18px;
-  color: var(--fg-dim); font-size: 14px; line-height: 1.55;
-}
-.info-item__note { display: block; margin-top: 1px; color: var(--fg-mute); font-family: var(--font-mono); font-size: 11.5px; letter-spacing: .02em; }
+.info-list li { position: relative; display: flex; align-items: baseline; gap: 10px; color: var(--fg-dim); font-size: 14px; line-height: 1.5; }
+.info-list li:has(.info-item__note)::after { content: ''; order: 1; flex: 1 1 14px; min-width: 14px; border-bottom: 1px dotted var(--line-2); }
+.info-item__main { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
+.info-item__note { order: 2; flex: none; max-width: 55%; color: var(--fg-mute); font-family: var(--font-mono); font-size: 11.5px; letter-spacing: .02em; text-align: right; }
 .info-card li b { color: var(--fg); font-weight: 600; }
-.info-card__sign { grid-column: 3; grid-row: 1; justify-self: end; margin: -4px 0 -8px; }
 /* A small four-pointed star, or a tick */
-.info-card li::before {
+.info-card[data-list] li { padding-left: 18px; }
+.info-card[data-list] li::before {
   content: '';
-  position: absolute; left: 1px; top: 7px;
+  position: absolute; left: 1px; top: 6px;
   width: 8px; height: 8px;
   background: color-mix(in oklab, var(--accent) 75%, var(--fg-mute));
   clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
 }
 .info-card[data-list="ticks"] li::before {
-  top: 6px; width: 10px; height: 10px;
+  top: 5px; width: 10px; height: 10px;
   clip-path: polygon(8% 50%, 0 60%, 36% 94%, 100% 20%, 90% 11%, 35% 75%);
 }
-.info-card li > span, .info-item__open { min-width: 0; overflow-wrap: anywhere; }
 .info-item__open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline dotted color-mix(in oklab, var(--accent) 70%, transparent); text-underline-offset: 4px; transition: color .15s; }
 .info-item__open:hover { color: var(--accent); }
 .info-item__go {
@@ -2034,7 +2048,6 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 /* The neon sign: glass tubes, always there, with the light in them */
 .neon { --tilt: 0deg; rotate: var(--tilt);
   flex: none; width: 66px; height: 66px; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.info-card__sign .neon { width: 92px; height: 92px; }
 .neon[data-sign="cap"] { --tilt: -30deg; }
 .neon[data-sign="trophy"] { --tilt: 24deg; }
 .neon[data-sign="certificate"] { --tilt: 18deg; }
@@ -2583,9 +2596,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   /* let the LOC / TZ / FUEL chips wrap instead of overflowing on the x-axis */
   .about-meta { flex-wrap: wrap; justify-content: flex-start; gap: 8px 16px; }
   .about-meta span { white-space: normal; }
-  /* the inline flex-end on this CTA row pushes buttons off-screen on narrow
-     widths — pin them left so both stay fully visible and wrap if needed */
-  .about-text .hero__cta-row { justify-content: flex-start !important; }
+  .about-text .hero__cta-row { justify-content: flex-start; }
   .expertise-grid { grid-template-columns: repeat(2, 1fr); }
   /* lone last item in 2-col grid — span row, keep card width, center */
   .expertise-card:last-child:nth-child(odd) {
@@ -2687,21 +2698,21 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   .menubar__right .pill:not(.pill--bot) { display: none; }
   .menubar__right .pill--bot { display: inline-flex; }
   .console { height: 520px; }
-  .exp-detail__top { grid-template: "path path" auto "role tv" auto "meta meta" auto / minmax(0, 1fr) auto; gap: 14px 14px; }
-  .exp-detail__head { display: contents; }
-  .exp-detail__path { grid-area: path; margin: 0; }
-  .exp-detail__role { grid-area: role; align-self: center; }
-  .exp-detail__meta { font-size: 12.5px; }
-  .exp-detail__company { font-size: 14px; }
-  .info-list, .info-list > ul { display: block; }
-  /* The lines run around the sign and take the full width below it. */
-  .info-card li { display: block; }
-  .info-card li .info-item__go { display: inline-grid; margin-left: 8px; vertical-align: middle; }
-  .info-list li + li, .info-list ul + ul { margin-top: 11px; }
-  .info-card__sign { float: right; margin: 8px 2px 12px 20px; }
+  /* Title and company beside the logo, the dates below. */
+  .exp-detail__top { grid-template: "path path" auto "role tv" auto "company tv" auto "date date" auto / minmax(0, 1fr) auto; gap: 6px 14px; }
+  .exp-detail__head, .exp-detail__meta { display: contents; }
+  .exp-detail__path { grid-area: path; margin: 0 0 8px; }
+  .exp-detail__role { grid-area: role; align-self: end; }
+  .exp-detail__company { grid-area: company; place-self: start; margin: 0; font-family: var(--font-mono); font-size: 14px; line-height: 1.5; }
+  .exp-detail__date { grid-area: date; margin: 8px 0 0; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; }
+  .exp-detail__date + .exp-detail__company::before { content: none; }
+  /* The note goes below its line. */
+  .info-list li { flex-direction: column; gap: 1px; }
+  .info-list li:has(.info-item__note)::after { content: none; }
+  .info-item__note { max-width: none; text-align: left; }
   .info-point__head { gap: 20px; }
+  .info-card:not([data-sign-side="right"]) .info-point__head { margin-left: 4px; }
   .neon { width: 56px; height: 56px; }
-  .info-card__sign .neon { width: 72px; height: 72px; }
   .exp-detail__role { font-size: 21px; }
   .section .window__titlebar { gap: 10px; }
   .section .window__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2721,11 +2732,25 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   --selection-fg: var(--accent);
 }
 
-/* Scrollbar */
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: var(--bg); }
-::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+/* No scrollbars anywhere; the page scrolls as usual. */
+* { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
+
+/* ---------- Neon frames: only while the chat is in its terminal view ----------
+   Windows, cards and the menu bar take the accent outline of the chat, and the lines inside
+   them a quieter one. `data-frame="dim"` is a short flicker, see useNeonFrames in app.jsx. */
+html[data-bot-look="terminal"] :is(.window, .exp-folder, .projects-desktop, .info-card, .menubar, .console) {
+  --frame: color-mix(in oklab, var(--accent) 62%, var(--bg));
+  --frame-line: color-mix(in oklab, var(--accent) 36%, var(--bg));
+  border-color: var(--frame);
+}
+html[data-bot-look="terminal"] :is(.window, .exp-folder, .projects-desktop, .info-card, .menubar, .console)[data-frame="dim"] {
+  --frame: color-mix(in oklab, var(--accent) 34%, var(--bg));
+  --frame-line: color-mix(in oklab, var(--accent) 20%, var(--bg));
+}
+html[data-bot-look="terminal"] :is(.window__titlebar, .exp-sidebar, .exp-roles, .info-card__head, .projects-picks, .menubar__items),
+html[data-bot-look="terminal"] .project-modal[data-layout] .project-modal__art { border-color: var(--frame-line); }
+html[data-bot-look="terminal"] .menubar__wave-edge { stroke: var(--frame); }
 
 /* ---------- Custom cursor — mix-blend-mode: difference + accent color
    = accent on dark bg, inverts to contrasting color on accent surfaces ---------- */

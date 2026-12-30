@@ -102,18 +102,27 @@ function requireFilled(project, fields) {
   if (missing.length) throw fail('missing-fields', `Fill in first: ${missing.join(', ')}.`, { fields: missing });
 }
 
+// The name of a private repository, in a link or in the text, never gets onto the site.
+function requireNoPrivateName(repo, values) {
+  if (!repo.private) return;
+  const name = repo.fullName.toLowerCase();
+  const fields = Object.keys(values).filter((field) => JSON.stringify(values[field] ?? null).toLowerCase().includes(name));
+  if (fields.length) throw fail('private-name', 'The name of the private repository is in this project.', { fields });
+}
+
 // Both return { projects, applied }: the new project list, and what undoApproval needs.
 function addProject({ item, site }) {
   const { proposal, roleLine, repo, repoId } = item;
   requireFilled(proposal, REQUIRED);
   const project = firestoreSafeValue(deepClone({
     ...proposal,
-    id: freeId(slugify(proposal.title, repo.name), site.all),
+    id: freeId(slugify(proposal.title, repo.private ? '' : repo.name), site.all),
     title: proposal.title.trim(),
     desc: withRoleLine(proposal.desc, roleLine),
     gallery: proposal.gallery || proposal.image,
     repoId,
   }));
+  requireNoPrivateName(repo, project);
   return { projects: [project, ...site.editable], applied: { projectId: project.id, before: null, after: project } };
 }
 
@@ -149,6 +158,7 @@ function updateProject({ item, site }) {
   const after = firestoreSafeValue(deepClone(pick({ ...item.proposal, links: editedLinks(item, target) })));
   if (fields.includes('desc')) after.desc = withRoleLine(after.desc, roleLine);
   if (fields.includes('gallery') && !after.gallery) after.gallery = after.image || target.image || '';
+  requireNoPrivateName(item.repo, after);
 
   const changed = fields.filter((field) => field !== 'links'
     && !isSame(target[field], (current || {})[field]) && !isSame(target[field], after[field]));

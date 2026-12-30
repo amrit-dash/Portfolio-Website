@@ -128,7 +128,7 @@ function ReviewRowText({ item, children }) {
   const decided = item.status !== 'pending' && item.listedAt && `${item.status} ${reviewDate(item.listedAt)}`;
   return (
     <span className="item__text">
-      <span className="review__title">{reviewTitle(item)}{children}</span>
+      <span className="review__title">{reviewTitle(item)}{item.repo.private && <ReviewBadge>Private</ReviewBadge>}{children}</span>
       <span className="item__sub">
         {[decided, language, pushedAt && 'updated ' + reviewDate(pushedAt), item.relationship !== 'owner' && REVIEW_RELATIONSHIPS[item.relationship],
           item.workflowId && 'found by ' + (REVIEW_WORKFLOWS[item.workflowId] || 'a workflow')].filter(Boolean).join(' · ')}
@@ -301,6 +301,7 @@ function ReviewItem({ item, content, work, problem, actions, openForm }) {
           {' · '}{REVIEW_RELATIONSHIPS[item.relationship] || item.relationship}
           {unsure.length > 0 && <> · <b className="review__unsure">{L.unsureText(item)}</b></>}
         </p>
+        {item.repo.private && <ReviewNotice tone="warn">This repository is private, but the project will be public. Check that the text gives nothing confidential away. The project does not link to the repository, and no pictures were taken from it.</ReviewNotice>}
         {draftFailed && <ReviewNotice tone="warn">{draftFailed}</ReviewNotice>}
         {isUpdate && !live && <ReviewNotice tone="warn">The project this would update is not in your draft. {item.changeKey ? 'Reject this item.' : 'Make this a new project, or reject it.'}</ReviewNotice>}
         {changeLines.length > 0 && <ReviewRepoChange lines={changeLines} />}
@@ -314,7 +315,7 @@ function ReviewItem({ item, content, work, problem, actions, openForm }) {
         )}
         {(item.images || []).length > 0
           ? <ReviewImages images={item.images} values={values} onEdit={pickImage} />
-          : !item.changeKey && <ReviewNotice tone="warn">No usable image was found in the repository.{isUpdate ? '' : ' Upload a thumbnail below.'}</ReviewNotice>}
+          : !item.changeKey && <ReviewNotice tone="warn">{item.repo.private ? 'Pictures of a private repository are not copied.' : 'No usable image was found in the repository.'}{isUpdate ? '' : ' Upload a thumbnail below.'}</ReviewNotice>}
         <ProjectBody key={form.version} p={p} expertise={content.expertise || []} onChange={edit}
           marks={[...unsure, ...form.badFields]} badLinks={form.badFields.includes('links') ? L.badLinks(values.links) : []} />
         {item.relationship !== 'owner' && (

@@ -77,6 +77,7 @@ function WorkflowsAccount({ account, isLocked, onSignIn, onDisconnect }) {
   const [work, setWork] = useWfState(false);
   const { login, avatarUrl, kind, status } = account;
   const isWatched = kind === 'watched';
+  const isPrivate = kind === 'private';
   const isEnded = !isWatched && status !== 'ok';
   const disconnect = async () => {
     setIsAsking(false);
@@ -91,12 +92,14 @@ function WorkflowsAccount({ account, isLocked, onSignIn, onDisconnect }) {
         <span className="item__text">
           <span className="review__title">
             <ReviewLink href={L.githubUrl(login)}>{login}</ReviewLink>
+            {isPrivate && <ReviewBadge>Private</ReviewBadge>}
             {isEnded && <ReviewBadge tone="warn">! Sign in again</ReviewBadge>}
           </span>
-          <span className="item__sub">{isWatched ? 'Watched by name, without a sign-in' : isEnded ? 'The sign-in has ended, so workflows skip this account' : 'Signed in'}</span>
+          <span className="item__sub">{isWatched ? 'Watched by name, without a sign-in' : isEnded ? 'The sign-in has ended, so workflows skip this account' : isPrivate ? 'Only the private repositories you picked, read only' : 'Signed in'}</span>
         </span>
         <span className="workflows__actions">
-          {isEnded && <Btn sm kind="primary" icon="github" disabled={isLocked} onClick={() => onSignIn(login)}>Sign in again</Btn>}
+          {isEnded && <Btn sm kind="primary" icon="github" disabled={isLocked} onClick={() => onSignIn(login, isPrivate ? 'private' : undefined)}>Sign in again</Btn>}
+          {isPrivate && !isEnded && window.REVIEW_LOGIC.isHttpLink(account.installUrl) && <a className="btn btn--sm" href={account.installUrl} target="_blank" rel="noopener noreferrer">Pick repositories ↗</a>}
           <Btn sm kind="danger" icon={isWatched ? 'eye-off' : 'logout'} disabled={work || isAsking} onClick={() => setIsAsking(true)}>{isWatched ? 'Stop watching' : 'Disconnect'}<span className="workflows__hidden"> {login}</span></Btn>
         </span>
       </div>
@@ -108,7 +111,7 @@ function WorkflowsAccount({ account, isLocked, onSignIn, onDisconnect }) {
         </>}>
           {isWatched
             ? <>Workflows will not look at the repositories of {login} any more. Items in Review stay.</>
-            : <>This removes only the copy of the sign-in kept here. Workflows will not look at {login} any more. To end the access itself, revoke the app at <ReviewLink href={GITHUB_APPS_URL}>github.com/settings/applications</ReviewLink>.</>}
+            : <>This removes only the copy of the sign-in kept here. Workflows will not look at {isPrivate ? `the private repositories of ${login}` : login} any more. To end the access itself, revoke the app at <ReviewLink href={GITHUB_APPS_URL}>github.com/settings/applications</ReviewLink>.</>}
         </ReviewNotice>
       )}
     </li>
@@ -121,6 +124,7 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
   const L = window.WORKFLOWS_LOGIC;
   const [, redraw] = useWfState(0);
   const [wanted, setWanted] = useWfState(''); // the account to sign in to again
+  const [access, setAccess] = useWfState(); // 'private' for a sign-in to private repositories
   const [name, setName] = useWfState('');
   const [isWatching, setIsWatching] = useWfState(false);
   const [notice, setNotice] = useWfState(null);
@@ -145,7 +149,7 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
   const say = (text, tone) => setNotice({ key: Date.now(), text, tone });
   // One message at a time, but a sign-in under way goes on.
   const clear = () => { setNotice(null); if (!isSigningIn.current) flow.quit(); };
-  const signIn = (login) => { setWanted(login || ''); setNotice(null); before.current = accounts; flow.start(); };
+  const signIn = (login, kind) => { setWanted(login || ''); setAccess(kind); setNotice(null); before.current = accounts; flow.start(kind); };
   const watch = async (e) => {
     e.preventDefault();
     const login = name.trim();
@@ -158,13 +162,13 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
     setName('');
     say(result.account.kind === 'signed-in' ? `${result.account.login} is signed in already.` : `Watching ${result.account.login}.`);
   };
-  const disconnect = async ({ login, kind }) => {
+  const disconnect = async ({ id, login, kind }) => {
     clear();
-    const result = await reviewCall('githubDisconnect', { login });
+    const result = await reviewCall('githubDisconnect', { login: id });
     say(result.error ? L.explain(result) : kind === 'watched' ? `${login} is not watched any more.` : `${login} is disconnected.`, result.error ? 'error' : undefined);
   };
 
-  const again = <Btn sm icon="reset" onClick={() => signIn(wanted)}>{flow.state === 'failed' ? 'Try again' : 'Get a new code'}</Btn>;
+  const again = <Btn sm icon="reset" onClick={() => signIn(wanted, access)}>{flow.state === 'failed' ? 'Try again' : 'Get a new code'}</Btn>;
   const quit = flow.quit;
   const hasAccounts = !!accounts && accounts.length > 0;
   // The answer that a code was used can be lost, and the next one only says that it ended.
@@ -186,7 +190,7 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
       {flow.state === 'waiting' && <WorkflowsCode key={flow.userCode} flow={flow} />}
       {(flow.state === 'done' || (flow.state === 'expired' && done)) && (
         <ReviewNotice tone={isOther ? 'warn' : undefined} takeFocus onClose={quit}>
-          {done} is connected.{isOther && ` GitHub signed you in as ${done}, so ${wanted} still needs a sign-in. Switch accounts on GitHub first, then try again.`}
+          {done} is connected.{access === 'private' && !isOther && ' Now choose "Pick repositories" above to say which private ones may be read.'}{isOther && ` GitHub signed you in as ${done}, so ${wanted} still needs a sign-in. Switch accounts on GitHub first, then try again.`}
         </ReviewNotice>
       )}
       {flow.state === 'expired' && !done && <ReviewNotice tone="warn" takeFocus onClose={quit} actions={again}>The code ended before it was used. Nothing was connected.</ReviewNotice>}
@@ -200,6 +204,15 @@ function WorkflowsAccounts({ accounts, retry, isSigningIn }) {
             <p className="helptext">This asks GitHub only for public information. Private repositories stay private.</p>
             <div className="workflows__control">
               <Btn kind={hasAccounts ? undefined : 'primary'} icon="github" onClick={() => signIn()}>Sign in with GitHub</Btn>
+            </div>
+          </div>
+        )}
+        {!isSigningIn.current && (
+          <div className="workflows__way">
+            <h4>Private repositories</h4>
+            <p className="helptext">Reads only the ones you pick on GitHub, and cannot change them. Their README goes to your AI provider for the draft. Pictures stay there, and nothing links to the repository. For work projects, ask the owner first.</p>
+            <div className="workflows__control">
+              <Btn icon="github" onClick={() => signIn('', 'private')}>Connect private access</Btn>
             </div>
           </div>
         )}
@@ -333,7 +346,7 @@ function WorkflowAccountsField({ id, value, accounts, problem, onChange }) {
         <div className="workflows__indent">
           {names.map((name) => (
             <WorkflowCheck key={name} isOn={value.includes(name)} onChange={() => onChange(toggleIn(value, name))}>
-              {name}{accounts && !connected.includes(name) ? ' (not connected)' : ''}
+              {L.accountName(name)}{accounts && !connected.includes(name) ? ' (not connected)' : ''}
             </WorkflowCheck>
           ))}
           {!names.length && <span className="helptext">No account is connected.</span>}

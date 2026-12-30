@@ -705,7 +705,7 @@ test('where the answer to a pasted link leads', () => {
   assert.match(live.text, /still on your live site/);
   assert.equal(live.projectId, undefined);
   assert.match(outcome({ outcome: 'cap' }).text, /limit for AI calls/);
-  assert.match(outcome({ error: 'github-not-found' }).text, /no public repository/);
+  assert.match(outcome({ error: 'github-not-found' }).text, /No repository can be read at that link/);
   assert.match(outcome({ error: 'unreachable' }).text, /Review/);
 });
 
@@ -754,4 +754,15 @@ test('only names of repositories and accounts become GitHub links', () => {
   assert.equal(L.githubUrl('octo/demo.js'), 'https://github.com/octo/demo.js');
   assert.equal(L.githubUrl('octo'), 'https://github.com/octo');
   for (const bad of ['', null, 'javascript:alert(1)', 'a/b/c', '../x', 'a b', '//evil.example']) assert.equal(L.githubUrl(bad), '', String(bad));
+});
+
+test('a sign-in for private repositories says so to the server, and has messages of its own', async () => {
+  const asked = [];
+  const flow = L.createSignIn({ call: async (...args) => { asked.push(args); return { error: 'github-app-not-configured' }; } });
+  await flow.start('private');
+  assert.deepEqual(asked, [['githubConnectStart', { access: 'private' }]]);
+  assert.match(flow.message, /Private access is not set up/);
+  assert.match(L.explain({ error: 'github-auth' }, 'connectPrivate'), /only read permissions/);
+  assert.equal(L.accountName('octo~private'), 'octo (private repositories)');
+  assert.equal(L.accountName('octo'), 'octo');
 });

@@ -1,7 +1,7 @@
 // What the site shows for a work history entry and an info card.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { aboutPhotos, experienceView, cardView, cardItem, validateCosmeticsWrite } = require('../../public/shared-schema.js');
+const { aboutPhotos, aboutStats, ABOUT_STATS, experienceView, cardView, cardItem, isShortBoot, validateCosmeticsWrite } = require('../../public/shared-schema.js');
 
 const ENTRY = {
   id: 'x', company: 'Acme Corporation', short: 'Acme', role: 'Lead', startedOn: 'Jan 2020', endedOn: 'Feb 2024', stack: ['Shared'], logo: 'https://x.test/acme.png',
@@ -54,12 +54,13 @@ test('a card line can be text or have a link and a photo; other addresses are dr
 });
 
 test('a list hides title and subtitle, a text keeps them and can have more points', () => {
-  const list = cardView({ id: 'achievements', title: 'T', sub: 'S', body: '', items: ['One', ''] });
-  assert.deepEqual([list.points, list.items.length, list.sign], [[], 1, 'trophy']);
+  const list = cardView({ id: 'achievements', title: 'T', sub: 'S', body: '', items: ['One · N', '', 'Two'] });
+  assert.deepEqual([list.points, list.lead.text, list.items.map((i) => i.text), list.sign], [[], 'One', ['Two'], 'trophy']);
   assert.equal(cardView({ id: 'certifications', items: ['One'], icon: 'none' }).sign, '');
+  assert.equal(list.side, 'left');
   const text = cardView({ id: 'offduty', title: 'T', sub: 'S', body: 'B', items: [], more: [{ title: 'Second' }, { title: 'Third', icon: 'cap' }, { title: 'Fourth', icon: 'none' }, {}] });
-  assert.deepEqual(text.points.map((p) => [p.title, p.sign]), [['T', 'mask'], ['Second', 'wand'], ['Third', 'cap'], ['Fourth', '']]);
-  assert.equal(text.sign, '');
+  assert.deepEqual(text.points.map((p) => [p.title, p.sign]), [['T', 'mic'], ['Second', 'wand'], ['Third', 'cap'], ['Fourth', '']]);
+  assert.deepEqual([text.sign, text.lead, text.side], ['', null, 'right']);
 });
 
 test('the splash takes the known animations and styles', () => {
@@ -89,4 +90,17 @@ test('the About photos: the first one, then the others, with a caption that coun
   ]);
   assert.deepEqual(aboutPhotos({ photo: 'x.jpg' }), [{ src: 'x.jpg', stamp: '' }]);
   assert.deepEqual(aboutPhotos(undefined), []);
+});
+
+test('the whole boot plays on the first visit and again after three days away', () => {
+  const now = Date.UTC(2026, 11, 30);
+  const days = (n) => String(now - n * 24 * 60 * 60 * 1000);
+  assert.deepEqual([null, '', 'junk', days(3), days(7)].map((last) => isShortBoot(last, now)), [false, false, false, false, false]);
+  assert.deepEqual([days(0), days(1), days(2.9), 'seen'].map((last) => isShortBoot(last, now)), [true, true, true, true]);
+});
+
+test('key facts: the defaults until a list is saved, an empty list hides them, a row without a number is left out', () => {
+  assert.deepEqual(aboutStats({}), ABOUT_STATS);
+  assert.deepEqual(aboutStats({ stats: [] }), []);
+  assert.deepEqual(aboutStats({ stats: [{ value: ' 7 ', label: 'x' }, { label: 'y' }, null] }), [{ value: '7', label: 'x' }]);
 });

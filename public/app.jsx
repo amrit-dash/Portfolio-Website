@@ -20,6 +20,15 @@ const rt = (html) => ({ __html: String(html == null ? '' : html) });
 /* Bot markdown renderer — shared module (md.jsx): lists, bold, italic, code.
    Capture impl before a local wrapper; global `function mdInline` overwrites window.mdInline. */
 const _mdInlineImpl = window.mdInline;
+// The arrow of a button or link. Drawn, because the character is tiny in the mono font.
+function BtnArrow() {
+  return (
+    <svg className="btn__arrow" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.5 9.5l7-7M4 2.5h5.5V8" />
+    </svg>
+  );
+}
+
 function renderMd(text) {
   const fn = _mdInlineImpl;
   return (typeof fn === 'function' ? fn : (t) => [String(t == null ? '' : t)])(text);
@@ -1251,6 +1260,40 @@ function useBotLook(ownerLook) {
   return [(picked || ownerLook) === 'modern' ? 'modern' : 'terminal', pick];
 }
 
+/* While the chat is in its terminal view, windows and the menu bar have an accent outline
+   (styles.css, "Neon frames"). Now and then the one of a frame in view flickers, very briefly. */
+function useNeonFrames(ownerLook) {
+  const [look] = useBotLook(ownerLook);
+  useEffect(() => {
+    document.documentElement.dataset.botLook = look;
+    if (look !== 'terminal' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+    const between = (from, to) => from + Math.random() * (to - from);
+    let timer = 0;
+    let frame = null;
+    const wait = () => { timer = setTimeout(flicker, between(2500, 7000)); };
+    const flicker = () => {
+      const inView = Array.from(document.querySelectorAll('.window, .exp-folder, .projects-desktop, .info-card, .menubar, .console')).filter((el) => {
+        const { top, bottom, height } = el.getBoundingClientRect();
+        return height > 0 && bottom > 0 && top < window.innerHeight;
+      });
+      frame = inView[Math.floor(Math.random() * inView.length)];
+      if (!frame || document.hidden) { wait(); return; }
+      let left = 1 + Math.floor(Math.random() * 3);
+      const step = () => {
+        frame.dataset.frame = 'dim';
+        timer = setTimeout(() => {
+          delete frame.dataset.frame;
+          left -= 1;
+          if (left > 0) timer = setTimeout(step, between(60, 220)); else wait();
+        }, between(45, 130));
+      };
+      step();
+    };
+    wait();
+    return () => { clearTimeout(timer); if (frame) delete frame.dataset.frame; };
+  }, [look]);
+}
+
 function AmritBotConsole({ botIcon, botIconColor, botLook, inputRef, className }) {
   const session = useBotSession();
   const bodyRef = useRef(null);
@@ -1442,7 +1485,7 @@ function Hero({ botIcon, botIconColor, botLook }) {
           {ctas.map((c, i) => (
             <a key={i} href={c.href || '#'} className={'btn' + (c.primary ? ' btn--primary' : '')}
               onClick={() => logEvent('cta:click', { label: c.label, href: c.href || '' })}>
-              {c.label}{c.primary && <span className="btn__arrow"> ↗</span>}
+              {c.label}{c.primary && <BtnArrow />}
             </a>
           ))}
         </div>
@@ -1611,6 +1654,7 @@ function AboutWindow({ cvUrl, cvVariant, cvFileName }) {
   const a = useSiteContent().about || {};
   const meta = Array.isArray(a.meta) ? a.meta : [];
   const impact = Array.isArray(a.impact) ? a.impact : [];
+  const stats = window.SHARED_SCHEMA.aboutStats(a);
   const photoStamp = String(
     a.photoStamp
     || (window.PORTFOLIO_DEFAULTS && window.PORTFOLIO_DEFAULTS.about && window.PORTFOLIO_DEFAULTS.about.photoStamp)
@@ -1662,9 +1706,13 @@ function AboutWindow({ cvUrl, cvVariant, cvFileName }) {
               <ul className="about-impact" data-reveal data-reveal-type="up" data-reveal-delay="2">
                 {impact.map((m, i) => <li key={i}><b>{m.label}</b> <span dangerouslySetInnerHTML={rt(m.html)} /></li>)}
               </ul>
-              <div className="hero__cta-row" data-reveal data-reveal-type="up" data-reveal-delay="3" style={{ marginTop: '24px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              {stats.length > 0 &&
+                <dl className="about-stats" data-reveal data-reveal-type="up" data-reveal-delay="3">
+                  {stats.map((s, i) => <div key={i}><dt>{s.label}</dt><dd>{s.value}</dd></div>)}
+                </dl>}
+              <div className="hero__cta-row" data-reveal data-reveal-type="up" data-reveal-delay="3">
                 <CvButton url={cvUrl} variant={cvVariant} fileName={cvFileName} />
-                <a href="https://about.me/amritdash" target="_blank" rel="noreferrer" className="btn">About.me <span className="btn__arrow">↗</span></a>
+                <a href="https://about.me/amritdash" target="_blank" rel="noreferrer" className="btn">About.me <BtnArrow /></a>
               </div>
             </div>
           </div>
@@ -1917,7 +1965,7 @@ function PhotoModal({ item, onClose }) {
         {item.href &&
           <div className="photo-modal__bar">
             <a className="btn btn--primary" href={item.href} target="_blank" rel="noreferrer"
-              onClick={() => logEvent('link:click', { label: name, href: item.href })}>View original <span className="btn__arrow">↗</span></a>
+              onClick={() => logEvent('link:click', { label: name, href: item.href })}>View original <BtnArrow /></a>
           </div>
         }
       </div>
@@ -1925,29 +1973,26 @@ function PhotoModal({ item, onClose }) {
   );
 }
 
-function CardItem({ item, onPhoto }) {
+/* A line of a list card: the text on the left, its note at the other end of a dotted line.
+   The first one (`isLead`) is the title of the card. */
+function CardItem({ item, onPhoto, isLead }) {
   const name = item.text.replace(/<[^>]*>/g, '');
   // "Levels 1-4" stays on one line.
   const line = (value) => rt(value.replace(/(\d)[-–](\d)/g, '$1\u2060-\u2060$2'));
-  const text = <span><span dangerouslySetInnerHTML={line(item.text)} />{item.note && <small className="info-item__note" dangerouslySetInnerHTML={line(item.note)} />}</span>;
+  const Text = isLead ? 'h3' : 'span';
+  const text = <Text dangerouslySetInnerHTML={line(item.text)} />;
   return (
-    <li>
-      {item.image ? <button type="button" className="info-item__open" onClick={onPhoto} title="See the photo">{text}</button> : text}
-      {item.image && <button type="button" className="info-item__go" onClick={onPhoto} aria-label={`See the photo: ${name}`} title="See the photo"><Icon name="image" size={13} /></button>}
-      {item.href &&
-        <a className="info-item__go" href={item.href} target="_blank" rel="noreferrer" aria-label={`Open the link: ${name}`} title="Open the link"
-          onClick={() => logEvent('link:click', { label: name, href: item.href })}><Icon name="out" size={13} /></a>}
-    </li>
+    <>
+      <span className="info-item__main">
+        {item.image ? <button type="button" className="info-item__open" onClick={onPhoto} title="See the photo">{text}</button> : text}
+        {item.image && <button type="button" className="info-item__go" onClick={onPhoto} aria-label={`See the photo: ${name}`} title="See the photo"><Icon name="image" size={13} /></button>}
+        {item.href &&
+          <a className="info-item__go" href={item.href} target="_blank" rel="noreferrer" aria-label={`Open the link: ${name}`} title="Open the link"
+            onClick={() => logEvent('link:click', { label: name, href: item.href })}><Icon name="out" size={13} /></a>}
+      </span>
+      {item.note && <small className={isLead ? 'info-card__sub' : 'info-item__note'} dangerouslySetInnerHTML={line(item.note)} />}
+    </>
   );
-}
-
-/* Left column, right column, and the lines below both. With a sign beside them, the last line
-   (the last two of an even number) goes below and takes the full width of the card. */
-function listColumns(items, sign) {
-  const below = sign && items.length > 4 ? 2 - items.length % 2 : 0;
-  const top = items.slice(0, items.length - below);
-  const half = Math.ceil(top.length / 2);
-  return [top.slice(0, half), top.slice(half), items.slice(items.length - below)];
 }
 
 /* Education, achievements, certifications, off-duty */
@@ -1958,13 +2003,18 @@ function InfoCards() {
     <>
       <div className="dual-col">
         {cards.map((c, i) => {
-          const { items, sign, points } = window.SHARED_SCHEMA.cardView(c);
+          const { lead, items, sign, side, points } = window.SHARED_SCHEMA.cardView(c);
           const scores = Array.isArray(c.scores) ? c.scores : [];
           const scoreRow = scores.length > 0 &&
             <div className="score-row">{scores.map((s, k) => <span key={k}><b>{s.label}</b> {s.value}</span>)}</div>;
           return (
-            <div key={c.id || i} className="info-card" data-list={c.id === 'certifications' ? 'ticks' : undefined} data-reveal data-reveal-type="up" data-reveal-delay={String(i + 1)}>
+            <div key={c.id || i} className="info-card" data-sign-side={side} data-list={!lead ? undefined : c.id === 'certifications' ? 'ticks' : 'stars'} data-reveal data-reveal-type="up" data-reveal-delay={String(i + 1)}>
               <div className="info-card__head"><span>{c.eyebrow}</span><b>{c.meta}</b></div>
+              {lead &&
+                <div className="info-point__head">
+                  {sign && <NeonSign name={sign} />}
+                  <div><CardItem isLead item={lead} onPhoto={() => setPhoto(lead)} /></div>
+                </div>}
               {points.map((p, k) =>
                 <div key={k} className="info-point">
                   <div className="info-point__head">
@@ -1978,15 +2028,10 @@ function InfoCards() {
                   {k === 0 && scoreRow}
                 </div>
               )}
-            {items.length > 0 &&
-              <div className="info-list">
-                {sign && <span className="info-card__sign" aria-hidden="true"><NeonSign name={sign} /></span>}
-                {listColumns(items, sign).map((part, j) => part.length > 0 &&
-                  <ul key={j} data-part={j === 2 ? 'below' : undefined}>
-                    {part.map((item, k) => <CardItem key={k} item={item} onPhoto={() => setPhoto(item)} />)}
-                  </ul>)}
-              </div>
-            }
+              {items.length > 0 &&
+                <ul className="info-list">
+                  {items.map((item, k) => <li key={k}><CardItem item={item} onPhoto={() => setPhoto(item)} /></li>)}
+                </ul>}
               {!points.length && scoreRow}
             </div>
           );
@@ -2336,7 +2381,7 @@ function ProjectModal({ project, list = [], onOpen, onClose }) {
                 {links.map((l, i) =>
                   <a key={i} href={l.href} target="_blank" rel="noreferrer" className={isCode(l) && !links.every(isCode) ? 'btn' : 'btn btn--primary'}
                     onClick={() => logEvent('link:click', { label: l.label, href: l.href, project: project.id })}>
-                    {l.label} <span className="btn__arrow">↗</span>
+                    {l.label} <BtnArrow />
                   </a>
                 )}
               </div>
@@ -2534,7 +2579,7 @@ function ContactWindow() {
               </div>
               {email && (
                 <a href={'mailto:' + email} className="btn btn--primary contact-card__say-hello">
-                  <span>Say hello via email.</span> <span className="btn__arrow">↗</span>
+                  <span>Say hello via email.</span> <BtnArrow />
                 </a>
               )}
             </div>
@@ -4385,7 +4430,7 @@ const CURSOR_STYLE_OPTIONS = _SCHEMA.CURSOR_STYLES || ['ring', 'pixel', 'dot', '
 const RADIUS_OPTIONS = ['sharp', 'soft', 'round'];
 
 function App() {
-  // Splash on every normal page load: the whole boot on the first visit, only the wordmark after that.
+  // Splash on every normal page load: the whole boot on the first visit and after three days away, else only the wordmark.
   // Admin live-preview (?adminpreview) skips splash by default; ?showboot=1 plays the whole
   // boot and ?showboot=short the wordmark.
   const [booted, setBooted] = useState(() => {
@@ -4398,7 +4443,7 @@ function App() {
   const [isShortBoot, setIsShortBoot] = useState(() => {
     try {
       if (IS_ADMIN_PREVIEW) return new URLSearchParams(location.search).get('showboot') === 'short';
-      return localStorage.getItem('amritos.boot') === 'seen';
+      return window.SHARED_SCHEMA.isShortBoot(localStorage.getItem('amritos.boot'));
     } catch (e) { return false; }
   });
   // Live content: starts from the synchronous snapshot, then streams from
@@ -4511,10 +4556,11 @@ function App() {
 
   const handleBootDone = useCallback(() => {
     setBooted(true);
-    if (!IS_ADMIN_PREVIEW) { try { localStorage.setItem('amritos.boot', 'seen'); } catch (e) { /* storage off */ } }
+    if (!IS_ADMIN_PREVIEW) { try { localStorage.setItem('amritos.boot', String(Date.now())); } catch (e) { /* storage off */ } }
   }, []);
   // In the admin preview, another splash animation or style plays as soon as it is chosen.
   const { bootAnim, bootStyle } = uiCos;
+  useNeonFrames(uiCos.botLook);
   const splash = `${bootAnim} ${bootStyle}`;
   const lastSplash = useRef(splash);
   useEffect(() => {

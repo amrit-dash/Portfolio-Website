@@ -4,7 +4,7 @@
 //
 // A run, as stored in workflow_runs/{runId}:
 //   { workflowId, trigger: 'schedule'|'manual', startedAt, finishedAt, ok, found, known, created,
-//     failed: [{ repo, message }], left, stoppedBy: null|'limit'|'time'|'cap'|'rate-limit'|'auth'|'github'|'error', summary }
+//     failed: [{ repo, message, private? }], left, stoppedBy: null|'limit'|'time'|'cap'|'rate-limit'|'auth'|'github'|'error', summary }
 // found = known + created + failed + left. Messages and summaries are written here; they
 // hold names of repositories and accounts, but never text from GitHub, a model or an error.
 
@@ -33,7 +33,7 @@ function logError(deps, what, error) {
 }
 
 /* ---------- accounts ---------- */
-// account: { id, login, kind: 'signed-in'|'watched'|'public', client|null, isLimited, problem }. `problem` is null or
+// account: { id, login, label, kind: 'signed-in'|'private'|'watched'|'public', client|null, isLimited, problem }. `problem` is null or
 //   'missing'         not connected
 //   'signed-out'      needs a new sign-in
 //   'refused'         GitHub refuses it although the sign-in was renewed
@@ -43,19 +43,22 @@ function logError(deps, what, error) {
 
 const UNUSABLE = ['missing', 'signed-out', 'refused', 'not-configured', 'not-renewed'];
 
+const labelFor = (login, kind) => (kind === 'private' ? `${login} (private)` : login);
+const hasSignIn = ({ kind }) => kind === 'signed-in' || kind === 'private';
+
 async function chosenAccounts({ deps }, wanted) {
   const { docs } = await deps.db.collection('github_accounts').get();
   const connected = docs.map((doc) => ({
-    id: doc.id, login: doc.data().login || doc.id, kind: doc.data().kind, client: null, isLimited: false, problem: null,
+    id: doc.id, login: doc.data().login || doc.id, label: labelFor(doc.data().login || doc.id, doc.data().kind), kind: doc.data().kind, client: null, isLimited: false, problem: null,
   }));
   if (wanted === 'all' || !connected.length) return connected;
-  return wanted.map((id) => connected.find((account) => account.id === id) || { id, login: id, problem: 'missing' });
+  return wanted.map((id) => connected.find((account) => account.id === id) || { id, login: id, label: id.replace(/~private$/, ' (private)'), problem: 'missing' });
 }
 
 // GitHub limits a token, and everything unsigned together: watched accounts share that.
 function markLimited(run, limited) {
   for (const account of run.chosen) {
-    if (account === limited || (account.kind !== 'signed-in' && limited.kind !== 'signed-in')) account.isLimited = true;
+    if (account === limited || (!hasSignIn(account) && !hasSignIn(limited))) account.isLimited = true;
   }
 }
 
@@ -127,15 +130,23 @@ async function findRepos(run, params) {
       continue;
     }
     try {
+      const add = (repo, relationship) => {
+        if (!isWanted(repo, params, run.deps.now())) return;
+        if (!found.has(repo.repoId)) found.set(repo.repoId, { repo, sources: [] });
+        found.get(repo.repoId).sources.push({ account, relationship });
+      };
+      if (account.kind === 'private') {
+        const list = await withClient(run, account, (client) => client.listPrivate(account.login));
+        list.filter(({ relationship }) => params.relationship.includes(relationship))
+          .forEach(({ repo, relationship }) => add(repo, relationship));
+        continue;
+      }
       // The relationship settings are about signed-in accounts. Watching one means all it owns.
       for (const relationship of account.kind === 'signed-in' ? params.relationship : ['watched']) {
         const list = await withClient(run, account, (client) => client.listForAccount({
           kind: account.kind, login: account.login, affiliation: relationship,
         }));
-        for (const repo of list.filter((one) => isWanted(one, params, run.deps.now()))) {
-          if (!found.has(repo.repoId)) found.set(repo.repoId, { repo, sources: [] });
-          found.get(repo.repoId).sources.push({ account, relationship });
-        }
+        list.forEach((repo) => add(repo, relationship));
       }
     } catch (error) {
       account.problem = account.problem || (hasCode(error, 'github-rate-limit') ? 'limited' : 'unreadable');
@@ -236,7 +247,7 @@ function draft(run, { repo, sources, projectId, names }) {
 
 const FAILED = {
   'github-unavailable': 'GitHub refused or failed to answer questions about this repository. The next run tries it again.',
-  'github-not-found': 'This repository is not public any more.',
+  'github-not-found': 'This repository cannot be read any more.',
   'review-busy': 'This repository was drafted or decided elsewhere at the same time.',
 };
 
@@ -246,6 +257,7 @@ function addFailure(run, { repo }, error) {
   run.crashes = isExpected ? 0 : run.crashes + 1;
   run.failed.push({
     repo: repo.fullName,
+    ...(repo.private ? { private: true } : {}), // the agent does not get to see its name
     message: isExpected ? FAILED[error.code] : 'Something went wrong with this repository. The next run tries it again.',
   });
 }
@@ -291,7 +303,7 @@ async function findProjectChanges(run) {
   const { deps } = run;
   const signedIn = (await chosenAccounts(run, 'all')).filter(({ kind }) => kind === 'signed-in');
   const anyone = {
-    id: '', login: 'requests without a sign-in', kind: 'public', client: run.accounts.publicClient(), isLimited: false, problem: null,
+    id: '', login: 'requests without a sign-in', label: 'requests without a sign-in', kind: 'public', client: run.accounts.publicClient(), isLimited: false, problem: null,
   };
   run.chosen = [...signedIn, anyone];
   const { getEntry } = createLedger(deps);
@@ -407,7 +419,7 @@ function summarise(run) {
   const { created, failed, stoppedBy, chosen } = run;
   const left = countLeft(run);
   const named = (problem, text) => {
-    const names = chosen.filter((account) => account.problem === problem).map(({ login }) => login);
+    const names = chosen.filter((account) => account.problem === problem).map(({ label }) => label);
     return names.length ? text(listed(names), names.length === 1) : null;
   };
   const parts = [

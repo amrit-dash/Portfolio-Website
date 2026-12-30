@@ -306,6 +306,8 @@ function AboutEditor({ content, setAt }) {
   const a = content.about;
   const meta = Array.isArray(a.meta) ? a.meta : [];
   const impact = Array.isArray(a.impact) ? a.impact : [];
+  const stats = Array.isArray(a.stats) ? a.stats : window.SHARED_SCHEMA.ABOUT_STATS;
+  const setStat = (i, key, val) => setAt('about.stats', stats.map((m, j) => j === i ? { ...m, [key]: val } : m));
   const setMeta = (i, key, val) => setAt('about.meta', meta.map((m, j) => j === i ? { ...m, [key]: val } : m));
   const setImpact = (i, key, val) => setAt('about.impact', impact.map((m, j) => j === i ? { ...m, [key]: inputStr(val) } : m));
   const setImpactEntry = (i, patch) => setAt('about.impact', impact.map((m, j) => j === i ? { ...m, label: inputStr(patch.label), html: inputStr(patch.html) } : m));
@@ -355,6 +357,18 @@ function AboutEditor({ content, setAt }) {
             </div>
           )} />
         <Btn sm icon="plus" kind="ghost" onClick={() => setAt('about.impact', [...impact, { id: newImpactId(), label: '', html: '' }])}>Add timeline entry</Btn>
+      </Panel>
+      <Panel title="Key facts" sub={`${stats.length} facts · drag to reorder`}>
+        <p className="helptext">The row under the timeline. Four fit on one line. Remove them all to hide the row.</p>
+        <Reorderable items={stats} getKey={(_, i) => i} onReorder={(next) => setAt('about.stats', next)}
+          renderItem={(m, i, { gripProps }) => (
+            <ReorderPanel gripProps={gripProps} className="reorder-panel--fields reorder-panel--meta">
+              <Field label="Number" className="field--label"><Input value={m.value} onChange={(v) => setStat(i, 'value', v)} /></Field>
+              <Field label="What it counts" className="field--value"><Input value={m.label} onChange={(v) => setStat(i, 'label', v)} /></Field>
+              <DelBtn onClick={() => setAt('about.stats', stats.filter((_, j) => j !== i))} />
+            </ReorderPanel>
+          )} />
+        <Btn sm icon="plus" kind="ghost" onClick={() => setAt('about.stats', [...stats, { value: '', label: '' }])}>Add fact</Btn>
       </Panel>
     </div>
   );
@@ -602,10 +616,10 @@ function CardsEditor({ content, setAt }) {
             </div>
             {isList ? (
               <>
-                <Field label="Neon sign" hint="bottom right, flickers now and then">
+                <Field label="Neon sign" hint="left of the first line, flickers now and then">
                   <Select value={cardView(c).sign || 'none'} options={CARD_SIGN_OPTIONS} onChange={(v) => update(i, 'icon', v)} />
                 </Field>
-                <Field label="Lines" hint="text after a | goes on a small second line · link: button beside the line · photo: opens in a window">
+                <Field label="Lines" hint="the first line is the title of the card · text after a | goes on the right · link: button beside the line · photo: opens in a window">
                   <CardItems items={items} name={c.id === 'achievements' ? 'Achievement' : c.id === 'certifications' ? 'Certification' : 'Line'} storageKey={c.id || 'card'} onChange={(v) => update(i, 'items', v)} />
                 </Field>
               </>

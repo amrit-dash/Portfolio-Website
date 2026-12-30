@@ -625,6 +625,8 @@ function storageReady() { return !!(window.fb && window.fb.storage && window.fb.
 async function uploadToStorage(path, fileOrDataUrl, contentType) {
   if (!storageReady()) throw new Error('Sign in required to upload (Storage).');
   const ref = window.fb.storage.ref().child('public/' + path);
+  // Every image gets a new name, so browsers may keep it. A CV keeps its name and may not.
+  const cache = path.startsWith('images/') ? { cacheControl: 'public, max-age=31536000' } : {};
   let snap;
   if (typeof fileOrDataUrl === 'string') {
     // Only data URLs carry bytes. Any other string (an https:// download URL,
@@ -634,9 +636,9 @@ async function uploadToStorage(path, fileOrDataUrl, contentType) {
     if (!fileOrDataUrl.startsWith('data:')) {
       throw new Error('uploadToStorage needs a File/Blob or a data: URL, got a plain string.');
     }
-    snap = await ref.putString(fileOrDataUrl, 'data_url');
+    snap = await ref.putString(fileOrDataUrl, 'data_url', cache);
   } else {
-    snap = await ref.put(fileOrDataUrl, contentType ? { contentType } : undefined);
+    snap = await ref.put(fileOrDataUrl, { ...cache, ...(contentType ? { contentType } : {}) });
   }
   return await snap.ref.getDownloadURL();
 }

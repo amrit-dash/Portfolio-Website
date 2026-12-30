@@ -44,9 +44,10 @@ async function loadSite(reader, db) {
   };
 }
 
+// Private access is only for the repository at hand: other links are looked up as anyone would.
 async function resolveSiteLinks(deps, { repo, client }) {
   const { all } = await loadSite(deps.db, deps.db);
-  return createLedger(deps).resolveLinks({ projects: all, client, repo });
+  return createLedger(deps).resolveLinks({ projects: all, client: client.isPrivate ? publicClient(deps) : client, repo });
 }
 
 const matchIn = ({ projects, repo, entry }) => matchRepo({ repo, projects, names: entry ? entry.names : [] });
@@ -112,7 +113,8 @@ function keepPictures({ proposal, unsure }, target) {
 async function draftFromRepo(deps, { repo, itemId, client, site, target, guidance, maxImages, deadline, images }) {
   const readme = await client.getReadme(repo.fullName);
   const languages = await client.getLanguages(repo.fullName);
-  const { images: stored, candidates } = await collectImages({
+  // Stored pictures can be seen by anyone with their address, so none leave a private repository.
+  const { images: stored, candidates } = repo.private ? { images: [], candidates: [] } : await collectImages({
     client, repo, readme, itemId, bucket: deps.bucket, fetchImpl: deps.fetchImpl, max: maxImages, deadline,
   });
   images.push(...stored);
@@ -270,8 +272,8 @@ async function undo(deps, { ledger, held, itemRef, images }) {
   await deleteUnsaved(deps, { itemRef, images });
 }
 
-function requirePublic(repo) {
-  if (!repo || repo.private !== false) throw githubError('github-not-found', 'That repository is not public.');
+function requireReadable(repo, client) {
+  if (!repo || (repo.private !== false && !(client && client.isPrivate))) throw githubError('github-not-found', 'That repository is not public.');
 }
 
 // -> { outcome: 'created'|'known'|'rejected-before'|'already-project'|'cap', itemId, projectId }
@@ -281,7 +283,7 @@ function requirePublic(repo) {
 async function processRepo(deps, {
   repo, relationship = 'link', workflowId = null, guidance = '', maxImages, force = false, client = publicClient(deps), deadline,
 }) {
-  requirePublic(repo);
+  requireReadable(repo, client);
   const itemId = `repo_${repo.repoId}`;
   const ledger = createLedger(deps);
   const itemRef = itemRefFor(deps, itemId);
@@ -325,7 +327,7 @@ async function processRepo(deps, {
 // The item's ID is repo_<repoId>_<changeKey>. When that state was approved before and the
 // repository has been in another one since, the older item stays, and the ID ends in _2, _3...
 async function proposeChange(deps, { repo, projectId, after, names, client, relationship = 'link', workflowId = null, guidance = '' }) {
-  requirePublic(repo);
+  requireReadable(repo, client);
   const changeKey = changeKeyOf(after);
   const check = async (entry, _, tx) => {
     const site = await loadSite(tx, deps.db);
@@ -364,29 +366,39 @@ async function processChange(deps, { repo, projectId, names, client, ...options 
 
 // Looks a repository up with a connected account, which GitHub allows far more requests
 // than an unsigned caller. Without one whose sign-in works, the request goes unsigned.
+// With `allowPrivate`, what nobody else can see is looked up with private access.
 // -> { repo|null, client }
-async function lookUpRepo(deps, fullName) {
+async function lookUpRepo(deps, fullName, { allowPrivate = false } = {}) {
+  const found = await lookUpWith(deps, fullName, 'signed-in');
+  const client = found ? found.client : publicClient(deps);
+  const repo = found ? found.repo : await client.getRepo(fullName);
+  return (!repo && allowPrivate && await lookUpWith(deps, fullName, 'private')) || { client, repo };
+}
+
+// -> { repo|null, client } from the first account of this kind that works, or null. One with
+// private access counts only when it sees the repository.
+async function lookUpWith(deps, fullName, wanted) {
   const accounts = createAccounts(deps);
   const { docs } = await deps.db.collection('github_accounts').get();
-  const isUsable = ({ kind, status }) => kind === 'signed-in' && status === 'ok';
+  const isUsable = ({ kind, status }) => kind === wanted && status === 'ok';
   for (const { id } of docs.filter((doc) => isUsable(doc.data()))) {
     const client = await accounts.clientFor(id).catch(() => null);
     if (!client) continue;
     try {
-      return { client, repo: await client.getRepo(fullName) };
+      const repo = await client.getRepo(fullName);
+      if (repo || wanted !== 'private') return { client, repo };
     } catch (error) {
       if (error.code !== 'github-auth') throw error;
     }
   }
-  const client = publicClient(deps);
-  return { client, repo: await client.getRepo(fullName) };
+  return null;
 }
 
 // Drafts the repository behind a pasted GitHub link. Results as for processRepo, with its `repoId`.
-async function draftFromLink(deps, { url, force = false }) {
+async function draftFromLink(deps, { url, force = false, allowPrivate = false }) {
   const fullName = parseRepoUrl(url);
   if (!fullName) throw githubError('github-not-found', 'That is not a link to a GitHub repository.');
-  const { repo, client } = await lookUpRepo(deps, fullName);
+  const { repo, client } = await lookUpRepo(deps, fullName, { allowPrivate });
   if (!repo) throw githubError('github-not-found', 'GitHub has no public repository at that link.');
   return { ...await processRepo(deps, { repo, relationship: 'link', force, client }), repoId: repo.repoId };
 }
@@ -403,9 +415,9 @@ async function draftAgain(deps, { id, client: given, deadline }) {
   checkOpen(item);
   // GitHub gives a freed name to someone else, so the ID has to match too.
   const { fullName } = item.repo;
-  const { repo, client } = given ? { repo: await given.getRepo(fullName), client: given } : await lookUpRepo(deps, fullName);
+  const { repo, client } = given ? { repo: await given.getRepo(fullName), client: given } : await lookUpRepo(deps, fullName, { allowPrivate: item.repo.private });
   if (!repo || repo.repoId !== item.repoId) {
-    throw githubError('github-not-found', 'That repository is no longer public.');
+    throw githubError('github-not-found', 'That repository cannot be read any more.');
   }
   const after = item.changeKey ? await readState(client, repo) : null;
   const unresolved = item.changeKey ? [] : await resolveSiteLinks(deps, { repo, client });
@@ -436,7 +448,7 @@ async function draftAgain(deps, { id, client: given, deadline }) {
 
 const actions = {
   async draftFromLink(body, deps) {
-    return { status: 200, body: await draftFromLink(deps, { url: body.url, force: body.force === true }) };
+    return { status: 200, body: await draftFromLink(deps, { url: body.url, force: body.force === true, allowPrivate: true }) };
   },
   async draftAgain(body, deps) {
     return { status: 200, body: await draftAgain(deps, { id: body.id }) };
