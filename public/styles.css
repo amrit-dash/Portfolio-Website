@@ -381,7 +381,7 @@ html[data-theme="light"][data-bar-light="cream"] .menubar {
   transition: transform var(--swell);
 }
 .menubar__wave-fill { fill: var(--titlebar-end); }
-.menubar__wave-edge { display: none; }
+.menubar__wave-edge { display: none; fill: none; }
 .menubar__right > :is(.pill, .menubar__clock) { transition: transform var(--swell), background .15s, border-color .15s, color .15s; }
 .menubar__theme-wrap .icon-btn { transition: transform var(--swell), background .25s, color .25s, border-radius .25s, box-shadow .3s; }
 html[data-cv-hint] .menubar__wave { transform: none; }
