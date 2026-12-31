@@ -52,17 +52,16 @@ function HeaderPicture({ e, roles, onPick }) {
   const choice = headerLogoChoice(e);
   const withLogo = roles.filter((r) => r.id && r.logo);
   const options = [
-    { id: 'all', name: 'All together', logos: withLogo.map((r) => r.logo).slice(0, 4) },
-    ...withLogo.map((r) => ({ id: r.id, name: r.name || 'Unnamed', logos: [r.logo] })),
-    { id: 'own', name: 'My own', logos: e.logo ? [e.logo] : [] },
+    ...withLogo.map((r) => ({ id: r.id, name: r.name || 'Unnamed', logo: r.logo })),
+    { id: 'own', name: 'My own', logo: e.logo },
   ];
   return (
-    <Field label="Header picture" hint="on the phone timeline">
+    <Field label="Header picture" hint="the logo on the timeline">
       <div className="headpic" role="group" aria-label="Header picture">
         {options.map((o) => (
           <button key={o.id} type="button" className="headpic__pick" aria-pressed={o.id === choice} onClick={() => onPick(o.id)}>
-            <span className="headpic__view" data-many={o.logos.length > 1 || undefined}>
-              {o.logos.length ? o.logos.map((src) => <img key={src} src={src} alt="" />) : <AdminIcon name={o.id === 'own' ? 'plus' : 'work'} size={16} />}
+            <span className="headpic__view">
+              {o.logo ? <img src={o.logo} alt="" /> : <AdminIcon name={o.id === 'own' ? 'plus' : 'work'} size={16} />}
             </span>
             <span className="headpic__name">{o.name}</span>
           </button>
@@ -230,10 +229,10 @@ function WorkEditor({ content, setAt }) {
   };
   const add = () => { const next = [...list, { id: slug('role ' + (list.length + 1)), company: 'New company', role: 'Role', sub: '', startedOn: '', endedOn: '', short: 'New', current: false, desc: '', bullets: [], stack: [] }]; setAt('experience', next); setOpen(next.length - 1); };
 
-  const logoOf = (e) => window.SHARED_SCHEMA.headerLogos(e)[0] || '';
+  const logoOf = (e) => window.SHARED_SCHEMA.headerLogo(e);
   return (
     <div className="canvas--narrow">
-      <PageHead eyebrow="/WORK.HISTORY" title="Work history">Each company is a tab in the work folder. Expand one to edit titles, dates, bullets, multi-tag tech stacks and optional sub-roles. Drag to reorder.</PageHead>
+      <PageHead eyebrow="/WORK.HISTORY" title="Work history">Each company is a block of the timeline. Expand one to edit titles, dates, bullets, multi-tag tech stacks and optional sub-roles. Drag to reorder.</PageHead>
       <Panel className="panel--work" title="Experience entries" sub={`${list.length} companies`} actions={<div className="panel__actions">
         <button className="btn btn--sm btn--tall btn--primary" type="button" title="Add company" onClick={add}><AdminIcon name="plus" size={13} /><span className="btn__label">Add company</span></button>
       </div>}>

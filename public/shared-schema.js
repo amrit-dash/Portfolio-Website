@@ -942,23 +942,23 @@
   }
 
   /* The picture for a company as a whole when each sub-role has its own logo (`headerLogo`):
-     'all' (the logos of the sub-roles together), 'own' (entry.logo) or the ID of a sub-role.
-     Without a choice it is the company's own logo when there is one, else all. */
+     'own' (entry.logo) or the ID of a sub-role. Without a choice it is the company's own logo
+     when there is one, else that of the first sub-role with a logo. */
   function headerLogoChoice(entry) {
     const { headerLogo, logo, logoPerRole, roles } = entry || {};
-    if (!logoPerRole) return 'own';
-    if (headerLogo === 'all' || headerLogo === 'own') return headerLogo;
+    if (!logoPerRole || headerLogo === 'own') return 'own';
     if ((Array.isArray(roles) ? roles : []).some((r) => r && r.id && r.id === headerLogo)) return headerLogo;
-    return logo ? 'own' : 'all';
+    const first = orderSubRoles(entry).find((r) => r && r.id && r.logo);
+    return logo || !first ? 'own' : first.id;
   }
 
-  /* The addresses of that picture: one, or up to four sub-role logos when the chosen one is missing. */
-  function headerLogos(entry) {
-    const { logo, roles } = entry || {};
-    const list = (Array.isArray(roles) ? roles : []).filter((r) => r && r.logo);
+  /* The address of that picture. When the chosen one is missing: the first there is, or ''. */
+  function headerLogo(entry) {
+    if (!entry) return '';
+    const roles = orderSubRoles(entry).filter((r) => r && r.logo);
     const choice = headerLogoChoice(entry);
-    const chosen = choice === 'own' ? logo : (list.find((r) => r.id === choice) || {}).logo;
-    return chosen ? [chosen] : [...new Set(list.map((r) => r.logo))].slice(0, 4);
+    const chosen = choice === 'own' ? entry.logo : (roles.find((r) => r.id === choice) || {}).logo;
+    return chosen || entry.logo || (roles[0] || {}).logo || '';
   }
 
   /* "Aug 2025" as a count of months, or null. */
@@ -968,31 +968,38 @@
     return Number.isInteger(month) && month >= 0 ? Number(found[2]) * 12 + month : null;
   }
 
-  /* The companies as blocks of a timeline, the newest at the top: `height` in pixels follows the
-     months, `years` are the turns of the year inside a block (`at`: 0 top, 1 bottom), `start` is
-     the label of its first month. A company without readable dates gets the smallest block. */
+  /* The companies as blocks of a timeline, the newest first: `size` in pixels follows the months,
+     `years` are the turns of the year inside a block (`at`: 0 its newest end, 1 its oldest). The
+     oldest block also names the year it starts in. A company without readable dates gets the
+     smallest block. */
   function careerTimeline(entries, now = new Date()) {
     const PX_PER_MONTH = 7;
     const MIN = 92;
     const MAX = 176;
-    const LABEL = 17; // labels closer than this would touch
+    const LABEL = 24; // years closer than this would touch
     const present = now.getFullYear() * 12 + now.getMonth();
     let lastYear = Infinity;
-    return (Array.isArray(entries) ? entries : []).filter((e) => e && e.id).map((entry) => {
+    const rows = (Array.isArray(entries) ? entries : []).filter((e) => e && e.id).map((entry) => {
       const from = monthNumber(entry.startedOn);
       const to = entry.current ? present : monthNumber(entry.endedOn);
-      if (from === null || to === null || to < from) return { entry, from, height: MIN, start: '', years: [] };
+      if (from === null || to === null || to < from) return { entry, from, months: 0, size: MIN, years: [] };
       const months = to - from + 1;
-      const height = Math.min(MAX, Math.max(MIN, months * PX_PER_MONTH));
+      const size = Math.min(MAX, Math.max(MIN, months * PX_PER_MONTH));
+      const every = Math.ceil(LABEL / (12 / months * size));
       const years = [];
       for (let year = Math.floor(to / 12); year * 12 > from; year--) {
-        const at = (to + 1 - year * 12) / months;
-        if (year < lastYear && Math.min(at, 1 - at) * height >= LABEL) years.push({ year, at });
+        if (year < lastYear && year % every === 0) years.push({ year, at: (to + 1 - year * 12) / months });
         lastYear = Math.min(lastYear, year);
       }
-      const [month, year] = String(entry.startedOn).trim().split(/\s+/);
-      return { entry, from, height, years, start: `${month.slice(0, 3)} \u2019${year.slice(-2)}` };
+      return { entry, from, months, size, years };
     });
+    const oldest = rows[rows.length - 1];
+    if (oldest && oldest.months) {
+      const year = Math.floor(oldest.from / 12);
+      const near = oldest.years[oldest.years.length - 1];
+      if (year < lastYear && (!near || (1 - near.at) * oldest.size >= LABEL)) oldest.years.push({ year, at: 1 });
+    }
+    return rows;
   }
 
   /* A link as it was typed. "example.com" would lead to a page of this site, so it gets https://. */
@@ -1003,8 +1010,10 @@
 
   /* One line of an info card: plain text, or `{ text, href, image }` with a link and a
      photo of the certificate or award, and further ones in `links` and `images` (addresses).
+     The first link goes with the first photo, the second with the second, and either can be ''.
      What follows ` | ` or ` · ` is a small second line. Each of the result's `links` is
-     `{ href, label }`, the label being the site, numbered when a site comes up again. */
+     `{ href, label }`, the label being the site, numbered when a site comes up again. `photoLinks` has the link of
+     each photo, or null; `otherLinks` are the ones without a photo. */
   function cardItem(item) {
     const row = item && typeof item === 'object' ? item : { text: item };
     const address = (value) => (/^https?:\/\//i.test(String(value || '').trim()) ? String(value).trim() : '');
@@ -1016,7 +1025,13 @@
       seen[site] = (seen[site] || 0) + 1;
       return { href, label: seen[site] > 1 ? `${site} ${seen[site]}` : site };
     });
-    return { text: text.trim(), note: note.join(' · ').trim(), links, images: all(row.image, row.images) };
+    const images = all(row.image, row.images);
+    const list = (first, more) => [first, ...(Array.isArray(more) ? more : [])].map(address);
+    const hrefs = list(row.href, row.links);
+    const photos = list(row.image, row.images);
+    const linkOf = (href) => links.find((link) => link.href === href) || null;
+    const photoLinks = images.map((src) => linkOf(hrefs.find((href, i) => href && photos[i] === src)));
+    return { text: text.trim(), note: note.join(' · ').trim(), links, images, photoLinks, otherLinks: links.filter((link) => !photoLinks.includes(link)) };
   }
 
   /* The photos of the About window: `photo` first, then `photos`. Each has a caption of its
@@ -1194,11 +1209,12 @@ function aboutPhotos(about) {
   const BOT_ICON_IDS = ['robot', 'brain-computer', 'brain', 'brain14', 'intelligence', 'bot-ai', 'brain-pc2', 'brain-pc'];
   const BOT_ICON_COLORS = ['white', 'accent'];
   const BOT_LOOKS = ['terminal', 'modern'];
+  const WORK_LAYOUTS = ['timeline', 'folders'];
   const BOOT_ANIMS = ['click', 'rows', 'drop', 'scan', 'type', 'flicker', 'still'];
   const BOOT_STYLES = ['terminal', 'clean', 'grid', 'accent'];
   /* The menu bar in each theme. accent: a deep shade of the accent. dark: near black. cream: a darker cream. */
   const MENU_BARS = { menuBarLight: ['accent', 'dark', 'cream'], menuBarDark: ['dark', 'accent'] }; // the first is the default
-  const OWN_KEYS = ['bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark']; // no vibe changes the splash or the menu bar
+  const OWN_KEYS = ['bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark', 'workLayout']; // no vibe changes the splash, the menu bar or the work history
   /* All editable cosmetics.leaf keys — used by DEFAULT_COSMETICS + auditCosmeticsSync(). */
   const COSMETICS_ALL_KEYS = COSMETIC_SNAPSHOT_KEYS.concat(OWN_KEYS, ['vibe', 'customVibes']);
 
@@ -1278,6 +1294,9 @@ function aboutPhotos(about) {
       case 'menuBarLight':
       case 'menuBarDark':
         if (!MENU_BARS[field].includes(value)) return { error: 'invalid-cosmetics', message: `cosmetics.${field} must be one of: ${MENU_BARS[field].join(', ')}` };
+        break;
+      case 'workLayout':
+        if (!WORK_LAYOUTS.includes(value)) return { error: 'invalid-cosmetics', message: 'cosmetics.workLayout must be "timeline" or "folders"' };
         break;
       case 'botLook':
         if (!BOT_LOOKS.includes(value)) return { error: 'invalid-cosmetics', message: 'cosmetics.botLook must be "terminal" or "modern"' };
@@ -1387,6 +1406,7 @@ function aboutPhotos(about) {
         : k === 'botIcon' ? 'robot'
         : k === 'botIconColor' ? 'accent'
         : k === 'botLook' ? 'terminal'
+        : k === 'workLayout' ? 'timeline'
         : k === 'bootAnim' ? 'click'
         : k === 'bootStyle' ? 'terminal'
         : MENU_BARS[k] ? MENU_BARS[k][0]
@@ -1436,7 +1456,7 @@ function aboutPhotos(about) {
       'Per-pattern: honeycombStyle (outline|fill) · honeycombGlowDensity (0–100 max % of hex cells glowing at once on honeycombGlow) · rainDirection · waveDirection · starSize · moonScale (cosmos crescent scale) · cometDensity · cometDirection · particleSize · particleDensity · particleOpacity · particleDrift · numberFormat · binaryFontSize · fluidSize · fluidMorphSpeed (fluidcore blob scale + morph/flow rate; wallpaperAnimSpeed controls rotation) · cursorInteractStrength · cursorTrailLength (interactive wallpaper trail) · cursorParticleDensity · cursorSweepRadius (snowinteractive)',
       'cursorEffect (none|trail|comet|ripple|spark|glow) — global overlay independent of wallpaper · cursorEffectTrailStyle (glow|line|dotted|particles) · cursorEffectTrailLength · cursorEffectIntensity · cursorEffectRippleCount (ripple burst: 0=1 ring · 100=8 varied) · cursorEffectRippleSpeed (0=slow expansion · 100=fast) · cursorEffectCometDirection (cursor|up|down|random) · cursorEffectCometIntensity · cursorEffectCometSpeed',
       'vignetteIntensity (0=off) · vignetteDirection · glow · radius · scanlines · cursorStyle · cursorColor · cursorRingLag (0=snappy ring follow · 100=floaty trail on ring/trail cursors) · uiGlassOpacity (0=opaque panels · 100=translucent windows/bot/expertise cards with blur)',
-      'botIcon · botIconColor · botLook (amrit-bot chat: terminal|modern) · bootAnim (how the splash wordmark moves: ' + BOOT_ANIMS.join('|') + ') · bootStyle (splash background: ' + BOOT_STYLES.join('|') + ') · menuBarLight (menu bar in light mode: ' + MENU_BARS.menuBarLight.join('|') + ') · menuBarDark (menu bar in dark mode: ' + MENU_BARS.menuBarDark.join('|') + ') · vibe (built-in preset id or custom-* slot id; segments: dark, light, retro, bold, multi-tone; admin shows ' + getVisibleVibes().length + ' core presets — ' + getExtendedVibes().length + ' extended tier hidden by default; agent applyVibePreset accepts any id) · customVibes (unlimited saved slots). Read: readAppearanceConfig. Write: setContentPath (cosmetics.*), updateAppearance (batch fields), applyVibePreset / applyCustomVibe, saveCustomVibe.',
+      'botIcon · botIconColor · botLook (amrit-bot chat: terminal|modern) · workLayout (work history: timeline|folders) · bootAnim (how the splash wordmark moves: ' + BOOT_ANIMS.join('|') + ') · bootStyle (splash background: ' + BOOT_STYLES.join('|') + ') · menuBarLight (menu bar in light mode: ' + MENU_BARS.menuBarLight.join('|') + ') · menuBarDark (menu bar in dark mode: ' + MENU_BARS.menuBarDark.join('|') + ') · vibe (built-in preset id or custom-* slot id; segments: dark, light, retro, bold, multi-tone; admin shows ' + getVisibleVibes().length + ' core presets — ' + getExtendedVibes().length + ' extended tier hidden by default; agent applyVibePreset accepts any id) · customVibes (unlimited saved slots). Read: readAppearanceConfig. Write: setContentPath (cosmetics.*), updateAppearance (batch fields), applyVibePreset / applyCustomVibe, saveCustomVibe.',
       'Multi-tone presets: wallpaperUseAccent false + explicit wallpaperColor for pattern ink; cursorColor often differs from accent and wallpaper tint.',
       'Static honeycomb: honeycombStyle outline (grid lines) · fill (sparse filled cells via wallpaperIntensity). Animated: honeycombGlow (staggered accent hex pulses · honeycombGlowDensity caps simultaneous glow count).',
       'Interactive wallpapers: snowinteractive (continuous snowfall swept by cursor) · ripplepool (cursor disturbs water ripples) · fireflies (motes scatter from cursor).',
@@ -2296,7 +2316,7 @@ function aboutPhotos(about) {
     orderSubRoles,
     setPresentSubRole,
     experienceView,
-    careerTimeline, headerLogoChoice, headerLogos, webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
+    careerTimeline, headerLogoChoice, headerLogo, webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
     cardItem,
     cardView,
     CARD_SIGNS,

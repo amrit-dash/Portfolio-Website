@@ -15,7 +15,7 @@ const { processRepo, processChange, loadSite } = require('./pipeline');
 const { labelOf } = require('./error-label');
 const store = require('./workflow-store');
 
-const MAX_CREATED = 10;
+const AT_ONCE = 5; // repositories handled at the same time
 const MAX_IN_A_ROW = 3; // repositories, or drafts, that fail for a reason that may be a general one
 // One repository can take a minute of images and three of model time, and the function
 // ends after nine. All workflows of one function call share this time.
@@ -62,28 +62,42 @@ function markLimited(run, limited) {
   }
 }
 
+// The client of an account. All repositories that are handled at the same time share one answer,
+// so a refused sign-in is renewed once, and a failed renewal is not tried again.
+function clientOf(run, account, refused = null) {
+  if (account.client && account.client !== refused) return account.client;
+  if (!account.opening || account.opening.refused !== refused) {
+    account.client = null;
+    const answer = run.accounts.clientFor(account.id, { refused }).then((client) => {
+      account.client = client;
+      return client;
+    });
+    account.opening = { refused, answer };
+  }
+  return account.opening.answer;
+}
+
 // Runs `work(client)`. A refused sign-in is tried once more with a renewed one. Notes on the
 // account when it cannot be used any more, or not before the limit of its client ends.
 async function withClient(run, account, work) {
   const { accounts, deps } = run;
+  let used = null;
   const attempt = async (refused) => {
     try {
-      account.client = account.client || await accounts.clientFor(account.id, { refused });
+      used = await clientOf(run, account, refused);
     } catch (error) {
       if (hasCode(error, 'github-not-found')) account.problem = 'missing'; // disconnected meanwhile
       if (hasCode(error, 'github-unavailable')) account.problem = 'not-renewed';
       throw error;
     }
-    return work(account.client);
+    return work(used);
   };
   try {
     try {
       return await attempt();
     } catch (error) {
       if (!hasCode(error, 'github-auth')) throw error;
-      const refused = account.client;
-      account.client = null;
-      return await attempt(refused);
+      return await attempt(used);
     }
   } catch (error) {
     if (hasCode(error, 'github-rate-limit')) markLimited(run, account);
@@ -94,7 +108,7 @@ async function withClient(run, account, work) {
     if (hasCode(error, 'github-auth')) {
       let isSignedOut = false;
       try {
-        isSignedOut = await accounts.requireSignIn(account.id, account.client);
+        isSignedOut = await accounts.requireSignIn(account.id, used);
       } catch (e) {
         logError(deps, 'marking an account for a new sign-in', e);
       }
@@ -162,18 +176,27 @@ async function findRepos(run, params) {
 
 /* ---------- drafting ---------- */
 
-// The same `deps`, except that a turn of the daily limit which never reached the model, as
-// GitHub failed first, is used for the next attempt, and that failed drafts in a row are
-// counted. Inherited, so that `bucket` stays lazy.
-function depsForDrafts(run) {
+// The same `deps` for one repository, except that a turn of the daily limit which never reached
+// the model, as GitHub failed first, is used for the next attempt or, after `giveBack`, for the
+// next repository, and that failed drafts in a row are counted. Inherited, so that `bucket` stays lazy.
+function depsForDraft(run) {
   const { deps } = run;
   let hasTurn = false;
   const own = {
     async checkCap() {
       if (hasTurn) return { ok: true };
+      if (run.spareTurns) {
+        run.spareTurns -= 1;
+        hasTurn = true;
+        return { ok: true };
+      }
       const cap = await deps.checkCap();
       hasTurn = cap.ok;
       return cap;
+    },
+    giveBack() {
+      if (hasTurn) run.spareTurns += 1;
+      hasTurn = false;
     },
     generateDraft(prompt) {
       hasTurn = false;
@@ -228,10 +251,11 @@ async function throughAccounts(run, sources, attempt) {
 }
 
 // -> a result of processRepo or processChange, { outcome: 'time' }, or one of throughAccounts
-function draft(run, { repo, sources, projectId, names }) {
-  const { deps, draftDeps, began, params, workflowId } = run;
+async function draft(run, { repo, sources, projectId, names }) {
+  const { deps, began, params, workflowId } = run;
+  const draftDeps = depsForDraft(run);
   const { guidance } = params['ai.draftProject'];
-  return throughAccounts(run, sources, async (client, { account, relationship }) => {
+  const attempt = async (client, { account, relationship }) => {
     if (relationship === 'organization_member' && !await client.hasCommitsBy(repo.fullName, account.login)) return null;
     // Another attempt may have taken minutes.
     if (isTimeUp(run)) return { outcome: 'time' };
@@ -242,7 +266,12 @@ function draft(run, { repo, sources, projectId, names }) {
       maxImages: params['images.collect'] ? params['images.collect'].maxCandidates : 0,
       deadline: Math.floor(now + Math.min(IMAGES_MS, began.getTime() + FUNCTION_MS - now)),
     });
-  });
+  };
+  try {
+    return await throughAccounts(run, sources, attempt);
+  } finally {
+    draftDeps.giveBack();
+  }
 }
 
 const FAILED = {
@@ -262,34 +291,61 @@ function addFailure(run, { repo }, error) {
   });
 }
 
-// Handles one candidate after another with `handle`, which is `draft` unless given.
-// -> why no further one is started, or null
-async function handleAll(run, candidates, handle = (candidate) => draft(run, candidate)) {
-  for (const candidate of candidates) {
-    if (run.created >= MAX_CREATED) return 'limit';
-    if (isTimeUp(run)) return 'time';
-    try {
-      const { outcome, error } = await handle(candidate);
-      if (outcome === 'cap' || outcome === 'time') return outcome;
-      if (outcome === 'failed') {
-        addFailure(run, candidate, error);
-      } else if (outcome !== 'left') {
-        if (outcome === 'created') run.created += 1;
-        else if (outcome === 'none') run.found -= 1; // no own commits
-        else if (outcome !== 'read') run.known += 1;
-        run.crashes = 0;
-        // A new repository that was known may not have needed GitHub.
-        if (['created', 'none', 'read'].includes(outcome) || candidate.projectId) run.outages = 0;
-      }
-    } catch (error) {
-      if (error && error.isProjectLink) return 'github';
-      if (hasCode(error, 'review-busy')) run.outages = 0;
+// Handles one candidate with `handle` and counts the result. -> why no further one is started, or null
+async function handleOne(run, candidate, handle) {
+  try {
+    const { outcome, error } = await handle(candidate);
+    if (outcome === 'cap' || outcome === 'time') return outcome;
+    if (outcome === 'failed') {
       addFailure(run, candidate, error);
+    } else if (outcome !== 'left') {
+      if (outcome === 'created') run.created += 1;
+      else if (outcome === 'none') run.found -= 1; // no own commits
+      else if (outcome !== 'read') run.known += 1;
+      run.crashes = 0;
+      // A new repository that was known may not have needed GitHub.
+      if (['created', 'none', 'read'].includes(outcome) || candidate.projectId) run.outages = 0;
     }
-    if (run.outages >= MAX_IN_A_ROW) return 'github';
-    if (run.crashes >= MAX_IN_A_ROW || isAiDown(run)) return 'error';
+  } catch (error) {
+    if (error && error.isProjectLink) return 'github';
+    if (hasCode(error, 'review-busy')) run.outages = 0;
+    addFailure(run, candidate, error);
   }
-  return null;
+  if (run.outages >= MAX_IN_A_ROW) return 'github';
+  return run.crashes >= MAX_IN_A_ROW || isAiDown(run) ? 'error' : null;
+}
+
+// Handles the candidates in their order, up to `atOnce` at the same time, with `handle`, which
+// is `draft` unless given. What has been started is always finished.
+// -> why no further one was started, or null
+async function handleAll(run, candidates, { handle = (candidate) => draft(run, candidate), limit = Infinity, atOnce = AT_ONCE } = {}) {
+  const waiting = [...candidates];
+  const most = Math.min(atOnce, run.deps.atOnce || AT_ONCE);
+  const active = new Set();
+  let stop = null;
+  // Until something has worked, and after a failure, only as many as may still fail in a row.
+  const room = () => {
+    const inARow = Math.max(run.outages, run.crashes, run.badDrafts);
+    const now = inARow || !run.created ? Math.min(most, MAX_IN_A_ROW - inARow) : most;
+    return Math.min(now, limit - run.created) - active.size;
+  };
+  while (waiting.length || active.size) {
+    while (!stop && waiting.length && room() > 0) {
+      if (isTimeUp(run)) {
+        stop = 'time';
+        break;
+      }
+      const one = handleOne(run, waiting.shift(), handle).then((reason) => {
+        active.delete(one);
+        // Several can end for different reasons: the first one counts.
+        stop = stop || reason;
+      });
+      active.add(one);
+    }
+    if (!active.size) break;
+    await Promise.race(active);
+  }
+  return stop || (waiting.length ? 'limit' : null);
 }
 
 /* ---------- finding what changed ---------- */
@@ -351,7 +407,7 @@ async function findProjectChanges(run) {
     read += 1;
     return { outcome: 'read' };
   };
-  run.stoppedBy = await handleAll(run, wanted, lookUp);
+  run.stoppedBy = await handleAll(run, wanted, { handle: lookUp, atOnce: 1 }); // they share what they read
 
   const candidates = [];
   for (const repo of new Map([...repos.values()].filter(Boolean).map((one) => [one.repoId, one])).values()) {
@@ -385,7 +441,6 @@ async function work(run, workflow) {
   run.noun = NOUN[find.type];
   run.params = Object.fromEntries(workflow.steps.map(({ type, params }) => [type, params]));
   run.accounts = createAccounts(run.deps);
-  run.draftDeps = depsForDrafts(run);
   const { problem, candidates, left = 0 } = await FIND[find.type](run, find.params);
   if (problem) return problem;
 
@@ -395,7 +450,7 @@ async function work(run, workflow) {
   // change, processChange looks at the baseline instead.
   const entries = await Promise.all(candidates.map(({ repo, projectId }) => (projectId ? null : getEntry(repo.repoId))));
   run.known = entries.filter(Boolean).length;
-  run.stoppedBy = run.stoppedBy || await handleAll(run, candidates.filter((_, i) => !entries[i])) || (run.isLimited ? 'rate-limit' : null);
+  run.stoppedBy = run.stoppedBy || await handleAll(run, candidates.filter((_, i) => !entries[i]), { limit: run.params['review.submit'].limit }) || (run.isLimited ? 'rate-limit' : null);
   return null;
 }
 
@@ -437,7 +492,7 @@ function summarise(run) {
   ].filter(Boolean);
   let start = parts.length ? 'Nothing was added to Review' : 'Nothing new to add to Review';
   if (created) start = `Added ${created} ${run.noun[created === 1 ? 0 : 1]} to Review`;
-  if (stoppedBy === 'limit') start += ', the most one run can add';
+  if (stoppedBy === 'limit') start += ', the limit set for one run';
   return `${[start, ...parts].join('; ')}.`;
 }
 
@@ -462,7 +517,7 @@ async function runWorkflow(deps, { id, trigger, began = deps.now() }) {
   if (!started) return null;
   const { runId, workflow } = started;
 
-  const run = { deps, began, workflowId: id, chosen: [], isLimited: false, outages: 0, crashes: 0, badDrafts: 0, ...numbers };
+  const run = { deps, began, workflowId: id, chosen: [], isLimited: false, outages: 0, crashes: 0, badDrafts: 0, spareTurns: 0, ...numbers };
   let problem;
   try {
     problem = await work(run, workflow);

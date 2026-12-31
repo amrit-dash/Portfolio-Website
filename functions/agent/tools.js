@@ -199,7 +199,7 @@ const STEPS_PARAM = {
     'JSON array with only the steps to set, each {"type","params"}. Steps and settings left out keep their value, so never repeat them.',
     'github.findRepos: accounts ("all" or a list of logins), relationship (list of owner, collaborator, organization_member), forks, archived (true or false), nameContains, topics (list), pushedWithinDays (number or null).',
     'github.findProjectChanges: no settings; looks for changes to repositories behind existing projects, in place of github.findRepos.',
-    'images.collect: maxCandidates (1 to 8). ai.draftProject: guidance (writing advice, at most 500 characters).',
+    'images.collect: maxCandidates (1 to 8). ai.draftProject: guidance (writing advice, at most 500 characters). review.submit: limit (most items one run adds, 1 to 50).',
   ].join(' '),
 };
 

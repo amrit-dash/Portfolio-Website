@@ -93,8 +93,10 @@ const deps = (over = {}) => ({
     }
     return JSON.stringify({ title: `Title ${world.prompts.length}`, desc: 'MODELTEXT', cat: 'Web', type: '.app', tags: [], skills: [] });
   },
+  atOnce: 1, // most tests are about what happens in which order; PARALLEL is the real setting
   ...over,
 });
+const PARALLEL = { atOnce: undefined };
 
 // Repository n; a higher number was pushed to more recently.
 const raw = (n, over = {}) => rawRepo({
@@ -111,10 +113,10 @@ const secret = (login, over = {}) => db.doc(`server_secrets/github_${login}`).se
   kind: 'token', accessToken: `TOKEN-${login}`, refreshToken: null, expiresAt: null, refreshLease: null, ...over,
 });
 
-const steps = ({ find = {}, images = { maxCandidates: 8 }, guidance = '', type = 'github.findRepos' } = {}) => [
+const steps = ({ limit = 10, find = {}, images = { maxCandidates: 8 }, guidance = '', type = 'github.findRepos' } = {}) => [
   { type, params: find }, { type: 'filter.known', params: {} },
   ...(images ? [{ type: 'images.collect', params: images }] : []),
-  { type: 'ai.draftProject', params: { guidance } }, { type: 'review.submit', params: {} },
+  { type: 'ai.draftProject', params: { guidance } }, { type: 'review.submit', params: { limit } },
 ];
 const input = (settings, over = {}) => ({ name: 'Mine', enabled: false, schedule: { kind: 'daily', hour: 6 }, steps: steps(settings), ...over });
 // A stored workflow, as the page leaves it.
@@ -140,6 +142,51 @@ const askedFor = (pattern) => world.asked.filter(({ path }) => pattern.test(path
 
 /* ---------- finding and drafting ---------- */
 
+test('several repositories at a time, never more than the limit of the workflow', async () => {
+  await account('octo');
+  await workflow({ limit: 7 });
+  world.lists.octo = { owner: many(12) };
+  let now = 0;
+  const seen = [];
+  const { generateDraft, ...rest } = deps(PARALLEL);
+  const use = { ...rest, generateDraft: async (prompt) => {
+    now += 1;
+    seen.push(now);
+    await new Promise((done) => { setTimeout(done, 60); });
+    now -= 1;
+    return generateDraft(prompt);
+  } };
+  assert.deepEqual(numbers(await run('wf', use)), { ok: true, found: 12, known: 0, created: 7, failed: 0, left: 5, stoppedBy: 'limit' });
+  assert.equal(world.prompts.length, 7);
+  assert.ok(Math.max(...seen) >= 3 && Math.max(...seen) <= 5, String(seen));
+  assert.deepEqual(await ids('review_items'), [6, 7, 8, 9, 10, 11, 12].map((n) => `repo_${n}`).sort());
+  assert.deepEqual(numbers(await run('wf', use)), { ok: true, found: 12, known: 7, created: 5, failed: 0, left: 0, stoppedBy: null });
+});
+
+test('a failing AI stops several at a time after three, and unused AI turns are few', async () => {
+  await account('octo');
+  await workflow();
+  world.lists.octo = { owner: many(9) };
+  let calls = 0;
+  const result = await run('wf', deps({ ...PARALLEL, generateDraft: async () => { calls += 1; throw new Error('KEY refused'); } }));
+  assert.equal(calls, 3);
+  assert.equal(world.capLeft, 997);
+  assert.equal(result.stoppedBy, 'error');
+});
+
+test('a refused sign-in is renewed once for all repositories handled at the same time', async () => {
+  await account('bea');
+  await account('octo');
+  await workflow();
+  await secret('bea', { refreshToken: 'R1', expiresAt: new Date(clock + 8 * HOUR) });
+  world.lists = { bea: { owner: many(5) }, octo: { owner: [] } };
+  world.renew = () => answer(503);
+  world.status = ({ path, token }) => (token === 'TOKEN-bea' && path.startsWith('/repos/') ? answer(401) : null);
+  const result = await run('wf', deps(PARALLEL));
+  assert.equal(askedFor(/access_token/).length, 1);
+  assert.deepEqual([result.created, result.left, result.failed.length], [0, 5, 0]);
+});
+
 test('ten at most: twelve new repositories take two runs, newest first', async () => {
   await account('octo');
   await workflow({ guidance: 'GUIDEMARK' });
@@ -148,7 +195,7 @@ test('ten at most: twelve new repositories take two runs, newest first', async (
   assert.deepEqual(first, {
     workflowId: 'wf', trigger: 'manual', startedAt: new Date(T0), finishedAt: new Date(T0), ok: true, found: 12, known: 0, created: 10,
     failed: [], left: 2, stoppedBy: 'limit',
-    summary: 'Added 10 repositories to Review, the most one run can add; 2 are left for the next run.',
+    summary: 'Added 10 repositories to Review, the limit set for one run; 2 are left for the next run.',
   });
   assert.deepEqual(await ids('review_items'), [3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `repo_${n}`).sort());
   const stored = await read(`workflow_runs/${runId}`);
@@ -1049,7 +1096,7 @@ test('ten updates at most, and the next run goes on', async () => {
   for (const n of allIds(12)) moved(n);
   const first = await run();
   assert.deepEqual(numbers(first), { ...none, found: 12, created: 10, left: 2, stoppedBy: 'limit' });
-  assert.equal(first.summary, 'Added 10 project updates to Review, the most one run can add; 2 are left for the next run.');
+  assert.equal(first.summary, 'Added 10 project updates to Review, the limit set for one run; 2 are left for the next run.');
   assert.deepEqual(numbers(await run()), { ...none, found: 12, known: 10, created: 2 });
 });
 

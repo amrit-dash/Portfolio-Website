@@ -235,7 +235,7 @@
   /* ---------- the form of one workflow ---------- */
 
   // The limits are those of functions/automation/workflow-schema.js, which has the last word.
-  const MAX = { name: 80, nameContains: 100, topics: 50, days: 3650, images: 8, guidance: 500 };
+  const MAX = { name: 80, nameContains: 100, topics: 50, days: 3650, perRun: 50, images: 8, guidance: 500 };
   const RELATIONSHIPS = [
     { value: 'owner', label: 'Repositories you own' },
     { value: 'collaborator', label: 'Repositories you collaborate on' },
@@ -252,7 +252,7 @@
   const SETTING_LABELS = {
     accounts: 'GitHub accounts', relationship: 'Which repositories', forks: 'Include forks', archived: 'Include archived',
     nameContains: 'Name contains', topics: 'Topics', pushedWithinDays: 'Changed in the last (days)',
-    maxCandidates: 'Most images per repository', guidance: 'Writing guidance',
+    maxCandidates: 'Most images per repository', guidance: 'Writing guidance', limit: 'Most per run',
   };
 
   // Settings as the form holds them. `out` gives the stored value, or undefined when `check`
@@ -260,7 +260,7 @@
   const splitTopics = (text) => [...new Set(text.split(',').map((topic) => topic.trim().toLowerCase()).filter(Boolean))];
   const asText = (value) => (typeof value === 'string' ? value : '');
   const same = (value) => value;
-  const isDays = (text) => /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= MAX.days;
+  const isWhole = (text, max) => /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= max;
   const atMost = (max) => (value) => (value.trim().length > max ? `Use at most ${max} characters.` : '');
   const SETTINGS = {
     accounts: { in: (value) => (Array.isArray(value) ? value : 'all'), out: same, check: (value) => (value.length ? '' : 'Choose at least one account.') },
@@ -284,15 +284,21 @@
     pushedWithinDays: {
       in: (value) => (Number.isInteger(value) ? String(value) : ''),
       out: (value) => (value.trim() ? Number(value) : null),
-      check: (value) => (!value.trim() || isDays(value.trim()) ? '' : `Use a whole number from 1 to ${MAX.days}, or leave it empty.`),
+      check: (value) => (!value.trim() || isWhole(value.trim(), MAX.days) ? '' : `Use a whole number from 1 to ${MAX.days}, or leave it empty.`),
     },
     maxCandidates: { in: (value) => String(Number.isInteger(value) ? value : MAX.images), out: Number },
     guidance: { in: asText, out: (value) => value.trim(), check: atMost(MAX.guidance) },
+    limit: {
+      in: (value) => String(Number.isInteger(value) ? value : 25),
+      out: Number,
+      check: (value) => (isWhole(value.trim(), MAX.perRun) ? '' : `Use a whole number from 1 to ${MAX.perRun}.`),
+    },
   };
   const SETTINGS_OF = {
     'github.findRepos': ['accounts', 'relationship', 'forks', 'archived', 'nameContains', 'topics', 'pushedWithinDays'],
     'images.collect': ['maxCandidates'],
     'ai.draftProject': ['guidance'],
+    'review.submit': ['limit'],
   };
   const settingsOf = (type) => (Object.hasOwn(SETTINGS_OF, type) ? SETTINGS_OF[type] : []);
   const mapSettings = ({ type, params }, change) => ({

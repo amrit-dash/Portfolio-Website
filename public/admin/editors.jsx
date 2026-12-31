@@ -557,61 +557,54 @@ function CardItems({ items, name, storageKey, onChange }) {
       const row = { ...rowOf(item) };
       Object.assign(row, change(row));
       ['href', 'image'].forEach((key) => { if (!row[key]) delete row[key]; });
-      ['links', 'images'].forEach((key) => { if (!row[key] || !row[key].length) delete row[key]; });
+      ['links', 'images'].forEach((key) => { if (!row[key] || !row[key].some(Boolean)) delete row[key]; });
       return Object.keys(row).some((key) => key !== 'text') ? row : row.text;
     });
     onChange(next);
   };
-  // The first link is in `href` and the first photo in `image`; further ones are in `links` and `images`.
-  const allOf = (row, first, more) => [row[first] || '', ...(Array.isArray(row[more]) ? row[more] : [])];
-  const setAll = (at, first, more, change) => set(at, (row) => {
-    const [head = '', ...others] = change(allOf(row, first, more));
-    return { [first]: head, [more]: others };
+  // A photo and its link belong together: the first pair is `image` and `href`, the further ones
+  // are at the same place in `images` and `links`. Either can be empty.
+  const pairsOf = (row) => {
+    const links = [row.href, ...(Array.isArray(row.links) ? row.links : [])];
+    const photos = [row.image, ...(Array.isArray(row.images) ? row.images : [])];
+    return Array.from({ length: Math.max(links.length, photos.length) }, (_, k) => ({ href: links[k] || '', image: photos[k] || '' }));
+  };
+  const setPairs = (at, change) => set(at, (row) => {
+    const [first = {}, ...others] = change(pairsOf(row));
+    return { href: first.href, image: first.image, links: others.map((pair) => pair.href), images: others.map((pair) => pair.image) };
   });
+  const [blanks, setBlanks] = React.useState({}); // empty pairs that were just added; they are not stored
   const isBadLink = (href) => !!href && !/^https?:\/\/\S+\.\S+/i.test(href);
   return (
     <div>
       <Reorderable items={list} getKey={(_, i) => i} onReorder={onChange}
         renderItem={(item, i, { gripProps }) => {
           const row = rowOf(item);
-          const links = allOf(row, 'href', 'links');
-          const photos = allOf(row, 'image', 'images');
-          const setLinks = (change) => setAll(i, 'href', 'links', change);
-          const setPhotos = (change) => setAll(i, 'image', 'images', change);
-          const linkInput = (k) => (
-            <input className="inp" type="url" value={links[k]} placeholder="Link, https://…" aria-label={`Link ${k + 1} for ${row.text || name}`} aria-invalid={isBadLink(links[k])}
-              onChange={(e) => { const value = e.target.value.trim(); setLinks((all) => all.map((old, n) => (n === k ? value : old))); }} />
-          );
-          const photoSlot = (k) => (
-            <ImageSlot card="row" label={`Photo ${k + 1}`} canRemove={k === 0} value={photos[k]} target={TARGETS.certificate} storageKey={`cards/${storageKey}-${i + 1}`}
-              onChange={(url) => setPhotos((all) => (url ? all.map((old, n) => (n === k ? url : old)) : all.filter((_, n) => n !== k)))} />
-          );
-          const extra = (what, k, field, change) => (
-            <div key={what + k} className="carditem__more carditem__more--extra">
-              {field}
-              <button type="button" className="iconbtn iconbtn--danger" onClick={() => change((all) => all.filter((_, n) => n !== k))} title={`Remove this ${what}`} aria-label={`Remove ${what} ${k + 1}`}><AdminIcon name="x" size={13} /></button>
-            </div>
-          );
-          const mayAddPhoto = photos.every(Boolean);
-          const mayAddLink = links.every(Boolean);
+          const pairs = pairsOf(row);
+          const isAdding = blanks[i] === pairs.length;
+          const shown = isAdding ? [...pairs, { href: '', image: '' }] : pairs;
+          const change = (k, part) => setPairs(i, (all) => {
+            const next = k < all.length ? all : [...all, { href: '', image: '' }];
+            return next.map((pair, n) => (n === k ? { ...pair, ...part } : pair));
+          });
+          const remove = (k) => (k < pairs.length ? setPairs(i, (all) => all.filter((_, n) => n !== k)) : setBlanks((now) => ({ ...now, [i]: 0 })));
           return (
             <ReorderPanel gripProps={gripProps} className="reorder-panel--carditem" actions={
               <button type="button" className="reorder-panel__del iconbtn iconbtn--danger" onClick={() => onChange(list.filter((_, k) => k !== i))} title="Remove" aria-label="Remove"><AdminIcon name="x" size={13} /></button>
             }>
               <input className="inp" value={row.text || ''} placeholder={name} aria-label={name} onChange={(e) => { const text = e.target.value; set(i, () => ({ text })); }} />
-              <div className="carditem__more">
-                {linkInput(0)}
-                {photoSlot(0)}
-              </div>
-              {links.slice(1).map((_, k) => extra('link', k + 1, linkInput(k + 1), setLinks))}
-              {photos.slice(1).map((_, k) => extra('photo', k + 1, photoSlot(k + 1), setPhotos))}
-              {(mayAddPhoto || mayAddLink) && (
-                <div className="carditem__add">
-                  {mayAddLink && <Btn sm icon="plus" kind="ghost" onClick={() => setLinks((all) => [...all, ''])}>Another link</Btn>}
-                  {mayAddPhoto && <Btn sm icon="plus" kind="ghost" onClick={() => setPhotos((all) => [...all, ''])}>Another photo</Btn>}
+              {shown.map((pair, k) => (
+                <div key={k} className="carditem__more">
+                  <input className="inp" type="url" value={pair.href} placeholder="Link, https://…" aria-label={`Link ${k + 1} for ${row.text || name}`} aria-invalid={isBadLink(pair.href)}
+                    onChange={(e) => change(k, { href: e.target.value.trim() })} />
+                  <ImageSlot card="row" label={`Photo ${k + 1}`} canRemove={shown.length === 1} value={pair.image} target={TARGETS.certificate} storageKey={`cards/${storageKey}-${i + 1}`}
+                    onChange={(image) => change(k, { image })} />
+                  {shown.length > 1 && <button type="button" className="iconbtn iconbtn--danger" onClick={() => remove(k)} title="Remove this photo and link" aria-label={`Remove photo and link ${k + 1}`}><AdminIcon name="trash" size={13} /></button>}
+                  <button type="button" className="iconbtn" data-hidden={k < shown.length - 1 || undefined} disabled={isAdding || !pairs.every((one) => one.href || one.image)}
+                    onClick={() => setBlanks((now) => ({ ...now, [i]: pairs.length }))} title="Add another photo and link" aria-label={`Add another photo and link to ${row.text || name}`}><AdminIcon name="plus" size={14} /></button>
                 </div>
-              )}
-              {links.some(isBadLink) && <span className="helptext" data-tone="error">The link must start with https://. It stays hidden until then.</span>}
+              ))}
+              {pairs.some((pair) => isBadLink(pair.href)) && <span className="helptext" data-tone="error">The link must start with https://. It stays hidden until then.</span>}
             </ReorderPanel>
           );
         }} />
@@ -655,7 +648,7 @@ function CardsEditor({ content, setAt }) {
                 <Field label="Neon sign" hint="left of the first line, flickers now and then">
                   <Select value={cardView(c).sign || 'none'} options={CARD_SIGN_OPTIONS} onChange={(v) => update(i, 'icon', v)} />
                 </Field>
-                <Field label="Lines" hint="the first line is the title of the card · text after a | goes on the right · links: buttons beside the line · photos: open in a window, several as a carousel">
+                <Field label="Lines" hint="the first line is the title of the card · text after a | goes on the right · photos open in a window, several as a carousel, each with its own link">
                   <CardItems items={items} name={c.id === 'achievements' ? 'Achievement' : c.id === 'certifications' ? 'Certification' : 'Line'} storageKey={c.id || 'card'} onChange={(v) => update(i, 'items', v)} />
                 </Field>
               </>
@@ -1127,6 +1120,10 @@ function AppearanceEditor({ content, setAt }) {
         {savedCount === 0 && !showUnsavedCard && (
           <p className="helptext" style={{ margin: '10px 0 0' }}>No custom vibes saved yet. Pick a preset, open view more settings, tweak settings, then save a new look.</p>
         )}
+      </Panel>
+
+      <Panel title="Work history">
+        <Field label="Layout" className="field--last" hint="Visitors can switch it with the button in the window header."><Segmented value={c.workLayout === 'folders' ? 'folders' : 'timeline'} options={[{ value: 'timeline', label: 'Timeline' }, { value: 'folders', label: 'Folders' }]} onChange={(v) => setCosAt('cosmetics.workLayout', v)} /></Field>
       </Panel>
 
       <Panel title="Menu bar">

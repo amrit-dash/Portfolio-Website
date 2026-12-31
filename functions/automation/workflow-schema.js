@@ -94,7 +94,13 @@ const SETTINGS = {
     },
   },
   'ai.draftProject': { guidance: text(500, { multiline: true }) },
-  'review.submit': {},
+  'review.submit': {
+    limit: {
+      default: 25,
+      clean: (value) => (isWhole(value, 1, 50) ? value : undefined),
+      rule: 'must be a whole number from 1 to 50',
+    },
+  },
 };
 
 function deepFreeze(value) {

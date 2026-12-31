@@ -284,6 +284,19 @@ function Icon({ name, size = 18 }) {
           <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
           <path d="M7 9.5l3 2.5-3 2.5M12.5 14.5H17" />
         </svg>);
+    case 'timeline': // a line with a block at each stop
+      return (
+        <svg {...common}>
+          <path d="M18.5 3.5v17M15.500 7h3M15.500 16h3" />
+          <rect x="4" y="4" width="8.500" height="6" rx="1.500" />
+          <rect x="4" y="13" width="8.500" height="6.500" rx="1.500" />
+        </svg>);
+    case 'folders': // a list beside a page
+      return (
+        <svg {...common}>
+          <rect x="3" y="4.500" width="18" height="15" rx="2.500" />
+          <path d="M9.500 4.500v15M5.500 9h1.500M5.500 12h1.500" />
+        </svg>);
     case 'messages': // the frame of 'terminal' with a message from each side
       return (
         <svg {...common}>
@@ -1223,37 +1236,38 @@ function TerminalMsg({ msg, onStep }) {
   );
 }
 
-/* The look of the chat a visitor picked with the button in its header. It holds for every open
-   chat and for the next visit. Without a pick it is the owner's setting, and in the admin
-   preview a pick ends as soon as that setting changes. */
+/* A look the visitor picked with a button on the page. It holds in every open place and for the
+   next visit. Without a pick it is the owner's setting, and in the admin preview a pick ends as
+   soon as that setting changes. The first of `values` is the default. */
 const IS_ADMIN_PREVIEW = (() => { try { return new URLSearchParams(location.search).has('adminpreview'); } catch (e) { return false; } })();
-const botLookPick = {
-  key: 'amritos.botLook',
-  value: null,
-  listeners: new Set(),
-  set(value) { this.value = value; this.listeners.forEach((listener) => listener(value)); },
-};
-if (!IS_ADMIN_PREVIEW) {
-  try { botLookPick.value = localStorage.getItem(botLookPick.key); } catch (e) { /* storage off */ }
-}
-function useBotLook(ownerLook) {
-  const [picked, setPicked] = useState(botLookPick.value);
-  useEffect(() => {
-    botLookPick.listeners.add(setPicked);
-    setPicked(botLookPick.value);
-    return () => { botLookPick.listeners.delete(setPicked); };
-  }, []);
-  const shown = useRef(ownerLook);
-  useEffect(() => {
-    if (shown.current === ownerLook) return;
-    shown.current = ownerLook;
-    if (IS_ADMIN_PREVIEW) botLookPick.set(null);
-  }, [ownerLook]);
-  const pick = (value) => {
-    if (!IS_ADMIN_PREVIEW) { try { localStorage.setItem(botLookPick.key, value); } catch (e) { /* storage off */ } }
-    botLookPick.set(value);
+function visitorPick(key, values) {
+  let value = null;
+  if (!IS_ADMIN_PREVIEW) { try { value = localStorage.getItem(key); } catch (e) { /* storage off */ } }
+  return {
+    key, value, values, listeners: new Set(),
+    set(next) { this.value = next; this.listeners.forEach((listener) => listener(next)); },
   };
-  return [(picked || ownerLook) === 'modern' ? 'modern' : 'terminal', pick];
+}
+const botLookPick = visitorPick('amritos.botLook', ['terminal', 'modern']);
+const workLayoutPick = visitorPick('amritos.workLayout', ['timeline', 'folders']);
+function useVisitorPick(store, ownerValue) {
+  const [picked, setPicked] = useState(store.value);
+  useEffect(() => {
+    store.listeners.add(setPicked);
+    setPicked(store.value);
+    return () => { store.listeners.delete(setPicked); };
+  }, []);
+  const shown = useRef(ownerValue);
+  useEffect(() => {
+    if (shown.current === ownerValue) return;
+    shown.current = ownerValue;
+    if (IS_ADMIN_PREVIEW) store.set(null);
+  }, [ownerValue]);
+  const pick = (value) => {
+    if (!IS_ADMIN_PREVIEW) { try { localStorage.setItem(store.key, value); } catch (e) { /* storage off */ } }
+    store.set(value);
+  };
+  return [store.values.find((value) => value === (picked || ownerValue)) || store.values[0], pick];
 }
 
 /* While the chat is in its terminal view, windows, cards and the menu bar have an accent outline
@@ -1276,7 +1290,7 @@ function neonCurve() {
   return { duration, keyframes: points.map(([ms, light]) => ({ '--lit': light.toFixed(3), offset: ms / duration, easing: 'ease-in-out' })) };
 }
 function useNeonFrames(ownerLook) {
-  const [look] = useBotLook(ownerLook);
+  const [look] = useVisitorPick(botLookPick, ownerLook);
   useEffect(() => {
     document.documentElement.dataset.botLook = look;
     if (look !== 'terminal' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
@@ -1328,7 +1342,7 @@ function AmritBotConsole({ botIcon, botIconColor, botLook, inputRef, className }
     return () => { watch.disconnect(); botStage.inView.delete(el); };
   }, [hasSession]);
 
-  const [look, pickLook] = useBotLook(botLook);
+  const [look, pickLook] = useVisitorPick(botLookPick, botLook);
   const isTerminal = look === 'terminal';
   const otherLook = isTerminal ? 'modern' : 'terminal';
   const switchLook = () => {
@@ -1963,7 +1977,7 @@ function useDialogFocus(box, getOpener) {
 
 /* The photos of one card line. Several are a row that goes by swipe, the arrows or the arrow keys. */
 function PhotoModal({ item, onClose }) {
-  const { images, links } = item;
+  const { images, photoLinks, otherLinks } = item;
   const box = useRef(null);
   const track = useRef(null);
   const target = useRef(0); // where the row is heading, ahead of `at` while it moves
@@ -2002,6 +2016,9 @@ function PhotoModal({ item, onClose }) {
   }, []);
   const name = item.text.replace(/<[^>]*>/g, '');
   const isMany = images.length > 1;
+  const own = photoLinks[at]; // the link of the photo in view
+  const links = own ? [own, ...otherLinks] : otherLinks;
+  const hasLinks = photoLinks.some(Boolean) || otherLinks.length > 0;
   return (
     <div className="project-modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="photo-modal window" data-many={isMany || undefined} role="dialog" aria-modal="true" aria-label={name} tabIndex={-1} ref={box}>
@@ -2015,7 +2032,7 @@ function PhotoModal({ item, onClose }) {
               {images.map((src, i) => <div key={src} className="photo-modal__slide" aria-hidden={i !== at}><img src={src} alt={`${name}, photo ${i + 1} of ${images.length}`} /></div>)}
             </div>
           : <div className="photo-modal__body"><img src={images[0]} alt={name} /></div>}
-        {(isMany || links.length > 0) &&
+        {(isMany || hasLinks) &&
           <div className="photo-modal__bar">
             {isMany &&
               <div className="photo-modal__nav">
@@ -2024,8 +2041,8 @@ function PhotoModal({ item, onClose }) {
                 <button type="button" className="photo-modal__step" onClick={() => go(1)} aria-label="Next photo"><Icon name="arrow-right" size={16} /></button>
               </div>}
             {links.map(({ href, label }) =>
-              <a key={href} className={links.length > 1 ? 'btn' : 'btn btn--primary'} href={href} target="_blank" rel="noreferrer"
-                onClick={() => logEvent('link:click', { label: name, href })}>{links.length > 1 ? label : 'View original'} <BtnArrow /></a>)}
+              <a key={href} className="photo-modal__step photo-modal__step--link" href={href} target="_blank" rel="noreferrer"
+                title={`Open ${label}`} aria-label={`Open ${label}: ${name}`} onClick={() => logEvent('link:click', { label: name, href })}><Icon name="out" size={16} /></a>)}
           </div>
         }
       </div>
@@ -2040,23 +2057,25 @@ function CardItem({ item, onPhoto, isLead }) {
   // "Levels 1-4" stays on one line.
   const line = (value) => rt(value.replace(/(\d)[-–](\d)/g, '$1\u2060-\u2060$2'));
   const Text = isLead ? 'h3' : 'span';
-  const text = <Text dangerouslySetInnerHTML={line(item.text)} />;
   const { images, links } = item;
+  const text = <span dangerouslySetInnerHTML={line(item.text)} />;
   const seePhotos = images.length > 1 ? `See the ${images.length} photos` : 'See the photo';
+  // One button: with photos it opens the window, where each photo has its link. Only a link opens at once.
+  const linkProps = ({ href, label }) => ({
+    href, target: '_blank', rel: 'noreferrer', title: links.length > 1 ? `Open ${label}` : 'Open the link', onClick: () => logEvent('link:click', { label: name, href }),
+  });
   return (
     <>
-      <span className="info-item__main">
-        {images.length ? <button type="button" className="info-item__open" onClick={onPhoto} title={seePhotos}>{text}</button> : text}
-        {(images.length > 0 || links.length > 0) && <span className="info-item__links">
-        {images.length > 0 && <button type="button" className="info-item__go" data-count={images.length > 1 || undefined} onClick={onPhoto} aria-label={`${seePhotos}: ${name}`} title={seePhotos}><Icon name="image" size={13} />{images.length > 1 && images.length}</button>}
-        {links.map(({ href, label }) => {
-          const open = links.length > 1 ? `Open ${label}` : 'Open the link';
-          return (
-            <a key={href} className="info-item__go" href={href} target="_blank" rel="noreferrer" aria-label={`${open}: ${name}`} title={open}
-              onClick={() => logEvent('link:click', { label: name, href })}><Icon name="out" size={13} /></a>);
-        })}
-        </span>}
-      </span>
+      <Text className="info-item__main">
+        {images.length > 0
+          // A link, not a button: only a link breaks with the text, so that the icon stays at the last word.
+          ? <a className="info-item__open" href={images[0]} role="button" onClick={(e) => { e.preventDefault(); onPhoto(); }} onKeyDown={(e) => { if (e.key === ' ') { e.preventDefault(); onPhoto(); } }} title={seePhotos}>{text}</a>
+          : links.length > 0 ? <a className="info-item__open" {...linkProps(links[0])}>{text}</a> : text}
+        {images.length > 0 &&
+          <span className="info-item__links">{'\u00a0'}<button type="button" className="info-item__go" data-count={images.length > 1 || undefined} onClick={onPhoto} aria-label={`${seePhotos}: ${name}`} title={seePhotos}><Icon name="image" size={13} />{images.length > 1 && images.length}</button></span>}
+        {images.length === 0 && links.map((link) =>
+          <span key={link.href} className="info-item__links">{'\u00a0'}<a className="info-item__go" aria-label={`Open ${link.label}: ${name}`} {...linkProps(link)}><Icon name="out" size={13} /></a></span>)}
+      </Text>
       {item.note && <small className={isLead ? 'info-card__sub' : 'info-item__note'} dangerouslySetInnerHTML={line(item.note)} />}
     </>
   );
@@ -2155,22 +2174,41 @@ function RolePick({ roles, current, present, label, onPick }) {
   );
 }
 
-/* ---------- The timeline on a phone ----------
-   The companies, drawn to scale by their months (careerTimeline in shared-schema.js). Below them
+/* ---------- The timeline ----------
+   The companies, drawn to scale by their months (careerTimeline in shared-schema.js): the whole
+   folder on a phone, its sidebar on wide screens. Past the oldest one
    "Show more" jumps back in time inside the same box, four times; the last jump is the Big Bang,
    which starts the whole page again (App listens for `amritos:big-bang`). */
+// `length` in pixels and `ms`: each jump is longer than the one before. `tick`: the marks on the line stay
+// further apart than they move in a frame, else they seem to stand still. `passing`: [year, what happened].
 const ERAS = [
-  { id: 'born', year: 2000, mark: 'Jan ’00', date: '26 January 2000', title: 'Amrit is born', text: 'Version 1.0. No documentation.', more: 'Show more', height: 1300, ms: 1500 },
-  { id: 'christ', year: 0, mark: '1 BC', date: '25 December, 1 BC', title: 'Jesus Christ is born', text: 'The calendar starts counting around here, give or take a few years.', more: 'Go further back', skipped: '2,000 years', height: 2200, ms: 1900 },
-  { id: 'trex', year: -67e6 + 1, mark: '67M BC', date: '14 Rawruary, 67,000,000 BC', title: 'Chompsky the T. rex is born', text: 'Big plans. Short arms.', more: 'Go way further back', skipped: '67 million years', height: 3400, ms: 2400 },
-  { id: 'bang', year: -13.8e9 + 1, mark: '13.8B BC', title: 'Big Bang', more: 'Go all the way back', skipped: '13.7 billion years', height: 5000, ms: 3000 },
+  { id: 'born', year: 2000, mark: '2000', date: '26 January 2000', title: 'Amrit is born', text: 'Version 1.0. No documentation.', more: 'Show more', length: 1500, ms: 2800, tick: 38,
+    passing: [[2016, 'TikTok launches'], [2007, 'The first iPhone'], [2001, 'Wikipedia starts']] },
+  { id: 'christ', year: 0, mark: '1\u00a0BC', date: '25 December, 1 BC', title: 'Jesus Christ is born', text: 'The calendar starts counting around here, give or take a few years.', more: 'Go further back', skipped: '2,000 years', length: 3600, ms: 4600, tick: 56,
+    passing: [[1969, 'Moon landing'], [1903, 'First powered flight'], [1440, 'Printing press'], [1066, 'Battle of Hastings'], [476, 'Rome falls'], [79, 'Vesuvius erupts']] },
+  { id: 'trex', year: -67e6 + 1, mark: '67M', date: '14 Rawruary, 67,000,000 BC', title: 'Chompsky the T. rex is born', text: 'Big plans. Short arms.', more: 'Go way further back', skipped: '67 million years', length: 8000, ms: 7000, tick: 84,
+    passing: [[-2560, 'Pyramids of Giza'], [-9700, 'The ice age ends'], [-40000, 'Cave paintings'], [-3e5, 'First modern humans'], [-33e5, 'First stone tools'], [-2e7, 'Apes, everywhere'], [-66e6, 'The asteroid']] },
+  { id: 'bang', year: -13.8e9 + 1, mark: '13.8B BC', title: 'Big Bang', more: 'Go all the way back', skipped: '13.7 billion years', length: 14000, ms: 9600, tick: 110,
+    passing: [[-15e7, 'First flowers, soon'], [-23e7, 'First dinosaurs'], [-54e7, 'Animals get eyes'], [-15e8, 'Single cells only'], [-37e8, 'First life'], [-454e7, 'Earth forms'], [-136e8, 'First stars']] },
 ];
-const GAP_PX = 76; // height of a finished jump: .tl__gap in styles.css
+const GAP_PX = 76; // length of a finished jump: .tl__gap in styles.css
+const CRUNCH_MS = 1100;
+
+// How far a jump is after the share `t` of its time: it gathers speed, holds it, and takes longer to stop.
+const GATHER = .28;
+const SLOW = .42;
+function cruise(t) {
+  const ramp = (s) => s ** 3 - s ** 4 / 2;
+  const all = 1 - GATHER / 2 - SLOW / 2;
+  if (t < GATHER) return GATHER * ramp(t / GATHER) / all;
+  if (t > 1 - SLOW) return 1 - SLOW * ramp((1 - t) / SLOW) / all;
+  return (GATHER / 2 + t - GATHER) / all;
+}
 
 const PIXELS = {
   trex: [
     '...........########..', '..........##.#######.', '..........##########.', '..........##########.', '..........#####......',
-    '..........########...', '#........#####.......', '#......#######.......', '##....##########.....', '###..#########.#.....',
+    '..........#####......', '#........#####.......', '#......#######.......', '##....##########.....', '###..#########.#.....',
     '##############.......', '.############........', '..###########........', '...#########.........', '....#######..........',
   ],
   legsA: ['.....###.##..........', '.....##...#..........', '.....#....##.........', '.....##..............'],
@@ -2196,22 +2234,42 @@ function EraArt({ id }) {
     return (
       <div className="era-art" aria-hidden="true">
         <svg viewBox="0 0 120 70">
-          {[[12, 14], [27, 30], [44, 9], [80, 12], [97, 26], [110, 10], [18, 46], [104, 45]].map(([x, y], i) =>
-            <circle key={i} className="era-far-star" cx={x} cy={y} r=".8" style={{ animationDelay: `${i * 130}ms` }} />)}
-          <path className="era-beam" d="M60 22 50 62h20z" />
-          <path className="era-star" d="M60 2l2.2 17.8L76 22l-13.800 2.200L60 50l-2.200-25.800L44 22l13.800-2.200z" />
-          <path className="era-stable" d="M46 62 60 51l14 11M50 60v8M70 60v8M38 68h44" />
+          <defs>
+            <radialGradient id="era-halo"><stop offset="0" stopColor="currentColor" stopOpacity=".55" /><stop offset=".45" stopColor="currentColor" stopOpacity=".16" /><stop offset="1" stopColor="currentColor" stopOpacity="0" /></radialGradient>
+            <linearGradient id="era-beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="currentColor" stopOpacity=".5" /><stop offset="1" stopColor="currentColor" stopOpacity=".32" /></linearGradient>
+            <linearGradient id="era-fall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="currentColor" stopOpacity="0" /><stop offset=".6" stopColor="currentColor" stopOpacity=".3" /><stop offset="1" stopColor="currentColor" stopOpacity="0" /></linearGradient>
+            <clipPath id="era-cone"><path d="M59 16h2L82 68H38z" /></clipPath>
+          </defs>
+          {[[12, 14], [27, 30], [40, 8], [82, 9], [97, 26], [110, 10], [16, 48], [104, 47], [30, 52], [92, 56], [5, 32], [116, 34]].map(([x, y], i) =>
+            <path key={i} className="era-far-star" d={`M${x} ${y - 2.200}l.5 1.700 1.700.5-1.700.5-.5 1.700-.5-1.700-1.700-.5 1.700-.5z`} style={{ '--ms': `${1500 + (i * 370) % 1700}ms`, '--late': `${(i * 530) % 1900}ms` }} />)}
+          <g className="era-light">
+            <path fill="url(#era-beam)" d="M59 16h2L82 68H38z" />
+            <g clipPath="url(#era-cone)">
+              {[0, 1, 2].map((i) => <rect key={i} className="era-fall" x="36" y="-10" width="48" height="26" fill="url(#era-fall)" style={{ '--late': `${i * -.9}s` }} />)}
+            </g>
+          </g>
+          <circle className="era-halo" cx="60" cy="16" r="17" fill="url(#era-halo)" />
+          <path className="era-star" d="M60 0l1.900 14.100L74 16l-12.100 1.900L60 36l-1.900-18.100L46 16l12.100-1.900z" />
+          <path className="era-stable" d="M46 60 60 49l14 11M50 58v10M70 58v10M34 68h52" />
         </svg>
       </div>
     );
   }
+  // One round of 3.6 s: two roars, each with the mouth open.
   return (
     <div className="era-art" aria-hidden="true">
-      <span className="era-roar">RAWR</span>
-      <svg className="era-trex" viewBox="0 0 21 19" shapeRendering="crispEdges">
-        <path d={pixelPath(PIXELS.trex)} />
-        <path className="era-legs" d={pixelPath(PIXELS.legsA, 15)} />
-        <path className="era-legs era-legs--b" d={pixelPath(PIXELS.legsB, 15)} />
+      <svg viewBox="-1 -3 38 24" shapeRendering="crispEdges">
+        <g className="era-trex">
+          <g className="era-body">
+            <path d={pixelPath(PIXELS.trex)} />
+            <path className="era-jaw" d="M14 5h4v1h-4z" />
+            <path className="era-lid" d="M12 1h1v1h-1z" />
+          </g>
+          <path className="era-legs" d={pixelPath(PIXELS.legsA, 15)} />
+          <path className="era-legs era-legs--b" d={pixelPath(PIXELS.legsB, 15)} />
+        </g>
+        <path className="era-ground" d="M-20 19.500h90" />
+        {[0, 1].map((i) => <text key={i} className="era-roar" x="21" y="5" data-second={i || undefined}>RAWR</text>)}
       </svg>
     </div>
   );
@@ -2237,142 +2295,193 @@ function NowClock({ isPaused }) {
 }
 
 function TimelineLogo({ entry }) {
-  const logos = window.SHARED_SCHEMA.headerLogos(entry);
+  const logo = window.SHARED_SCHEMA.headerLogo(entry);
   return (
-    <span className="tl__logo" data-many={logos.length > 1 || undefined} aria-hidden="true">
-      {logos.length ? logos.map((src) => <img key={src} src={src} alt="" />) : (entry.short || entry.company || '?').charAt(0)}
+    <span className="tl__logo" aria-hidden="true">
+      {logo ? <img src={logo} alt="" /> : (entry.short || entry.company || '?').charAt(0)}
     </span>
   );
 }
 
-const yearText = (year) => (year > 0 ? String(year) : `${(1 - year).toLocaleString('en-US')} BC`);
+// Large ones are rounded, so that the figure keeps its width while it runs.
+function yearText(year) {
+  if (year > 0) return String(year);
+  const ago = 1 - year;
+  if (ago >= 1e9) return `${(ago / 1e9).toFixed(1)}B BC`;
+  if (ago >= 1e6) return `${ago < 1e7 ? (ago / 1e6).toFixed(1) : Math.round(ago / 1e6)}M BC`;
+  return `${(ago >= 1e4 ? Math.round(ago / 1000) * 1000 : ago).toLocaleString('en-US')} BC`;
+}
 
-function CareerTimeline({ entries, isHidden, onOpen }) {
+function CareerTimeline({ entries, isSidebar, active, isHidden, onOpen }) {
   const { careerTimeline, experienceView, formatExperienceDateRange } = window.SHARED_SCHEMA;
   const rows = useMemo(() => careerTimeline(entries), [entries]);
-  const [shown, setShown] = useState(0);  // eras on the page
-  const [run, setRun] = useState(null);   // the era the jump leads to
+  const [shown, setShown] = useState(0);        // eras on the page
+  const [run, setRun] = useState(null);         // the era the jump leads to
+  const [isThere, setIsThere] = useState(false); // the jump has arrived and its line is being folded
   const box = useRef(null);
+  const track = useRef(null);
   const warp = useRef(null);
   const count = useRef(null);
+  const bang = useRef(0);
   const thisYear = new Date().getFullYear();
   const firstYear = rows.reduce((year, r) => (r.from === null ? year : Math.min(year, Math.floor(r.from / 12))), thisYear);
   const isStill = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const arrive = (era) => {
+    if (era.id !== 'bang') return;
+    bang.current = setTimeout(() => {
+      const dot = box.current.querySelector('.tl__spark').getBoundingClientRect();
+      window.dispatchEvent(new CustomEvent('amritos:big-bang', { detail: { x: dot.left + dot.width / 2, y: dot.top + dot.height / 2 } }));
+    }, 2300);
+  };
+  useEffect(() => () => clearTimeout(bang.current), []);
 
   const jump = () => {
     if (run !== null || shown >= ERAS.length) return;
     const el = box.current;
-    // From now on the box keeps its height and scrolls inside, so the page does not grow.
+    // From now on the box keeps its size and scrolls inside, so the page does not move.
     if (!el.style.height) el.style.height = `${el.offsetHeight}px`;
-    const root = document.querySelector('.os-root');
-    // The jump ends at the bottom of the box: put that at the bottom of the screen.
-    const off = el.getBoundingClientRect().bottom + 14 - window.innerHeight;
-    if (root && Math.abs(off) > 8) root.scrollBy({ top: off, behavior: isStill() ? 'auto' : 'smooth' });
-    if (isStill()) setShown(shown + 1); else setRun(shown);
+    if (isStill()) { setShown(shown + 1); arrive(ERAS[shown]); } else { setIsThere(false); setRun(shown); }
   };
+  useEffect(() => { if (shown && isStill()) box.current.scrollTo({ top: box.current.scrollHeight }); }, [shown]);
 
-  // The jump: race down a long stretch of years, then crunch it into the dotted line.
+  /* The jump: the row glides past a long stretch of years to the next era, then that stretch folds
+     up into the dotted line while the era stays where it is. The row is moved by a transform and not
+     by scrolling, so nothing the visitor scrolls meanwhile gets in its way. */
   React.useLayoutEffect(() => {
     if (run === null) return undefined;
     const era = ERAS[run];
-    const el = box.current;
-    const line = warp.current;
-    const from = run ? ERAS[run - 1].year : firstYear;
-    const agoFrom = Math.max(1, thisYear - from);
-    const agoTo = Math.max(agoFrom, thisYear - era.year);
-    const CRUNCH_MS = 520;
-    const startTop = el.scrollTop;
+    const [el, row, line] = [box.current, track.current, warp.current];
+    const seen = el.clientHeight;
+    const from = el.scrollTop;
+    line.style.height = `${era.length}px`;
+    line.style.setProperty('--tick', `${era.tick}px`);
+    el.scrollTo({ top: 0, behavior: 'instant' });
+    const full = el.scrollHeight;
+    const start = line.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    const end = full - seen;
+    const place = (at) => { row.style.transform = `translate3d(0, ${-at}px, 0)`; };
+    place(from);
+
+    // Twenty years pass evenly. From there on equal steps are equal factors in time.
+    const [near, far] = [Math.max(1, thisYear - (run ? ERAS[run - 1].year : firstYear)), thisYear - era.year];
+    const yearAt = (p) => (p >= 1 ? era.year : Math.round(thisYear - (run ? near * (far / near) ** p : near + (far - near) * p)));
+    const shareOf = (year) => (run ? Math.log((thisYear - year) / near) / Math.log(far / near) : (thisYear - year - near) / (far - near));
+    // What happened on the way crosses the pointer (the middle of the box) when the count is there.
+    era.passing.forEach(([year], i) => {
+      const at = from + shareOf(year) * (end - from) + seen / 2 - start;
+      const label = line.querySelectorAll('.tl__passing')[i];
+      label.style.top = `${at}px`;
+      label.hidden = at < 30 || at > era.length - 24;
+    });
+
+    // Only the part in view folds up; the rest goes unseen.
+    const open = Math.max(GAP_PX, Math.min(era.length, seen - (full - start - era.length) + 30));
     let began = 0;
     let frame = 0;
-    line.style.height = `${era.height}px`;
-    const step = (at) => {
-      began = began || at;
-      const t = Math.min(1, (at - began) / era.ms);
-      const ease = t < .5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
-      const crunch = Math.min(1, Math.max(0, at - began - era.ms) / CRUNCH_MS);
-      const squeeze = 1 - (1 - crunch) ** 3;
-      if (crunch) {
-        line.style.height = `${era.height + (GAP_PX - era.height) * squeeze}px`;
-        line.style.setProperty('--gap', `${34 - 28 * squeeze}px`);
+    let hasArrived = false;
+    // A tap or a key goes straight to the era.
+    let isSkipped = false;
+    const skip = (e) => { if (e.type === 'pointerdown' ? el.contains(e.target) : ['Escape', 'Enter', ' '].includes(e.key)) isSkipped = true; };
+    document.addEventListener('pointerdown', skip);
+    document.addEventListener('keydown', skip);
+    const step = (now) => {
+      began = began || now;
+      const passed = (now - began) + (isSkipped && !hasArrived ? era.ms : 0);
+      if (isSkipped && !hasArrived) began -= era.ms;
+      if (passed < era.ms) {
+        const p = cruise(passed / era.ms);
+        place(from + (end - from) * p);
+        count.current.textContent = yearText(yearAt(p));
+        count.current.parentNode.style.opacity = Math.min(1, passed / 350);
+        frame = requestAnimationFrame(step);
+        return;
       }
-      const end = el.scrollHeight - el.clientHeight;
-      el.scrollTop = crunch ? end : startTop + (end - startTop) * ease;
-      // Equal steps feel like equal factors in time, from 20 years to 13.8 billion.
-      const year = t === 1 ? era.year : Math.round(thisYear - agoFrom * (agoTo / agoFrom) ** ease);
-      count.current.firstChild.nodeValue = yearText(year); // the same text node: page observers stay quiet
-      if (crunch < 1) { frame = requestAnimationFrame(step); return; }
+      if (!hasArrived) {
+        hasArrived = true;
+        count.current.textContent = yearText(era.year);
+        setIsThere(true);
+        arrive(era);
+      }
+      const t = Math.min(1, (passed - era.ms) / CRUNCH_MS);
+      const fold = t < .5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
+      const size = open + (GAP_PX - open) * fold;
+      line.style.height = `${size}px`;
+      line.style.setProperty('--tick', `${era.tick + (8 - era.tick) * fold}px`);
+      line.style.setProperty('--fold', fold);
+      place(end - era.length + size);
+      if (t < 1) { frame = requestAnimationFrame(step); return; }
+      row.style.transform = '';
+      line.removeAttribute('style');
+      el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
       setShown(run + 1);
       setRun(null);
     };
     frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
+    return () => { cancelAnimationFrame(frame); document.removeEventListener('pointerdown', skip); document.removeEventListener('keydown', skip); };
   }, [run]);
 
-  // Show what the jump led to.
-  useEffect(() => {
-    if (!shown) return undefined;
-    const el = box.current;
-    el.scrollTo({ top: el.scrollHeight, behavior: isStill() ? 'auto' : 'smooth' });
-    if (shown < ERAS.length) return undefined;
-    const t = setTimeout(() => {
-      const dot = el.querySelector('.tl__spark').getBoundingClientRect();
-      window.dispatchEvent(new CustomEvent('amritos:big-bang', { detail: { x: dot.left + dot.width / 2, y: dot.top + dot.height / 2 } }));
-    }, 2300);
-    return () => clearTimeout(t);
-  }, [shown]);
-
-  const next = ERAS[shown];
+  const visited = ERAS.slice(0, run === null ? shown : run + 1);
+  const next = ERAS[visited.length];
   return (
-    <div className="tl" data-hidden={isHidden || undefined} data-jumping={run !== null || undefined}>
-      <div className="tl__scroll" ref={box}>
+    <div className="tl" data-sidebar={isSidebar || undefined} data-hidden={isHidden || undefined} data-jumping={run !== null || undefined}>
+      <div className="tl__scroll" ref={box}><div className="tl__track" ref={track}>
         <div className="tl__row tl__row--now">
           <NowClock isPaused={isHidden} />
           <span className="tl__mark tl__mark--now">now</span>
         </div>
-        {rows.map(({ entry, height, start, years }) => {
+        {rows.map(({ entry, size, years }) => {
           const name = entry.short || entry.company;
           return (
-            <div key={entry.id} className="tl__row" style={{ minHeight: height }}>
-              <button type="button" className="tl__card" data-company={entry.id} onClick={() => onOpen(entry.id)}>
+            <div key={entry.id} className="tl__row" data-active={(isSidebar && entry.id === active) || undefined} style={{ minHeight: isSidebar ? size * .8 : size }}>
+              <button type="button" className="tl__card" data-company={entry.id} aria-pressed={isSidebar ? entry.id === active : undefined} aria-label={[name, experienceView(entry).title, formatExperienceDateRange(entry)].filter(Boolean).join(', ')} onClick={() => onOpen(entry.id)}>
                 <TimelineLogo entry={entry} />
                 <span className="tl__text">
-                  <span className="tl__name">{entry.current && <span className="exp-dot" role="img" aria-label="Present company" />}{name}</span>
+                  <span className="tl__name">{entry.current && <span className="exp-dot" aria-hidden="true" />}{name}<span className="tl__open" aria-hidden="true" /></span>
                   <span className="tl__role">{experienceView(entry).title}</span>
-                  <span className="tl__dates">{formatExperienceDateRange(entry)}</span>
                 </span>
-                <span className="tl__open" aria-hidden="true" />
               </button>
-              {years.map(({ year, at }) => <span key={year} className="tl__mark tl__mark--year" style={{ top: `${at * 100}%` }}>{year}</span>)}
-              {start && <span className="tl__mark" style={{ top: '100%' }}>{start}</span>}
+              {years.map(({ year, at }) => <span key={year} className="tl__mark" style={{ '--at': `${at * 100}%` }}>{year}</span>)}
             </div>
           );
         })}
         <div className="tl__tail" />
-        {ERAS.slice(0, shown).map((era) =>
-          <React.Fragment key={era.id}>
-            <div className="tl__gap"><span>{era.skipped || `${Math.max(1, firstYear - era.year)} years`} skipped</span></div>
-            {era.id === 'bang'
-              ? <div className="tl__row tl__row--bang"><span className="tl__spark" /><span className="tl__mark" style={{ top: '50%' }}>{era.mark}</span><span className="tl__bang-text">{era.title}</span></div>
-              : <div className="tl__row tl__row--era" data-era={era.id}>
-                <div className="tl__era">
-                  <EraArt id={era.id} />
-                  <div className="tl__era-date">{era.date}</div>
-                  <div className="tl__name">{era.title}</div>
-                  <div className="tl__role">{era.text}</div>
-                </div>
-                <span className="tl__mark" style={{ top: '50%' }}>{era.mark}</span>
-              </div>}
-          </React.Fragment>
-        )}
-        {run !== null && <div className="tl__warp" ref={warp} />}
-        {next && <button key={shown} type="button" className="tl__more" onClick={jump} aria-disabled={run !== null || undefined}>{next.more}<span className="show-more__arrow" aria-hidden="true" /></button>}
-      </div>
-      {run !== null && <div className="tl__count" ref={count} aria-hidden="true">{thisYear}</div>}
+        {visited.map((era, i) => {
+          const isRunning = i === run;
+          const isComing = (isRunning && !isThere) || undefined;
+          return (
+            <React.Fragment key={era.id}>
+              <div className="tl__gap" ref={isRunning ? warp : undefined} data-running={isRunning || undefined}>
+                <span className="tl__skipped">{era.skipped || `${Math.max(1, firstYear - era.year)} years`} skipped</span>
+                {isRunning && era.passing.map(([year, text]) => <span key={year} className="tl__passing" aria-hidden="true"><b>{text}</b>{yearText(year)}</span>)}
+              </div>
+              {era.id === 'bang'
+                ? <div className="tl__row tl__row--bang" data-coming={isComing}><span className="tl__spark" /><span className="tl__mark tl__mark--era">{era.mark}</span><span className="tl__bang-text">{era.title}</span></div>
+                : <div className="tl__row tl__row--era" data-era={era.id} data-coming={isComing}>
+                  <div className="tl__era">
+                    <EraArt id={era.id} />
+                    <div className="tl__era-date">{era.date}</div>
+                    <div className="tl__name">{era.title}</div>
+                    <div className="tl__role">{era.text}</div>
+                  </div>
+                  <span className="tl__mark tl__mark--era">{era.mark}</span>
+                </div>}
+            </React.Fragment>
+          );
+        })}
+        {next &&
+          <div className="tl__end">
+            <button type="button" className="tl__more" onClick={jump} aria-disabled={run !== null || undefined}>{next.more}<span className="show-more__arrow" aria-hidden="true" /></button>
+            {visited.length > 0 && <button type="button" className="tl__return" onClick={() => box.current.scrollTo({ top: 0, behavior: isStill() ? 'auto' : 'smooth' })}>Back to now</button>}
+          </div>}
+      </div></div>
+      {run !== null && <div className="tl__count" data-leaving={isThere || undefined} aria-hidden="true"><span ref={count}>{firstYear}</span></div>}
     </div>
   );
 }
 
-function ExperienceFolder() {
+function ExperienceFolder({ layout: ownerLayout }) {
+  const [layout, pickLayout] = useVisitorPick(workLayoutPick, ownerLayout);
+  const otherLayout = layout === 'timeline' ? 'folders' : 'timeline';
   const EXPERIENCE = useSiteContent().experience || [];
   const [active, setActive] = useState(() => (EXPERIENCE[0] && EXPERIENCE[0].id));
   const [activeRole, setActiveRole] = useState({});
@@ -2386,7 +2495,7 @@ function ExperienceFolder() {
     setTv(({ run }) => ({ state: isStill ? 'on' : 'tuning', run: run + 1 }));
   };
   const settle = () => setTv((now) => (now.state === 'tuning' ? { ...now, state: 'on' } : now));
-  // On a phone the timeline comes first; a company opens in its place.
+  // The timeline comes first. On a phone a company opens in its place, else beside it.
   const isPhone = useMaxWidth(980);
   const [isOpen, setIsOpen] = useState(false);
   const openCompany = (id) => { settle(); setActive(id); setIsOpen(true); };
@@ -2401,7 +2510,7 @@ function ExperienceFolder() {
     const root = document.querySelector('.os-root');
     const top = folder.getBoundingClientRect().top - 92;
     if (root && top < 0) root.scrollTop += top;
-    const target = folder.querySelector(phoneView ? '.exp-back' : `.tl__card[data-company="${CSS.escape(before)}"]`);
+    const target = folder.querySelector(phoneView ? '.exp-back' : `[data-company="${CSS.escape(before)}"]`);
     if (target) target.focus({ preventScroll: true });
   }, [phoneView]);
   const hasEntries = EXPERIENCE.length > 0;
@@ -2454,25 +2563,26 @@ function ExperienceFolder() {
         <div className="window__titlebar">
           <div className="window__lights"><span /><span /><span /></div>
           <div className="window__title">~/work/experience - {EXPERIENCE.length} {EXPERIENCE.length === 1 ? 'entry' : 'entries'}</div>
-          <div className="window__meta">timeline</div>
+          <button type="button" className="window__tool" onClick={() => pickLayout(otherLayout)} title={`Show as ${otherLayout}`} aria-label={`Show as ${otherLayout}`}>
+            <Icon name={otherLayout} size={16} />
+          </button>
         </div>
-        <div className="exp-folder__body">
-          <div className="exp-sidebar" role="group" aria-label="Companies">
-            {EXPERIENCE.map((e) =>
-              <button key={e.id} type="button" className="exp-tab" data-active={e.id === current.id} aria-pressed={e.id === current.id}
-                onClick={() => openCompany(e.id)}>
-                <span className="exp-tab__name">{e.short || e.company}</span>
-                <span className="exp-tab__date">{formatExperienceDateRange(e)}</span>
-                {e.current && <span className="exp-dot" role="img" aria-label="Present company" />}
-              </button>
-            )}
-          </div>
-          {isPhone && <CareerTimeline entries={EXPERIENCE} isHidden={isOpen} onOpen={openCompany} />}
+        <div className="exp-folder__body" data-layout={layout}>
+          {layout === 'timeline'
+            ? <CareerTimeline key={isPhone} entries={EXPERIENCE} isSidebar={!isPhone} active={current.id} isHidden={isPhone && isOpen} onOpen={openCompany} />
+            : !(isPhone && isOpen) && <div className="exp-sidebar" role="group" aria-label="Companies">
+              {EXPERIENCE.map((e) =>
+                <button key={e.id} type="button" className="exp-tab" data-company={e.id} data-active={!isPhone && e.id === current.id} aria-pressed={isPhone ? undefined : e.id === current.id} onClick={() => openCompany(e.id)}>
+                  <span className="exp-tab__name">{e.short || e.company}</span>
+                  <span className="exp-tab__date">{formatExperienceDateRange(e)}</span>
+                  {e.current && <span className="exp-dot" role="img" aria-label="Present company" />}
+                </button>)}
+            </div>}
           {(!isPhone || isOpen) && <div className="exp-detail" key={current.id}>
             <div className="exp-detail__top">
               <div className="exp-detail__head">
                 <div className="exp-detail__path">
-                  {isPhone && <button type="button" className="exp-back" aria-label="Back to the timeline" onClick={() => setIsOpen(false)}><span aria-hidden="true" /></button>}
+                  {isPhone && <button type="button" className="exp-back" aria-label="Back to all companies" onClick={() => setIsOpen(false)}><span aria-hidden="true" /></button>}
                   <span>{view.path.split('/').map((part, i) => <React.Fragment key={i}>{i > 0 && <>/<wbr /></>}{part}</React.Fragment>)}</span>
                 </div>
                 <h3 className="exp-detail__role">{view.title}</h3>
@@ -2527,7 +2637,7 @@ function ExperienceFolder() {
                 <span className="exp-next__label">next</span><span className="exp-next__name">{following.short || following.company}</span><span className="exp-next__arrow" aria-hidden="true" />
               </button>
               : <button type="button" className="exp-next exp-next--back" onClick={() => setIsOpen(false)}>
-                <span className="exp-next__arrow" aria-hidden="true" /><span className="exp-next__name">Back to the timeline</span>
+                <span className="exp-next__arrow" aria-hidden="true" /><span className="exp-next__name">Back to all companies</span>
               </button>)}
           </div>}
         </div>
@@ -2996,6 +3106,7 @@ const _COSMETICS_BASE = /*EDITMODE-BEGIN*/{
   "botIcon": "robot",
   "botIconColor": "accent",
   "botLook": "terminal",
+  "workLayout": "timeline",
   "bootAnim": "click",
   "bootStyle": "terminal",
   "menuBarLight": "accent",
@@ -4681,6 +4792,7 @@ const TWEAK_DEFAULTS = (() => {
     botIcon: typeof c.botIcon === 'string' ? c.botIcon : _COSMETICS_BASE.botIcon,
     botIconColor: typeof c.botIconColor === 'string' ? c.botIconColor : _COSMETICS_BASE.botIconColor,
     botLook: typeof c.botLook === 'string' ? c.botLook : _COSMETICS_BASE.botLook,
+    workLayout: typeof c.workLayout === 'string' ? c.workLayout : _COSMETICS_BASE.workLayout,
     bootAnim: typeof c.bootAnim === 'string' ? c.bootAnim : _COSMETICS_BASE.bootAnim,
     bootStyle: typeof c.bootStyle === 'string' ? c.bootStyle : _COSMETICS_BASE.bootStyle,
     menuBarLight: typeof c.menuBarLight === 'string' ? c.menuBarLight : _COSMETICS_BASE.menuBarLight,
@@ -4814,7 +4926,7 @@ function App() {
     if (!liveCos) return;
     const merged = resolveLiveCos(liveCos);
     const next = {};
-    ['accent', 'accentTone', 'scanlines', 'cursorStyle', 'cursorColor', 'botIcon', 'botIconColor', 'botLook', 'bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark', 'type', 'fontScale',
+    ['accent', 'accentTone', 'scanlines', 'cursorStyle', 'cursorColor', 'botIcon', 'botIconColor', 'botLook', 'workLayout', 'bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark', 'type', 'fontScale',
       'headingFont', 'tracking', 'bgPattern', 'wallpaperBrightness', 'wallpaperIntensity', 'wallpaperAnimSpeed', 'wallpaperAnimPaused', 'wallpaperRandomness',
       'rainDirection', 'waveDirection', 'starSize', 'moonScale', 'cometDensity', 'cometDirection',
       'particleSize', 'particleDensity', 'particleOpacity', 'particleDrift', 'numberFormat', 'binaryFontSize',
@@ -5023,7 +5135,7 @@ function App() {
         <Hero botIcon={uiCos.botIcon} botIconColor={uiCos.botIconColor} botLook={uiCos.botLook} />
         <AboutWindow cvUrl={cvUrl} cvVariant={cvVariant} cvFileName={cvFileName} />
         <ExpertiseWindow />
-        <ExperienceFolder />
+        <ExperienceFolder layout={uiCos.workLayout} />
         <ProjectsDesktop />
         <ContactWindow />
         <Dock />

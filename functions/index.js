@@ -704,7 +704,8 @@ const automationDeps = {
 };
 const automation = createAutomationHandler(automationDeps);
 
-exports.automation = onRequest({ invoker: 'public', timeoutSeconds: 540, memory: '512MiB' }, async (req, res) => {
+// Several repositories, with their pictures, are handled at the same time.
+exports.automation = onRequest({ invoker: 'public', timeoutSeconds: 540, memory: '1GiB' }, async (req, res) => {
   cors(req, res);
   if (req.method === 'OPTIONS') return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
@@ -718,7 +719,7 @@ exports.automationHourly = onSchedule({
   schedule: '0 * * * *',
   timeZone: 'Asia/Kolkata',
   timeoutSeconds: 540,
-  memory: '512MiB',
+  memory: '1GiB',
 }, () => runDue(automationDeps));
 
 /* ===================================================== */

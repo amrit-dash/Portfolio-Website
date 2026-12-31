@@ -385,7 +385,7 @@ function ImageSlot({ label, value, target, shape, hint, card, previewW = 90, out
   if (card === 'row') {
     return (
       <div className={'imgrow' + (over ? ' over' : '')} role="group" aria-label={label} {...drop}>
-        {value && <img src={window.assetUrl(value)} alt={`Current ${label.toLowerCase()}`} />}
+        {value ? <img src={window.assetUrl(value)} alt={`Current ${label.toLowerCase()}`} /> : <span className="imgrow__none"><AdminIcon name="image" size={16} /></span>}
         {actions}
         {(busy || err) && <span className="helptext" data-tone={err ? 'error' : undefined} role={err ? 'alert' : 'status'}>{busy ? 'Uploading…' : err}</span>}
         {rest}

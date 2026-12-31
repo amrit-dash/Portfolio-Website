@@ -96,7 +96,7 @@ test('defaults are filled in', () => {
       { type: 'filter.known', params: {} },
       { type: 'images.collect', params: { maxCandidates: 8 } },
       { type: 'ai.draftProject', params: { guidance: '' } },
-      { type: 'review.submit', params: {} },
+      { type: 'review.submit', params: { limit: 25 } },
     ],
   });
 });
@@ -366,6 +366,6 @@ test('STEP_TYPES lists the six steps with their default settings', () => {
     'filter.known': {},
     'images.collect': { maxCandidates: 8 },
     'ai.draftProject': { guidance: '' },
-    'review.submit': {},
+    'review.submit': { limit: 25 },
   });
 });

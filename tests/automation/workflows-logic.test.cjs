@@ -347,6 +347,16 @@ test('each wrong field gets its own sentence', () => {
   assert.deepEqual(find({ topics: 'two words' }), ['0.topics']);
   for (const days of ['0', '3651', '1.5', 'x', '-1', '1e2']) assert.deepEqual(find({ pushedWithinDays: days }), ['0.pushedWithinDays'], days);
   assert.deepEqual(wrong((form) => { form.steps[3].params.guidance = 'x'.repeat(501); }), ['3.guidance']);
+  for (const limit of ['0', '51', '', '2.5']) assert.deepEqual(wrong((form) => { form.steps[4].params.limit = limit; }), ['4.limit'], limit);
+});
+
+test('the limit of one run is typed, and a workflow saved without one gets 25', () => {
+  const form = L.formOf(template());
+  form.steps[4].params.limit = '50';
+  assert.equal(validateWorkflow(L.workflowOf(form).workflow).workflow.steps[4].params.limit, 50);
+  const old = template();
+  old.steps[4].params = {};
+  assert.equal(validateWorkflow(old).workflow.steps[4].params.limit, 25);
 });
 
 test('steps and settings this page does not know are kept', () => {

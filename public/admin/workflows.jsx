@@ -61,8 +61,8 @@ function WorkflowsCode({ flow }) {
         <Btn icon="doc" onClick={copy}>Copy code</Btn>
         {window.REVIEW_LOGIC.isHttpLink(flow.verificationUri) && <a className="btn btn--primary" href={flow.verificationUri} target="_blank" rel="noopener noreferrer">Open GitHub ↗</a>}
         <Btn kind="ghost" onClick={flow.quit}>Cancel</Btn>
-        <span className="helptext" role="status">{copied}</span>
       </div>
+      <p className="helptext workflows__copied" role="status">{copied}</p>
       <p className="helptext">{flow.msLeft() ? <>The code works for <b role="timer">{L.clock(flow.msLeft())}</b> more. Keep this page open until the account is connected.</> : 'The code has ended. Checking one last time whether it was used…'}</p>
       <ReviewBusy>{flow.hasTrouble ? 'No answer just now. Trying again…' : 'Waiting for you to enter the code…'}</ReviewBusy>
     </div>
@@ -406,6 +406,7 @@ function WorkflowStepFields({ id, type, params, accounts, problemOf, onEdit }) {
       </WorkflowField>
     );
   }
+  if (type === 'review.submit') return text('limit', '1 to 50. Up to 5 are drafted at the same time, one AI call each. What does not fit waits for the next run.', { inputMode: 'numeric' });
   return null;
 }
 

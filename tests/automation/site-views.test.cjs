@@ -46,16 +46,22 @@ test('the path says client when each sub-role has its own logo, with the same nu
 });
 
 test('a card line can be text or have a link and a photo; other addresses are dropped', () => {
-  assert.deepEqual(cardItem('Won'), { text: 'Won', note: '', links: [], images: [] });
-  assert.deepEqual(cardItem({ text: 'Won', href: ' https://a.test/x ', image: 'https://a.test/p.png' }), { text: 'Won', note: '', links: [{ href: 'https://a.test/x', label: 'a.test' }], images: ['https://a.test/p.png'] });
-  assert.deepEqual(cardItem({ text: 'Won | by | me' }), { text: 'Won', note: 'by · me', links: [], images: [] });
-  assert.deepEqual(cardItem({ text: 'Won', href: 'javascript:alert(1)', image: 'data:x' }), { text: 'Won', note: '', links: [], images: [] });
-  assert.deepEqual(cardItem(null), { text: '', note: '', links: [], images: [] });
+  assert.deepEqual(cardItem('Won'), { text: 'Won', note: '', links: [], images: [], photoLinks: [], otherLinks: [] });
+  assert.deepEqual(cardItem({ text: 'Won', href: ' https://a.test/x ', image: 'https://a.test/p.png' }), { text: 'Won', note: '', links: [{ href: 'https://a.test/x', label: 'a.test' }], images: ['https://a.test/p.png'], photoLinks: [{ href: 'https://a.test/x', label: 'a.test' }], otherLinks: [] });
+  assert.deepEqual(cardItem({ text: 'Won | by | me' }), { text: 'Won', note: 'by · me', links: [], images: [], photoLinks: [], otherLinks: [] });
+  assert.deepEqual(cardItem({ text: 'Won', href: 'javascript:alert(1)', image: 'data:x' }), { text: 'Won', note: '', links: [], images: [], photoLinks: [], otherLinks: [] });
+  assert.deepEqual(cardItem(null), { text: '', note: '', links: [], images: [], photoLinks: [], otherLinks: [] });
   // Further links and photos: empty, unsafe and repeated ones are left out.
   const many = cardItem({ text: 'Won', href: 'https://www.a.test/1', links: ['', 'https://a.test/2', 'javascript:x', 'https://b.test'], image: 'https://a.test/p.png', images: ['https://a.test/p.png', 'https://a.test/q.png', null] });
   assert.deepEqual(many.links.map((l) => l.label), ['a.test', 'a.test 2', 'b.test']);
   assert.deepEqual(many.images, ['https://a.test/p.png', 'https://a.test/q.png']);
   assert.deepEqual(cardItem({ text: 'Won', image: '', images: ['https://a.test/q.png'], links: 'x' }).images, ['https://a.test/q.png']);
+});
+
+test('each photo of a card line has its own link; a link without a photo stands alone', () => {
+  const item = cardItem({ text: 'Won', href: 'https://a.test/1', image: 'https://p.test/1.png', links: ['', 'https://a.test/3', 'https://b.test/4'], images: ['https://p.test/2.png', 'https://p.test/3.png'] });
+  assert.deepEqual(item.photoLinks.map((link) => link && link.href), ['https://a.test/1', null, 'https://a.test/3']);
+  assert.deepEqual(item.otherLinks.map((link) => link.href), ['https://b.test/4']);
 });
 
 test('a list hides title and subtitle, a text keeps them and can have more points', () => {
@@ -85,6 +91,8 @@ test('the menu bar has its own choices in light and dark mode', () => {
 test('the chat look takes two values', () => {
   assert.ok(!(validateCosmeticsWrite('cosmetics.botLook', 'modern') || {}).error);
   assert.equal(validateCosmeticsWrite('cosmetics.botLook', 'neon').error, 'invalid-cosmetics');
+  for (const layout of ['timeline', 'folders']) assert.ok(!(validateCosmeticsWrite('cosmetics.workLayout', layout) || {}).error);
+  assert.equal(validateCosmeticsWrite('cosmetics.workLayout', 'grid').error, 'invalid-cosmetics');
 });
 
 test('the About photos: the first one, then the others, with a caption that counts up', () => {
