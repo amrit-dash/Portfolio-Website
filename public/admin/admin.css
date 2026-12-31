@@ -2560,6 +2560,17 @@ body::before {
    gap: 8px;
 }
 
+/* The picture for a whole company: one tile per choice */
+.headpic { display: flex; flex-wrap: wrap; gap: 10px; }
+.headpic__pick { display: grid; justify-items: center; gap: 6px; width: 84px; padding: 8px 4px 7px; border: 1px solid var(--line); border-radius: 9px; background: none; color: var(--fg-dim); cursor: pointer; }
+.headpic__pick:hover { border-color: var(--fg-mute); }
+.headpic__pick[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.headpic__pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.headpic__view { display: grid; place-items: center; width: 46px; height: 46px; padding: 6px; border-radius: 8px; background: #f3f3ec; color: #23261a; }
+.headpic__view[data-many] { grid-template: 1fr 1fr / 1fr 1fr; gap: 4px; }
+.headpic__view img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+.headpic__name { max-width: 100%; overflow: hidden; font-size: 11px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+
 /* A company logo: beside its buttons, on white as on the site */
 .imgcard[data-card="logo"] {
    display: grid;

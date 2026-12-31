@@ -177,7 +177,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Blocklisted paths** (any tool): `bot.providers*`, `bot.behavior*`, `config.llm*`, `config.agent*`.
 
-**Work history:** `window.SHARED_SCHEMA.experienceView(entry, roleId)` decides what an open sub-role shows. `titleFromRole`: the title follows the sub-role; `logoPerRole`: each sub-role has its own `logo`, and the path above the title says `client` instead of `designation`; `roles[].stack` replaces the shared `stack`. The logo animation runs when the section is first seen and on a click on the company name, never on a switch.
+**Work history:** `window.SHARED_SCHEMA.experienceView(entry, roleId)` decides what an open sub-role shows. `titleFromRole`: the title follows the sub-role; `logoPerRole`: each sub-role has its own `logo`, and the path above the title says `client` instead of `designation`, and `headerLogo` (`all`, `own` for `entry.logo`, or a sub-role ID; `headerLogos` decides) is the picture for the whole company on the phone timeline; `roles[].stack` replaces the shared `stack`. The logo animation runs when the section is first seen and on a click on the company name, never on a switch.
 
 **Work timeline (phones):** up to 980 px the companies are a timeline instead of the sidebar (`CareerTimeline` in `app.jsx`, blocks from `careerTimeline` in `shared-schema.js`). A company opens in its place, with back, the next company and a dropdown for its sub-roles (`RolePick`). "Show more" jumps back in time inside the same box (`ERAS`); the last one, the Big Bang, sends `amritos:big-bang`, and `App` flashes once, plays the whole boot and returns to the section.
 

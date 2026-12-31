@@ -2191,7 +2191,7 @@ function NowClock({ isPaused }) {
 }
 
 function TimelineLogo({ entry }) {
-  const logos = entry.logo ? [entry.logo] : (entry.roles || []).map((r) => r && r.logo).filter(Boolean).slice(0, 4);
+  const logos = window.SHARED_SCHEMA.headerLogos(entry);
   return (
     <span className="tl__logo" data-many={logos.length > 1 || undefined} aria-hidden="true">
       {logos.length ? logos.map((src) => <img key={src} src={src} alt="" />) : (entry.short || entry.company || '?').charAt(0)}

@@ -941,6 +941,26 @@
     };
   }
 
+  /* The picture for a company as a whole when each sub-role has its own logo (`headerLogo`):
+     'all' (the logos of the sub-roles together), 'own' (entry.logo) or the ID of a sub-role.
+     Without a choice it is the company's own logo when there is one, else all. */
+  function headerLogoChoice(entry) {
+    const { headerLogo, logo, logoPerRole, roles } = entry || {};
+    if (!logoPerRole) return 'own';
+    if (headerLogo === 'all' || headerLogo === 'own') return headerLogo;
+    if ((Array.isArray(roles) ? roles : []).some((r) => r && r.id && r.id === headerLogo)) return headerLogo;
+    return logo ? 'own' : 'all';
+  }
+
+  /* The addresses of that picture: one, or up to four sub-role logos when the chosen one is missing. */
+  function headerLogos(entry) {
+    const { logo, roles } = entry || {};
+    const list = (Array.isArray(roles) ? roles : []).filter((r) => r && r.logo);
+    const choice = headerLogoChoice(entry);
+    const chosen = choice === 'own' ? logo : (list.find((r) => r.id === choice) || {}).logo;
+    return chosen ? [chosen] : [...new Set(list.map((r) => r.logo))].slice(0, 4);
+  }
+
   /* "Aug 2025" as a count of months, or null. */
   function monthNumber(text) {
     const found = /^([a-z]{3})[a-z]*\.?\s+(\d{4})$/i.exec(String(text || '').trim());
@@ -2267,7 +2287,7 @@ function aboutPhotos(about) {
     orderSubRoles,
     setPresentSubRole,
     experienceView,
-    careerTimeline, webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
+    careerTimeline, headerLogoChoice, headerLogos, webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
     cardItem,
     cardView,
     CARD_SIGNS,

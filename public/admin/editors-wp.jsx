@@ -45,11 +45,38 @@ function SubRoleDates({ date, askPresent, onDate, onPresent }) {
   );
 }
 
+/* Which picture stands for the whole company when every sub-role has its own logo. */
+function HeaderPicture({ e, roles, onPick }) {
+  const { headerLogoChoice } = window.SHARED_SCHEMA;
+  const { Field, AdminIcon } = window.ADMIN_UI;
+  const choice = headerLogoChoice(e);
+  const withLogo = roles.filter((r) => r.id && r.logo);
+  const options = [
+    { id: 'all', name: 'All together', logos: withLogo.map((r) => r.logo).slice(0, 4) },
+    ...withLogo.map((r) => ({ id: r.id, name: r.name || 'Unnamed', logos: [r.logo] })),
+    { id: 'own', name: 'My own', logos: e.logo ? [e.logo] : [] },
+  ];
+  return (
+    <Field label="Header picture" hint="on the phone timeline">
+      <div className="headpic" role="group" aria-label="Header picture">
+        {options.map((o) => (
+          <button key={o.id} type="button" className="headpic__pick" aria-pressed={o.id === choice} onClick={() => onPick(o.id)}>
+            <span className="headpic__view" data-many={o.logos.length > 1 || undefined}>
+              {o.logos.length ? o.logos.map((src) => <img key={src} src={src} alt="" />) : <AdminIcon name={o.id === 'own' ? 'plus' : 'work'} size={16} />}
+            </span>
+            <span className="headpic__name">{o.name}</span>
+          </button>
+        ))}
+      </div>
+    </Field>
+  );
+}
+
 function WorkItemBody({ e, onChange }) {
   const { Field, Input, TextArea, Btn, BulletEditor, TagInput, ToggleRow, AdminIcon, HoldReorderPills } = window.ADMIN_UI;
   const { ImageSlot } = window.ADMIN_CROP;
   const { TARGETS } = window.ADMIN_EDITORS;
-  const { orderSubRoles, presentSubRole, setPresentSubRole, parseSubRoleDate, experienceView } = window.SHARED_SCHEMA;
+  const { orderSubRoles, presentSubRole, setPresentSubRole, parseSubRoleDate, experienceView, headerLogoChoice } = window.SHARED_SCHEMA;
   const [roleKey, setRoleKey] = useStateWP(null);
   const hasRoles = Array.isArray(e.roles) && e.roles.length > 0;
   const set = (key, val) => onChange({ ...e, [key]: val });
@@ -82,7 +109,7 @@ function WorkItemBody({ e, onChange }) {
   const latest = React.useRef(e);
   latest.current = e;
   const logoSlot = (r) => (
-    <ImageSlot key={r ? 'logo-' + (r.id || roleTab) : 'logo'} card="logo" label={r ? `Logo for ${r.name || 'this sub-role'}` : 'Company logo'} canRemove
+    <ImageSlot key={r ? 'logo-' + (r.id || roleTab) : 'logo'} card="logo" label={r ? `Logo for ${r.name || 'this sub-role'}` : (hasRoles && e.logoPerRole ? 'My own header picture' : 'Company logo')} canRemove
       hint="Shown on a white screen. Drop a file or search."
       findName={r ? (r.name && r.name !== NEW_ROLE ? r.name : '') : (e.company || '')}
       target={TARGETS.logo} storageKey={`work/${e.id || 'company'}${r ? '-' + (r.id || roleTab) : ''}-logo`} value={(r ? r.logo : e.logo) || ''}
@@ -133,7 +160,7 @@ function WorkItemBody({ e, onChange }) {
         value={hasRoles}
         onChange={(on) => {
           if (on) onChange({ ...e, roles: [{ id: slug('role 1'), name: 'Role 1', date: formatExpDates(e), bullets: e.bullets || [] }] });
-          else { const { roles, titleFromRole, logoPerRole, ...rest } = e; onChange({ ...rest, stack: e.stack && e.stack.length ? e.stack : (e.roles && e.roles[0] && e.roles[0].stack) || [], bullets: (e.roles && e.roles[0] && e.roles[0].bullets) || e.bullets || [] }); }
+          else { const { roles, titleFromRole, logoPerRole, headerLogo, ...rest } = e; onChange({ ...rest, stack: e.stack && e.stack.length ? e.stack : (e.roles && e.roles[0] && e.roles[0].stack) || [], bullets: (e.roles && e.roles[0] && e.roles[0].bullets) || e.bullets || [] }); }
         }} />
 
       {hasRoles ? (
@@ -141,6 +168,8 @@ function WorkItemBody({ e, onChange }) {
           <div className="togrow-wrap--current-role">
             <ToggleRow title="Logo changes with the sub-role" sub="for clients or separate projects: one logo each, and the path above the title says client instead of designation" value={!!e.logoPerRole} onChange={(v) => set('logoPerRole', v)} />
           </div>
+          {e.logoPerRole && <HeaderPicture e={e} roles={roles} onPick={(id) => set('headerLogo', id)} />}
+          {e.logoPerRole && headerLogoChoice(e) === 'own' && logoSlot(null)}
           <HoldReorderPills
             items={roles}
             getKey={keyOf}
@@ -201,7 +230,7 @@ function WorkEditor({ content, setAt }) {
   };
   const add = () => { const next = [...list, { id: slug('role ' + (list.length + 1)), company: 'New company', role: 'Role', sub: '', startedOn: '', endedOn: '', short: 'New', current: false, desc: '', bullets: [], stack: [] }]; setAt('experience', next); setOpen(next.length - 1); };
 
-  const logoOf = (e) => window.SHARED_SCHEMA.experienceView(e).logo;
+  const logoOf = (e) => window.SHARED_SCHEMA.headerLogos(e)[0] || '';
   return (
     <div className="canvas--narrow">
       <PageHead eyebrow="/WORK.HISTORY" title="Work history">Each company is a tab in the work folder. Expand one to edit titles, dates, bullets, multi-tag tech stacks and optional sub-roles. Drag to reorder.</PageHead>
