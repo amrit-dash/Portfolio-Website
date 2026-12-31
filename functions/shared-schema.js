@@ -941,6 +941,40 @@
     };
   }
 
+  /* "Aug 2025" as a count of months, or null. */
+  function monthNumber(text) {
+    const found = /^([a-z]{3})[a-z]*\.?\s+(\d{4})$/i.exec(String(text || '').trim());
+    const month = found ? 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(found[1].toLowerCase()) / 3 : -1;
+    return Number.isInteger(month) && month >= 0 ? Number(found[2]) * 12 + month : null;
+  }
+
+  /* The companies as blocks of a timeline, the newest at the top: `height` in pixels follows the
+     months, `years` are the turns of the year inside a block (`at`: 0 top, 1 bottom), `start` is
+     the label of its first month. A company without readable dates gets the smallest block. */
+  function careerTimeline(entries, now = new Date()) {
+    const PX_PER_MONTH = 7;
+    const MIN = 92;
+    const MAX = 176;
+    const LABEL = 17; // labels closer than this would touch
+    const present = now.getFullYear() * 12 + now.getMonth();
+    let lastYear = Infinity;
+    return (Array.isArray(entries) ? entries : []).filter((e) => e && e.id).map((entry) => {
+      const from = monthNumber(entry.startedOn);
+      const to = entry.current ? present : monthNumber(entry.endedOn);
+      if (from === null || to === null || to < from) return { entry, from, height: MIN, start: '', years: [] };
+      const months = to - from + 1;
+      const height = Math.min(MAX, Math.max(MIN, months * PX_PER_MONTH));
+      const years = [];
+      for (let year = Math.floor(to / 12); year * 12 > from; year--) {
+        const at = (to + 1 - year * 12) / months;
+        if (year < lastYear && Math.min(at, 1 - at) * height >= LABEL) years.push({ year, at });
+        lastYear = Math.min(lastYear, year);
+      }
+      const [month, year] = String(entry.startedOn).trim().split(/\s+/);
+      return { entry, from, height, years, start: `${month.slice(0, 3)} \u2019${year.slice(-2)}` };
+    });
+  }
+
   /* A link as it was typed. "example.com" would lead to a page of this site, so it gets https://. */
   function webAddress(href) {
     const text = String(href == null ? '' : href).trim();
@@ -2233,7 +2267,7 @@ function aboutPhotos(about) {
     orderSubRoles,
     setPresentSubRole,
     experienceView,
-    webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
+    careerTimeline, webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
     cardItem,
     cardView,
     CARD_SIGNS,

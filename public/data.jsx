@@ -1016,18 +1016,16 @@ function useActiveSection(ids) {
       };
       return true;
     };
-    if (!bind()) {
-      const onReady = () => { bind(); };
-      window.addEventListener('amritos:content-ready', onReady);
-      const mo = new MutationObserver(() => { if (bind()) mo.disconnect(); });
-      mo.observe(document.body, { childList: true, subtree: true });
-      return () => {
-        detach();
-        mo.disconnect();
-        window.removeEventListener('amritos:content-ready', onReady);
-      };
-    }
-    return () => detach();
+    // The page is built anew after every splash, the restart after the Big Bang included.
+    const onReady = () => { bind(); };
+    window.addEventListener('amritos:content-ready', onReady);
+    const mo = new MutationObserver(() => { if (bind()) mo.disconnect(); });
+    if (!bind()) mo.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      detach();
+      mo.disconnect();
+      window.removeEventListener('amritos:content-ready', onReady);
+    };
   }, [ids.join(',')]);
   return active;
 }
