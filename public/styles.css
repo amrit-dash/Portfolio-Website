@@ -1659,8 +1659,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 /* Phones start with a part of a long list. */
 .show-more { display: none; }
 @media (max-width: 540px) {
-  .expertise-grid[data-short] .expertise-card:nth-child(n + 5),
-  .exp-bullets[data-short] li:nth-child(n + 3):not(:nth-child(3):last-child) { display: none; }
+  .expertise-grid[data-short] .expertise-card:nth-child(n + 5) { display: none; }
   .show-more {
     display: flex; align-items: center; justify-content: center; gap: 10px;
     width: 100%; min-height: 44px; margin-top: 12px;
@@ -1668,7 +1667,6 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
     background: none; color: var(--accent);
     font-family: var(--font-mono); font-size: 12.5px;
   }
-  .exp-bullets + .show-more { margin: -8px 0 22px; }
   .show-more__arrow { width: 6px; height: 6px; margin-top: -4px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
   .show-more[aria-expanded="true"] .show-more__arrow { margin-top: 4px; transform: rotate(225deg); }
 }

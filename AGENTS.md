@@ -203,7 +203,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Featured projects and results:** `projects[].featured` puts a project on the top row of larger folders (the star under Projects, up to 6); a filter shows one list. `projects[].result` is one line above the description in the project window. Never make up a number for it.
 
-**Phones:** expertise starts with 4 tiles and a role with 2 points, each with a button for the rest (`ShowMore` in `app.jsx`, the rules in `styles.css`).
+**Phones:** expertise starts with 4 tiles and a button for the rest; a role always shows all its points (`ShowMore` in `app.jsx`, the rules in `styles.css`).
 
 **Link addresses:** `webAddress` in `shared-schema.js` adds a missing `https://` when the site shows a link.
 

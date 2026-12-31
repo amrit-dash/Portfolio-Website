@@ -2487,7 +2487,6 @@ function ExperienceFolder({ layout: ownerLayout }) {
   const EXPERIENCE = useSiteContent().experience || [];
   const [active, setActive] = useState(() => (EXPERIENCE[0] && EXPERIENCE[0].id));
   const [activeRole, setActiveRole] = useState({});
-  const [longKey, setLongKey] = useState('');
   // The TV tunes in when the section is first seen and on a click on the company name. Any
   // other change shows the next logo at once.
   const [tv, setTv] = useState({ state: 'off', run: 0 });
@@ -2545,9 +2544,6 @@ function ExperienceFolder({ layout: ownerLayout }) {
   const view = experienceView(current, activeRole[current.id]);
   const { role } = view;
   const presentRole = presentSubRole(current);
-  // Phones start with 2 points (styles.css). Another company or role starts short again.
-  const viewKey = `${current.id}/${role ? role.id : ''}`;
-  const isLong = longKey === viewKey;
   const following = EXPERIENCE[EXPERIENCE.indexOf(current) + 1];
   return (
     <section id="work" className="section">
@@ -2612,12 +2608,9 @@ function ExperienceFolder({ layout: ownerLayout }) {
               </div>
             }
             {view.bullets.length > 0 &&
-              <ul className="exp-bullets" data-short={isLong ? undefined : true}>
+              <ul className="exp-bullets">
                 {view.bullets.map((b) => <li key={b}>{b}</li>)}
               </ul>
-            }
-            {view.bullets.length > 3 &&
-              <ShowMore isOpen={isLong} more={`Show ${view.bullets.length - 2} more`} onToggle={() => setLongKey(isLong ? '' : viewKey)} />
             }
             {current.clients &&
               <ul className="exp-clients">
