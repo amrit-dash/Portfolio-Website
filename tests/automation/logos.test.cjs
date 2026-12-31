@@ -132,6 +132,15 @@ test('a logo for a sub-role switches on a logo per sub-role and keeps the rest',
   assert.deepEqual(entry.roles, [{ id: 'r1', name: 'Acme', bullets: ['a'], logo: set.logo }, { id: 'r2', name: 'Other', logo: 'https://x.test/o.png' }]);
 });
 
+test('a full logo goes beside the short one, and never on an entry with a logo per sub-role', async () => {
+  const { session, use } = await turn(world());
+  const set = await use('setCompanyLogo', { company: 'acme', kind: 'full', url: 'https://acme.test.com/img/acme-logo.svg' });
+  assert.equal(set.ok, true, JSON.stringify(set));
+  assert.equal(session.content.experience[0].logoFull, set.logo);
+  assert.equal(session.content.experience[0].logo, undefined);
+  assert.equal((await use('setCompanyLogo', { company: 'Freelance', subRole: 'acme', kind: 'full' })).error, 'no-full-logo-here');
+});
+
 test('unknown names and bad images change nothing', async () => {
   const w = world();
   const { session, use } = await turn(w);

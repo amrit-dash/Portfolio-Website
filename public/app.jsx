@@ -1847,13 +1847,13 @@ const initialsOf = (name) => String(name || '').split(/[^\p{L}\p{N}]+/u).filter(
 
 /* The logo on an old TV. `state`: 'off' before the visitor gets here, 'tuning' while the
    set warms up and finds the channel, 'on' after that. `run` restarts the tuning. */
-function CrtLogo({ src, name, channel, state, run, onTuned }) {
+function CrtLogo({ src, name, isWide, channel, state, run, onTuned }) {
   const [broken, setBroken] = useState(null);
   const picture = src && broken !== src
     ? <img src={src} alt="" onError={() => setBroken(src)} />
     : <span className="crt__name">{initialsOf(name)}</span>;
   return (
-    <div className="crt" role="img" aria-label={`${name} logo`}>
+    <div className="crt" data-wide={isWide || undefined} role="img" aria-label={`${name} logo`}>
       <div className="crt__screen" key={run} data-state={state}
         onAnimationEnd={(e) => { if (e.animationName === 'crt-end') onTuned(); }}>
         <div className="crt__picture">{picture}</div>
@@ -2296,6 +2296,51 @@ function NowClock({ isPaused }) {
   );
 }
 
+/* Beside the details, where the menu bar has the time: how long the career has run, like the uptime
+   of a computer. `from` is its first month, counted like careerTimeline does. It counts up once, when it
+   is first seen, next to an hourglass that runs and turns over. */
+function Uptime({ from }) {
+  const now = new Date();
+  const total = Math.max(0, now.getFullYear() * 12 + now.getMonth() - from);
+  const [months, setMonths] = useState(0);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!window.IntersectionObserver || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setMonths(total); return undefined; }
+    let frame = 0;
+    const seen = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      seen.disconnect();
+      const began = performance.now();
+      const step = (time) => {
+        const t = Math.min(1, Math.max(0, time - began) / 1800);
+        setMonths(Math.round(total * (1 - (1 - t) ** 3)));
+        if (t < 1) frame = requestAnimationFrame(step);
+      };
+      frame = requestAnimationFrame(step);
+    }, { threshold: .6 });
+    seen.observe(box.current);
+    return () => { seen.disconnect(); cancelAnimationFrame(frame); };
+  }, [total]);
+  const since = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][from % 12]} ${Math.floor(from / 12)}`;
+  const outline = 'M7 3v5c0 4 4 5 4 8s-4 4-4 8v5M17 3v5c0 4-4 5-4 8s4 4 4 8v5';
+  return (
+    <div className="tl__clock tl__clock--glass" ref={box}>
+      <svg className="tl__glass" viewBox="0 0 24 32" aria-hidden="true">
+        <defs>
+          <clipPath id="tl-sand-top"><path d="M8 3v5c0 3.400 3.600 4.600 4 8 .4-3.400 4-4.600 4-8V3z" /></clipPath>
+          <clipPath id="tl-sand-low"><path d="M8 29v-5c0-3.400 3.600-4.600 4-8 .4 3.400 4 4.600 4 8v5z" /></clipPath>
+        </defs>
+        <g clipPath="url(#tl-sand-top)"><rect className="tl__sand tl__sand--top" x="7" y="6" width="10" height="10" /></g>
+        <g clipPath="url(#tl-sand-low)"><rect className="tl__sand tl__sand--low" x="7" y="19" width="10" height="10" /></g>
+        <path className="tl__stream" d="M12 15v13" />
+        <path className="tl__glass-line" d={outline + 'M5 2.500h14M5 29.500h14'} />
+      </svg>
+      <div className="tl__time"><span role="img" aria-label={`${Math.floor(total / 12)} years and ${total % 12} months of work`}>{Math.floor(months / 12)}<i>y</i> {months % 12}<i>m</i></span></div>
+      <div className="tl__today">uptime since {since}</div>
+    </div>
+  );
+}
+
 function TimelineLogo({ entry }) {
   const logo = window.SHARED_SCHEMA.headerLogo(entry);
   return (
@@ -2327,6 +2372,7 @@ function CareerTimeline({ entries, isSidebar, active, isHidden, onOpen }) {
   const bang = useRef(0);
   const thisYear = new Date().getFullYear();
   const firstYear = rows.reduce((year, r) => (r.from === null ? year : Math.min(year, Math.floor(r.from / 12))), thisYear);
+  const firstMonth = rows.reduce((first, r) => (r.from === null ? first : Math.min(first, r.from)), Infinity);
   const isStill = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const arrive = (era) => {
     if (era.id !== 'bang') return;
@@ -2428,7 +2474,7 @@ function CareerTimeline({ entries, isSidebar, active, isHidden, onOpen }) {
     <div className="tl" data-sidebar={isSidebar || undefined} data-hidden={isHidden || undefined} data-jumping={run !== null || undefined}>
       <div className="tl__scroll" ref={box}><div className="tl__track" ref={track}>
         <div className="tl__row tl__row--now">
-          <NowClock isPaused={isHidden} />
+          {isSidebar && firstMonth < Infinity ? <Uptime from={firstMonth} /> : <NowClock isPaused={isHidden} />}
           <span className="tl__mark tl__mark--now">now</span>
         </div>
         {rows.map(({ entry, size, years }) => {
@@ -2533,7 +2579,7 @@ function ExperienceFolder({ layout: ownerLayout }) {
   const { formatExperienceDateRange, presentSubRole, experienceView } = window.SHARED_SCHEMA;
   // Fetch every logo once the page itself has loaded, so that each is there before it is opened.
   useEffect(() => {
-    const logos = new Set(EXPERIENCE.flatMap((e) => (e ? [e, ...(e.roles || [])] : [])).map((x) => x && x.logo).filter(Boolean));
+    const logos = new Set(EXPERIENCE.flatMap((e) => (e ? [e, ...(e.roles || [])] : [])).flatMap((x) => (x ? [x.logo, x.logoFull] : [])).filter(Boolean));
     const pictures = [];
     const fetchAll = () => logos.forEach((src) => { const img = new Image(); img.src = src; pictures.push(img); });
     if (document.readyState === 'complete') { fetchAll(); return undefined; }
@@ -2544,6 +2590,9 @@ function ExperienceFolder({ layout: ownerLayout }) {
   const view = experienceView(current, activeRole[current.id]);
   const { role } = view;
   const presentRole = presentSubRole(current);
+  // The timeline beside the details has the short logo already, so there the TV is for the full one
+  // or for the logos of sub-roles.
+  const hasTv = isPhone || layout !== 'timeline' || !!view.logoFull || !!(role && current.logoPerRole);
   const following = EXPERIENCE[EXPERIENCE.indexOf(current) + 1];
   return (
     <section id="work" className="section">
@@ -2577,7 +2626,7 @@ function ExperienceFolder({ layout: ownerLayout }) {
                 </button>)}
             </div>}
           {(!isPhone || isOpen) && <div className="exp-detail" key={current.id}>
-            <div className="exp-detail__top">
+            <div className="exp-detail__top" data-bare={!hasTv || undefined}>
               <div className="exp-detail__head">
                 <div className="exp-detail__path">
                   {isPhone && <button type="button" className="exp-back" aria-label="Back to all companies" onClick={() => setIsOpen(false)}><span aria-hidden="true" /></button>}
@@ -2587,9 +2636,11 @@ function ExperienceFolder({ layout: ownerLayout }) {
               </div>
               <div className="exp-detail__meta">
                 {view.date && <span className="exp-detail__date">{view.date}</span>}
-                <button type="button" className="exp-detail__company" onClick={tune} title="Replay the logo">{current.company}</button>
+                {hasTv
+                  ? <button type="button" className="exp-detail__company" onClick={tune} title="Replay the logo">{current.company}</button>
+                  : <span className="exp-detail__company">{current.company}</span>}
               </div>
-              <CrtLogo src={view.logo} name={view.logoName} channel={EXPERIENCE.indexOf(current) + 1} state={tv.state} run={tv.run} onTuned={settle} />
+              {hasTv && <CrtLogo src={view.logoFull || view.logo} isWide={!!view.logoFull} name={view.logoName} channel={EXPERIENCE.indexOf(current) + 1} state={tv.state} run={tv.run} onTuned={settle} />}
             </div>
             {current.desc && <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>}
             {isPhone && view.roles.length > 1 &&

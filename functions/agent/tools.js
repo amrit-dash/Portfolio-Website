@@ -319,6 +319,7 @@ const STRUCTURED_TOOLS = [
     parameters: { type: 'object', properties: {
       company: { type: 'string', description: 'Company name, short label or ID of the work history entry' },
       subRole: { type: 'string', description: 'Name or ID of a sub-role, only for a logo of its own' },
+      kind: { type: 'string', enum: ['short', 'full'], description: 'short (default): the symbol, for the list of companies. full: the logo with the company name, beside the details; not for entries with a logo per sub-role' },
       query: { type: 'string', description: 'What to search for when it is not the company name: a client name or a website' },
       url: { type: 'string', description: 'https address of an image, from findCompanyLogo or from the owner' },
     }, required: ['company'] }, mutates: true },
@@ -820,18 +821,22 @@ async function setCompanyLogo(a, session, deps) {
   const roles = Array.isArray(entry.roles) ? entry.roles : [];
   const roleAt = a.subRole ? roles.findIndex((r) => r && (sameName(r.id, a.subRole) || sameName(r.name, a.subRole))) : -1;
   if (a.subRole && roleAt < 0) return refuse('sub-role-not-found', 'That company has no sub-role with that name.', { subRoles: roles.map((r) => r && r.name) });
+  const isFull = a.kind === 'full';
+  if (isFull && (roleAt >= 0 || (entry.logoPerRole && roles.length))) return refuse('no-full-logo-here', 'An entry with a logo per sub-role has no full logo. Leave out `kind`.');
   const tools = { fetchImpl: deps.fetchImpl, lookup: deps.lookup };
   let { url } = a;
   let others = [];
   if (!url) {
-    const { logos } = await findLogos({ ...tools, query: a.query || (roleAt < 0 ? entry.company : roles[roleAt].name) });
+    const found = await findLogos({ ...tools, query: a.query || (roleAt < 0 ? entry.company : roles[roleAt].name) });
+    // A logo with the name in it is wide; the symbol alone is about square.
+    const logos = isFull ? found.logos.filter((logo) => logo.width >= logo.height * 1.8) : found.logos;
     if (!logos.length) return refuse('no-logo-found', 'No logo found. Try `query` with the website of the company, or ask the owner for an image link or an upload.');
     url = logos[0].url;
     others = logos.slice(1, 5).map((logo) => logo.url);
   }
   const saved = await saveLogo({ ...tools, url, bucket: deps.bucket });
   const set = roleAt < 0
-    ? session.setPath(`experience.${at}.logo`, saved.url)
+    ? session.setPath(`experience.${at}.${isFull ? 'logoFull' : 'logo'}`, saved.url)
     : session.setPath(`experience.${at}`, { ...entry, logoPerRole: true, roles: roles.map((r, i) => (i === roleAt ? { ...r, logo: saved.url } : r)) });
   if (!set.ok) return set;
   return {

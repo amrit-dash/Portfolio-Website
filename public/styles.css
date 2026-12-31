@@ -1851,6 +1851,19 @@ html[data-theme="light"] .tl__today { color: var(--fg-dim); }
 .tl[data-sidebar] .tl__row--now { padding-right: 24px; justify-content: stretch; text-align: left; }
 .tl[data-sidebar] .tl__time { display: flex; align-items: center; }
 .tl[data-sidebar] .tl__time::after { content: ''; flex: 1; margin-left: 14px; border-top: 1px dashed var(--rail); } /* from the clock to its dot */
+.tl__clock--glass { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 14px; align-items: start; }
+.tl__glass { grid-row: span 2; width: 30px; height: 40px; margin-top: 2px; color: var(--accent); animation: tlTurn 12s ease-in-out infinite; }
+.tl__glass-line { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.tl__sand { fill: currentColor; opacity: .75; transform: translateY(5px); }
+.tl__sand--top { animation: tlSandTop 12s linear infinite; }
+.tl__sand--low { animation: tlSandLow 12s linear infinite; }
+.tl__stream { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 1.5 1.5; opacity: .75; animation: tlStream 12s linear infinite; }
+.tl__clock--glass i { margin-left: 1px; color: var(--accent); font-style: normal; font-size: .68em; }
+/* Turned over, the full lower half is the full upper half, so the round starts again unseen. */
+@keyframes tlTurn { 0%, 91% { transform: none; } 98%, 100% { transform: rotate(180deg); } }
+@keyframes tlSandTop { 0% { transform: none; } 88%, 100% { transform: translateY(10px); } }
+@keyframes tlSandLow { 0% { transform: translateY(10px); } 88%, 100% { transform: none; } }
+@keyframes tlStream { 0%, 86% { stroke-dashoffset: 0; opacity: .75; } 87%, 100% { opacity: 0; } }
 .tl[data-sidebar] .tl__mark { right: 25px; width: 28px; text-align: right; }
 .tl[data-sidebar] .tl__mark::before { left: auto; right: -12px; }
 .tl[data-sidebar] .tl__mark--now { font-size: 0; }
@@ -2036,7 +2049,7 @@ html[data-theme="light"] .tl__today { color: var(--fg-dim); }
   transition: color .15s;
 }
 .exp-detail__date + .exp-detail__company::before { content: ''; position: absolute; left: -15px; top: .72em; width: 4px; height: 4px; border-radius: 50%; background: var(--fg-mute); }
-.exp-detail__company:hover { color: var(--accent); }
+button.exp-detail__company:hover { color: var(--accent); }
 /* With room to spare, the dates sit on the title's line, next to the logo. */
 @media (min-width: 981px) {
   .exp-detail__top { grid-template: "path path tv" auto "role date tv" auto "company company tv" 1fr / minmax(0, max-content) minmax(max-content, 1fr) auto; gap: 0 20px; }
@@ -2051,6 +2064,8 @@ html[data-theme="light"] .tl__today { color: var(--fg-dim); }
 }
 /* Little room: the date goes under the title, so that the title keeps its line. */
 @media (min-width: 981px) and (max-width: 1160px) { .exp-detail__top { grid-template: "path tv" auto "role tv" auto "company tv" auto "date tv" 1fr / minmax(0, 1fr) auto; } .exp-detail__date { margin-top: 4px; font-size: 13px; } }
+/* No logo here: the dates go to the right end. */
+@media (min-width: 1161px) { .exp-detail__top[data-bare] .exp-detail__date { justify-self: end; margin-right: -20px; } }
 .exp-detail__desc { margin-bottom: 20px; color: var(--fg-dim); font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
 
 /* Sub-roles: folder tabs on one line. On phones a dropdown takes their place, see below. */
@@ -2145,6 +2160,9 @@ html[data-theme="light"] .tl__today { color: var(--fg-dim); }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 10px 24px -14px rgba(0, 0, 0, .7);
 }
 [data-theme="light"] .crt { --tv: var(--bg-elev); }
+/* The logo with the company name. A phone keeps the width, for the title beside it. */
+@media (min-width: 541px) { .crt[data-wide] { width: 212px; } }
+.crt[data-wide] .crt__picture { padding: 8px 10px; }
 .crt__screen {
   position: relative; isolation: isolate;
   width: 100%; height: 100%;

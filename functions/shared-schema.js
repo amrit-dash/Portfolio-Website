@@ -922,7 +922,8 @@
 
   /* What the site shows for a company while the sub-role `roleId` is open (the first one
      when there is no such ID). `titleFromRole`: the title follows the sub-role.
-     `logoPerRole`: each sub-role has its own logo. A sub-role without its own tech
+     `logoPerRole`: each sub-role has its own logo. `logoFull` is the logo with the company name
+     (`entry.logo` is the short one); an entry with a logo per sub-role has none. A sub-role without its own tech
      stack or date shows the one of the company. */
   function experienceView(entry, roleId) {
     const roles = orderSubRoles(entry);
@@ -937,6 +938,7 @@
       bullets: list(role ? role.bullets : entry.bullets),
       stack: role && list(role.stack).length ? role.stack : list(entry.stack),
       logo: (role && entry.logoPerRole ? role.logo : entry.logo) || '',
+      logoFull: (!(role && entry.logoPerRole) && entry.logoFull) || '',
       logoName: (role && entry.logoPerRole ? role.name : entry.short || entry.company) || '',
     };
   }

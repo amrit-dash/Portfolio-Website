@@ -64,6 +64,14 @@ test('each photo of a card line has its own link; a link without a photo stands 
   assert.deepEqual(item.otherLinks.map((link) => link.href), ['https://b.test/4']);
 });
 
+test('a company can have a full logo beside the short one, but not with a logo per sub-role', () => {
+  const logos = { ...ENTRY, logo: 'short.png', logoFull: 'full.png' };
+  assert.deepEqual([experienceView(logos).logo, experienceView(logos).logoFull], ['short.png', 'full.png']);
+  assert.equal(experienceView({ ...logos, logoPerRole: true }).logoFull, '');
+  assert.equal(experienceView({ ...logos, logoPerRole: true, roles: [] }).logoFull, 'full.png');
+  assert.equal(experienceView(ENTRY).logoFull, '');
+});
+
 test('a title names a photo and its link; without one the link has the name of its site', () => {
   const item = cardItem({ text: 'Make', title: 'Level 1', href: 'https://a.test/1', image: 'https://p.test/1', titles: ['', ' Level 3 ', 'Only a link', 7], links: ['https://a.test/2', '', 'https://a.test/4'], images: ['https://p.test/2', 'https://p.test/3'] });
   assert.deepEqual(item.photoTitles, ['Level 1', '', 'Level 3']);
