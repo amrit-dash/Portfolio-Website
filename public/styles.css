@@ -230,13 +230,28 @@ ul { margin: 0; padding: 0; list-style: none; }
      that keeps the header from going invisible-but-tappable. */
   background-color: var(--titlebar-solid);
   background-image: var(--titlebar);
-  border-bottom: 1px solid var(--line);
   color: var(--titlebar-text);
   font-family: var(--font-mono);
   font-size: 12px;
   z-index: 10000;
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
+}
+/* No line under the bar: it floats on a soft shadow, and what scrolls below it blurs. */
+.menubar::before {
+  content: ''; position: absolute; z-index: -1; inset: 100% 0 auto; height: 22px;
+  pointer-events: none;
+  backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px);
+  background: linear-gradient(color-mix(in srgb, var(--bar-shade) 80%, transparent), transparent);
+  -webkit-mask-image: linear-gradient(#000, transparent); mask-image: linear-gradient(#000, transparent);
+}
+.menubar { --bar-shade: #000; --bar-glow: var(--accent-raw); box-shadow: 0 14px 34px -12px color-mix(in srgb, var(--bar-shade) 70%, transparent); }
+html[data-theme="light"] .menubar { --bar-shade: color-mix(in oklab, var(--accent-raw) 24%, #20250f); }
+html[data-theme="light"] .menubar::before { background: linear-gradient(color-mix(in srgb, var(--bar-shade) 30%, transparent), transparent); }
+html[data-theme="dark"]:not([data-bar-dark="accent"]) .menubar {
+  --titlebar: linear-gradient(180deg, #181a12, #0d0e09);
+  --titlebar-end: #0d0e09;
+  --titlebar-solid: #11130c;
 }
 /* The owner picks the bar for each theme (cosmetics.menuBarLight, menuBarDark). Only the bar changes:
    the windows keep their own title bars. --strip is the menu under the bar on a phone. */
@@ -366,7 +381,7 @@ html[data-theme="light"][data-bar-light="cream"] .menubar {
   transition: transform var(--swell);
 }
 .menubar__wave-fill { fill: var(--titlebar-end); }
-.menubar__wave-edge { fill: none; stroke: var(--line); vector-effect: non-scaling-stroke; }
+.menubar__wave-edge { display: none; }
 .menubar__right > :is(.pill, .menubar__clock) { transition: transform var(--swell), background .15s, border-color .15s, color .15s; }
 .menubar__theme-wrap .icon-btn { transition: transform var(--swell), background .25s, color .25s, border-radius .25s, box-shadow .3s; }
 html[data-cv-hint] .menubar__wave { transform: none; }
@@ -854,11 +869,11 @@ html .boot[data-style="accent"] {
 }
 .hero__role {
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 13px;
   color: var(--fg-dim);
-  margin-bottom: 36px;
-  max-width: 584px; /* its text about as wide as the name above */
-  line-height: 1.7;
+  margin-bottom: 32px;
+  max-width: calc(var(--name-width, 480px) + 20px); /* its text as wide as the name above, see Hero in app.jsx */
+  line-height: 1.75;
   text-wrap: pretty;
   /* See-through: the grid goes on behind the text, softened so that it stays readable */
   background: color-mix(in srgb, var(--bg-card) 26%, transparent);
@@ -888,6 +903,7 @@ html .boot[data-style="accent"] {
 .btn {
   font-family: var(--font-mono);
   font-size: 12px;
+  font-weight: 600; /* the same stroke as .btn__arrow */
   letter-spacing: .12em;
   text-transform: uppercase;
   padding: 12px 22px;
@@ -902,6 +918,9 @@ html .boot[data-style="accent"] {
   white-space: nowrap;
   line-height: 1;
 }
+/* Beside the filled button a dim outline looks shorter than it is. */
+.btn:not(.btn--primary) { border-color: color-mix(in oklab, var(--fg) 42%, var(--bg)); }
+.btn:not(.btn--primary):hover { border-color: var(--accent); }
 .btn:hover {
   border-color: var(--accent);
   color: var(--accent);
@@ -934,7 +953,7 @@ html .boot[data-style="accent"] {
   min-width: 0;
   margin: 0 auto;
   height: 520px;
-  border: 1px solid color-mix(in oklab, var(--accent) 62%, var(--bg)); /* the accent outline of both looks */
+  border: 1px solid var(--line); /* the accent outline is for the terminal look, see Neon frames */
   border-radius: 14px;
   box-shadow: var(--shadow);
   display: flex;
@@ -1045,13 +1064,13 @@ html .boot[data-style="accent"] {
 }
 .user-msg { justify-content: flex-end; }
 .bot-msg__avatar {
-  width: 22px; height: 22px;
+  width: 24px; height: 24px;
   display: grid; place-items: center;
-  border-radius: 6px;
-  background: color-mix(in oklab, var(--accent) 18%, var(--glass-bg-card));
-  color: var(--accent);
+  border-radius: 8px 8px 3px 8px;
+  background: var(--accent);
+  color: var(--accent-fg);
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .bot-msg__bubble {
   border: 1px solid var(--line);
@@ -1232,8 +1251,13 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .console[data-look="terminal"] .console__name { color: var(--fg); }
 .console[data-look="terminal"] .console__avatar { background: var(--term-bg); }
 .term-bot, .robot-icon { filter: drop-shadow(0 0 calc(6px * var(--glow)) color-mix(in oklab, var(--accent) 75%, transparent)); }
-.robot-icon, .prompt-icon { display: block; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.prompt-icon { stroke-width: 2.8; }
+.robot-icon, .bot-face { display: block; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.bot-face__eyes { stroke-width: 2.3; transform-origin: 50% 40%; animation: botBlink 5.2s infinite; }
+.bot-msg:not(:last-child) .bot-face__eyes { animation: none; } /* only the latest one is awake */
+.bot-msg[data-typing] .bot-face__eyes { animation: botLook 1.8s ease-in-out infinite; }
+@keyframes botBlink { 0%, 93%, 100% { transform: none; } 96% { transform: scaleY(.12); } }
+@keyframes botLook { 0%, 100% { transform: translateX(-1.4px); } 50% { transform: translateX(1.4px); } }
+@media (prefers-reduced-motion: reduce) { .bot-msg .bot-face__eyes { animation: none; } }
 .robot-icon circle { fill: currentColor; stroke: none; }
 .robot-icon__eyes { stroke-width: 2.7; }
 .robot[data-color="white"] { color: var(--fg); }
@@ -1457,9 +1481,12 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   padding-top: 12px;
   border-top: 1px dashed var(--line-2);
 }
-.about-stats > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 1px; }
-.about-stats dd { margin: 0; font-family: var(--font-display); font-size: 20px; line-height: 1.2; color: var(--accent); }
-.about-stats dt { font-family: var(--font-mono); font-size: 11px; line-height: 1.4; color: var(--fg-dim); }
+/* Two by two when four do not fit: never three and one. */
+.about-text { container-type: inline-size; }
+@container (max-width: 580px) { .about-stats { grid-template-columns: 1fr 1fr; row-gap: 18px; } }
+.about-stats > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 4px; }
+.about-stats dd { margin: 0; font-family: var(--font-display); font-size: 34px; line-height: 1.1; letter-spacing: -.01em; color: var(--accent); }
+.about-stats dt { font-family: var(--font-mono); font-size: 12px; line-height: 1.4; color: var(--fg-dim); }
 .about-text h2 {
   font-family: var(--font-display);
   font-size: clamp(28px, 3.4vw, 44px);
@@ -2551,7 +2578,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .js-reveal-ready [data-reveal].is-visible {
   opacity: 1;
   transform: none;
-  clip-path: inset(0 0 0 0);
+  clip-path: inset(-140px); /* beyond the edges, for the glow around it */
 }
 .js-reveal-ready [data-reveal][data-reveal-delay="1"] { transition-delay: .08s; }
 .js-reveal-ready [data-reveal][data-reveal-delay="2"] { transition-delay: .16s; }
@@ -2569,7 +2596,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 }
 .js-reveal-ready .window[data-reveal-type="window"].is-visible {
   transform: scale(1);
-  clip-path: inset(0 0 0 0);
+  clip-path: inset(-140px); /* beyond the edges, for the glow around it */
   opacity: 1;
 }
 
@@ -2652,12 +2679,12 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
     height: 28px; margin: 0; gap: 0; padding: 0 6px;
     justify-content: center;
     background: var(--bg-elev);
-    border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
   }
+  .menubar::before { top: calc(100% + 28px); }
   .menubar__items a { position: relative; flex: 1 1 auto; max-width: 132px; color: var(--fg-mute); opacity: 1; display: grid; place-items: center; height: 100%; font-size: 12.5px; line-height: 1; }
   html[data-theme="dark"][data-bar-dark="accent"] .menubar__items { background: var(--strip); }
   /* In light mode a pale strip, so it does not read as part of the bar */
-  [data-theme="light"] .menubar__items { background: var(--strip); border-bottom-color: rgba(40, 48, 16, .28); }
+  [data-theme="light"] .menubar__items { background: var(--strip); }
   [data-theme="light"] .menubar__items a { color: #3f4628; text-shadow: none; }
   [data-theme="light"] .menubar__items a.active { color: #20250f; font-weight: 700; box-shadow: inset 0 -2px 0 #56662a; }
   /* Easier to hit than it is high */
@@ -2742,20 +2769,26 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 ::-webkit-scrollbar { display: none; }
 
 /* ---------- Neon frames: only while the chat is in its terminal view ----------
-   Windows, cards and the menu bar take the accent outline of the chat, and the lines inside
-   them a quieter one. `data-frame="dim"` is a short flicker, see useNeonFrames in app.jsx. */
-html[data-bot-look="terminal"] :is(.window, .exp-folder, .projects-desktop, .info-card, .menubar, .console) {
-  --frame: color-mix(in oklab, var(--accent) 62%, var(--bg));
-  --frame-line: color-mix(in oklab, var(--accent) 36%, var(--bg));
-  border-color: var(--frame);
+   Windows, cards and the chat take a quiet accent outline, and the lines inside them a quieter one.
+   Now and then one line lights up for a moment, with a breath of glow behind it; at rest nothing glows.
+   useNeonFrames in app.jsx moves --lit from 0 to 1 and back. It is not inherited, so that only the frame itself is drawn again. */
+@property --lit { syntax: '<number>'; inherits: false; initial-value: 0; }
+html[data-bot-look="terminal"] :is(.window, .exp-folder, .projects-desktop, .info-card, .console) {
+  --frame-line: color-mix(in oklab, var(--accent) 34%, var(--bg));
+  border-color: color-mix(in oklab, var(--accent) calc(44% + 34% * var(--lit)), var(--bg));
+  box-shadow: var(--shadow), 0 0 calc(26px * var(--glow)) color-mix(in srgb, var(--accent) calc(9% * var(--lit)), transparent);
 }
-html[data-bot-look="terminal"] :is(.window, .exp-folder, .projects-desktop, .info-card, .menubar, .console)[data-frame="dim"] {
-  --frame: color-mix(in oklab, var(--accent) 34%, var(--bg));
-  --frame-line: color-mix(in oklab, var(--accent) 20%, var(--bg));
-}
-html[data-bot-look="terminal"] :is(.window__titlebar, .exp-sidebar, .exp-roles, .info-card__head, .projects-picks, .menubar__items),
+html[data-bot-look="terminal"] :is(.window__titlebar, .exp-sidebar, .exp-roles, .info-card__head, .projects-picks),
 html[data-bot-look="terminal"] .project-modal[data-layout] .project-modal__art { border-color: var(--frame-line); }
-html[data-bot-look="terminal"] .menubar__wave-edge { stroke: var(--frame); }
+/* The menu bar has no outline; when it is its turn, a faint light shows under it. */
+html[data-bot-look="terminal"] .menubar::after {
+  --lit: inherit;
+  content: ''; position: absolute; z-index: -1; inset: 100% 0 auto; height: 18px;
+  pointer-events: none;
+  background: linear-gradient(var(--bar-glow), transparent);
+  opacity: calc(.09 * var(--lit) * var(--glow));
+}
+@media (max-width: 980px) { html[data-bot-look="terminal"] .menubar::after { top: calc(100% + 28px); } }
 
 /* ---------- Custom cursor — mix-blend-mode: difference + accent color
    = accent on dark bg, inverts to contrasting color on accent surfaces ---------- */

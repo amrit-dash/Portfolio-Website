@@ -23,7 +23,7 @@ const _mdInlineImpl = window.mdInline;
 // The arrow of a button or link. Drawn, because the character is tiny in the mono font.
 function BtnArrow() {
   return (
-    <svg className="btn__arrow" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg className="btn__arrow" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M2.5 9.5l7-7M4 2.5h5.5V8" />
     </svg>
   );
@@ -404,9 +404,12 @@ const RobotIcon = ({ size = 28 }) =>
     <path className="robot-icon__eyes" d="M8.3 13v2.6M15.7 13v2.6" />
   </svg>;
 
-/* Beside the bot's messages in the modern view: a prompt mark, so the robot stays the face in the header. */
-const PromptIcon = ({ size = 14 }) =>
-  <svg className="prompt-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l6 6-6 6M13 18h7" /></svg>;
+/* Beside the bot's messages in the modern view: only the robot's face, which blinks. */
+const BotFace = () =>
+  <svg className="bot-face" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+    <path className="bot-face__eyes" d="M4.6 5v2.6M11.4 5v2.6" />
+    <path d="M4.8 11.2c1.9 1.5 4.5 1.5 6.4 0" />
+  </svg>;
 
 /* The wordmark on the splash, in the block letters of old terminals. It is drawn as shapes,
    so that no font can pull it apart. Every character is 1 wide and 2 high. */
@@ -829,8 +832,8 @@ async function callBot(query, suggestion) {
 
 function BotMsg({ children, typing }) {
   return (
-    <div className="bot-msg">
-      <span className="bot-msg__avatar"><PromptIcon size={14} /></span>
+    <div className="bot-msg" data-typing={typing || undefined}>
+      <span className="bot-msg__avatar"><BotFace /></span>
       <div className="bot-msg__bubble">
         {typing ?
           <span className="bot-typing"><span /><span /><span /></span> :
@@ -1253,37 +1256,48 @@ function useBotLook(ownerLook) {
   return [(picked || ownerLook) === 'modern' ? 'modern' : 'terminal', pick];
 }
 
-/* While the chat is in its terminal view, windows and the menu bar have an accent outline
-   (styles.css, "Neon frames"). Now and then the one of a frame in view flickers, very briefly. */
+/* While the chat is in its terminal view, windows, cards and the menu bar have an accent outline
+   (styles.css, "Neon frames"). Now and then one in view lights up for a moment: --lit goes from 0 (at rest) to 1,
+   along a curve that is made up anew each time. */
+const NEON_FRAMES = '.window, .exp-folder, .projects-desktop, .info-card, .menubar, .console';
+function neonCurve() {
+  const between = (from, to) => from + Math.random() * (to - from);
+  const points = [[0, 0]]; // [ms, light]
+  const to = (ms, light) => points.push([points[points.length - 1][0] + ms, light]);
+  for (let left = Math.floor(Math.random() * 3); left > 0; left--) { // a loose contact
+    to(between(30, 80), between(.2, .7));
+    to(between(40, 160), between(0, .15));
+  }
+  const peak = between(.5, 1);
+  to(between(50, 140), peak);
+  to(between(60, 260), peak * between(.75, 1));
+  to(between(220, 520), 0);
+  const duration = points[points.length - 1][0];
+  return { duration, keyframes: points.map(([ms, light]) => ({ '--lit': light.toFixed(3), offset: ms / duration, easing: 'ease-in-out' })) };
+}
 function useNeonFrames(ownerLook) {
   const [look] = useBotLook(ownerLook);
   useEffect(() => {
     document.documentElement.dataset.botLook = look;
     if (look !== 'terminal' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
-    const between = (from, to) => from + Math.random() * (to - from);
     let timer = 0;
-    let frame = null;
-    const wait = () => { timer = setTimeout(flicker, between(2500, 7000)); };
-    const flicker = () => {
-      const inView = Array.from(document.querySelectorAll('.window, .exp-folder, .projects-desktop, .info-card, .menubar, .console')).filter((el) => {
+    let animation = null;
+    let last = null;
+    const wait = () => { timer = setTimeout(light, 1500 + 8500 * Math.random() ** 1.6); }; // mostly soon, sometimes after a long pause
+    const light = () => {
+      const inView = document.hidden ? [] : Array.from(document.querySelectorAll(NEON_FRAMES)).filter((el) => {
         const { top, bottom, height } = el.getBoundingClientRect();
-        return height > 0 && bottom > 0 && top < window.innerHeight;
+        return el !== last && height > 0 && bottom > 0 && top < window.innerHeight;
       });
-      frame = inView[Math.floor(Math.random() * inView.length)];
-      if (!frame || document.hidden) { wait(); return; }
-      let left = 1 + Math.floor(Math.random() * 3);
-      const step = () => {
-        frame.dataset.frame = 'dim';
-        timer = setTimeout(() => {
-          delete frame.dataset.frame;
-          left -= 1;
-          if (left > 0) timer = setTimeout(step, between(60, 220)); else wait();
-        }, between(45, 130));
-      };
-      step();
+      const el = inView[Math.floor(Math.random() * inView.length)];
+      wait();
+      if (!el) return;
+      last = el;
+      const { duration, keyframes } = neonCurve();
+      animation = el.animate(keyframes, { duration });
     };
     wait();
-    return () => { clearTimeout(timer); if (frame) delete frame.dataset.frame; };
+    return () => { clearTimeout(timer); if (animation) animation.cancel(); };
   }, [look]);
 }
 
@@ -1463,9 +1477,23 @@ function BotPanel({ open, anchorRef, botIcon, botIconColor, botLook, onClose, in
 function Hero({ botIcon, botIconColor, botLook }) {
   const h = useSiteContent().hero || {};
   const ctas = Array.isArray(h.ctas) ? h.ctas : [];
+  // The text under the name ends where the name does, before its full stop.
+  const intro = useRef(null);
+  React.useLayoutEffect(() => {
+    const box = intro.current;
+    const fit = () => {
+      const end = box.querySelector('.hero__name em');
+      box.style.setProperty('--name-width', end.offsetLeft + end.offsetWidth + 'px');
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    if (document.fonts) document.fonts.ready.then(fit);
+    return () => watch.disconnect();
+  }, [h.name, h.nameEm]);
   return (
     <section id="intro" className="hero">
-      <div className="hero__intro">
+      <div className="hero__intro" ref={intro}>
         <div className="hero__handle" data-reveal data-reveal-type="left">{h.handle}</div>
         <h1 className="hero__name" data-reveal data-reveal-type="up" data-reveal-delay="1">
           {h.name}&nbsp;<em>{h.nameEm}</em>.
@@ -2111,11 +2139,15 @@ function ExperienceFolder() {
   }, [hasEntries, isOff, active]);
   const current = EXPERIENCE.find((x) => x.id === active) || EXPERIENCE[0];
   const { formatExperienceDateRange, presentSubRole, experienceView } = window.SHARED_SCHEMA;
-  // Fetch the logos behind the sub-roles, so that switching shows them at once.
+  // Fetch every logo once the page itself has loaded, so that each is there before it is opened.
   useEffect(() => {
-    if (!current || !current.logoPerRole) return;
-    (current.roles || []).forEach((r) => { if (r && r.logo) new Image().src = r.logo; });
-  }, [current]);
+    const logos = new Set(EXPERIENCE.flatMap((e) => (e ? [e, ...(e.roles || [])] : [])).map((x) => x && x.logo).filter(Boolean));
+    const pictures = [];
+    const fetchAll = () => logos.forEach((src) => { const img = new Image(); img.src = src; pictures.push(img); });
+    if (document.readyState === 'complete') { fetchAll(); return undefined; }
+    window.addEventListener('load', fetchAll, { once: true });
+    return () => window.removeEventListener('load', fetchAll);
+  }, [EXPERIENCE]);
   if (!hasEntries) return null;
   const view = experienceView(current, activeRole[current.id]);
   const { role } = view;

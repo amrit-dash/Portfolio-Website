@@ -189,7 +189,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Chat look:** `cosmetics.botLook` is `terminal` (default) or `modern`. The button in the chat header switches the view for that visitor only (`amritos.botLook` in `localStorage`).
 
-**Neon frames:** while the chat is in its terminal view, windows, cards and the menu bar have an accent outline that flickers faintly now and then (`useNeonFrames` in `app.jsx`, `data-bot-look` on `<html>`). In the modern view it is gone.
+**Neon frames:** while the chat is in its terminal view, windows, cards and the chat have a quiet accent outline and nothing glows. Now and then one line lights up for under a second, with a very faint glow (the menu bar: only the glow), along a random curve (`useNeonFrames` in `app.jsx` animates `--lit`, `data-bot-look` on `<html>`). In the modern view all of it is gone.
 
 **Menu bar:** `cosmetics.menuBarLight` is `accent` (default), `dark` or `cream`, `cosmetics.menuBarDark` is `dark` (default) or `accent` (Appearance, Menu bar). No vibe changes them; they reach the styles as `data-bar-light` and `data-bar-dark` on `<html>`.
 
