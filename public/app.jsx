@@ -1977,7 +1977,7 @@ function useDialogFocus(box, getOpener) {
 
 /* The photos of one card line. Several are a row that goes by swipe, the arrows or the arrow keys. */
 function PhotoModal({ item, onClose }) {
-  const { images, photoLinks, otherLinks } = item;
+  const { images, photoLinks, photoTitles, otherLinks } = item;
   const box = useRef(null);
   const track = useRef(null);
   const target = useRef(0); // where the row is heading, ahead of `at` while it moves
@@ -2018,7 +2018,8 @@ function PhotoModal({ item, onClose }) {
   const isMany = images.length > 1;
   const own = photoLinks[at]; // the link of the photo in view
   const links = own ? [own, ...otherLinks] : otherLinks;
-  const hasLinks = photoLinks.some(Boolean) || otherLinks.length > 0;
+  const hasBar = isMany || photoLinks.some(Boolean) || photoTitles.some(Boolean) || otherLinks.length > 0;
+  const altOf = (i) => photoTitles[i] || (isMany ? `${name}, photo ${i + 1} of ${images.length}` : name);
   return (
     <div className="project-modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="photo-modal window" data-many={isMany || undefined} role="dialog" aria-modal="true" aria-label={name} tabIndex={-1} ref={box}>
@@ -2029,10 +2030,10 @@ function PhotoModal({ item, onClose }) {
         </div>
         {isMany
           ? <div className="photo-modal__track" ref={track} onScroll={onScroll} tabIndex={-1}>
-              {images.map((src, i) => <div key={src} className="photo-modal__slide" aria-hidden={i !== at}><img src={src} alt={`${name}, photo ${i + 1} of ${images.length}`} /></div>)}
+              {images.map((src, i) => <div key={src} className="photo-modal__slide" aria-hidden={i !== at}><img src={src} alt={altOf(i)} /></div>)}
             </div>
-          : <div className="photo-modal__body"><img src={images[0]} alt={name} /></div>}
-        {(isMany || hasLinks) &&
+          : <div className="photo-modal__body"><img src={images[0]} alt={altOf(0)} /></div>}
+        {hasBar &&
           <div className="photo-modal__bar">
             {isMany &&
               <div className="photo-modal__nav">
@@ -2040,6 +2041,7 @@ function PhotoModal({ item, onClose }) {
                 <span aria-live="polite">{at + 1} / {images.length}</span>
                 <button type="button" className="photo-modal__step" onClick={() => go(1)} aria-label="Next photo"><Icon name="arrow-right" size={16} /></button>
               </div>}
+            <span className="photo-modal__title" aria-live="polite">{photoTitles[at]}</span>
             {links.map(({ href, label }) =>
               <a key={href} className="photo-modal__step photo-modal__step--link" href={href} target="_blank" rel="noreferrer"
                 title={`Open ${label}`} aria-label={`Open ${label}: ${name}`} onClick={() => logEvent('link:click', { label: name, href })}><Icon name="out" size={16} /></a>)}

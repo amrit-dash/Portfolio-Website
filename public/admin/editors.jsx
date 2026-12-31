@@ -556,22 +556,23 @@ function CardItems({ items, name, storageKey, onChange }) {
       if (i !== at) return item;
       const row = { ...rowOf(item) };
       Object.assign(row, change(row));
-      ['href', 'image'].forEach((key) => { if (!row[key]) delete row[key]; });
-      ['links', 'images'].forEach((key) => { if (!row[key] || !row[key].some(Boolean)) delete row[key]; });
+      ['title', 'href', 'image'].forEach((key) => { if (!row[key]) delete row[key]; });
+      ['titles', 'links', 'images'].forEach((key) => { if (!row[key] || !row[key].some(Boolean)) delete row[key]; });
       return Object.keys(row).some((key) => key !== 'text') ? row : row.text;
     });
     onChange(next);
   };
   // A photo and its link belong together: the first pair is `image` and `href`, the further ones
-  // are at the same place in `images` and `links`. Either can be empty.
+  // are at the same place in `images` and `links`. Either can be empty. `title` and `titles` name them.
   const pairsOf = (row) => {
     const links = [row.href, ...(Array.isArray(row.links) ? row.links : [])];
     const photos = [row.image, ...(Array.isArray(row.images) ? row.images : [])];
-    return Array.from({ length: Math.max(links.length, photos.length) }, (_, k) => ({ href: links[k] || '', image: photos[k] || '' }));
+    const titles = [row.title, ...(Array.isArray(row.titles) ? row.titles : [])];
+    return Array.from({ length: Math.max(links.length, photos.length, titles.length) }, (_, k) => ({ title: titles[k] || '', href: links[k] || '', image: photos[k] || '' }));
   };
   const setPairs = (at, change) => set(at, (row) => {
     const [first = {}, ...others] = change(pairsOf(row));
-    return { href: first.href, image: first.image, links: others.map((pair) => pair.href), images: others.map((pair) => pair.image) };
+    return { title: first.title, href: first.href, image: first.image, titles: others.map((pair) => pair.title), links: others.map((pair) => pair.href), images: others.map((pair) => pair.image) };
   });
   const [blanks, setBlanks] = React.useState({}); // empty pairs that were just added; they are not stored
   const isBadLink = (href) => !!href && !/^https?:\/\/\S+\.\S+/i.test(href);
@@ -582,9 +583,9 @@ function CardItems({ items, name, storageKey, onChange }) {
           const row = rowOf(item);
           const pairs = pairsOf(row);
           const isAdding = blanks[i] === pairs.length;
-          const shown = isAdding ? [...pairs, { href: '', image: '' }] : pairs;
+          const shown = isAdding ? [...pairs, { title: '', href: '', image: '' }] : pairs;
           const change = (k, part) => setPairs(i, (all) => {
-            const next = k < all.length ? all : [...all, { href: '', image: '' }];
+            const next = k < all.length ? all : [...all, { title: '', href: '', image: '' }];
             return next.map((pair, n) => (n === k ? { ...pair, ...part } : pair));
           });
           const remove = (k) => (k < pairs.length ? setPairs(i, (all) => all.filter((_, n) => n !== k)) : setBlanks((now) => ({ ...now, [i]: 0 })));
@@ -595,6 +596,8 @@ function CardItems({ items, name, storageKey, onChange }) {
               <input className="inp" value={row.text || ''} placeholder={name} aria-label={name} onChange={(e) => { const text = e.target.value; set(i, () => ({ text })); }} />
               {shown.map((pair, k) => (
                 <div key={k} className="carditem__more">
+                  <input className="inp carditem__title" value={pair.title} placeholder="Title (optional)" aria-label={`Title of photo and link ${k + 1} for ${row.text || name}`}
+                    onChange={(e) => change(k, { title: e.target.value })} />
                   <input className="inp" type="url" value={pair.href} placeholder="Link, https://…" aria-label={`Link ${k + 1} for ${row.text || name}`} aria-invalid={isBadLink(pair.href)}
                     onChange={(e) => change(k, { href: e.target.value.trim() })} />
                   <ImageSlot card="row" label={`Photo ${k + 1}`} canRemove={shown.length === 1} value={pair.image} target={TARGETS.certificate} storageKey={`cards/${storageKey}-${i + 1}`}

@@ -1011,27 +1011,30 @@
   /* One line of an info card: plain text, or `{ text, href, image }` with a link and a
      photo of the certificate or award, and further ones in `links` and `images` (addresses).
      The first link goes with the first photo, the second with the second, and either can be ''.
+     `title` names the first pair and `titles` the further ones; each is optional.
      What follows ` | ` or ` · ` is a small second line. Each of the result's `links` is
-     `{ href, label }`, the label being the site, numbered when a site comes up again. `photoLinks` has the link of
-     each photo, or null; `otherLinks` are the ones without a photo. */
+     `{ href, label }`, the label being its title, or else the site, numbered when a site comes up again. `photoLinks`
+     has the link of each photo, or null, and `photoTitles` its title, or ''; `otherLinks` are the ones without a photo. */
   function cardItem(item) {
     const row = item && typeof item === 'object' ? item : { text: item };
     const address = (value) => (/^https?:\/\//i.test(String(value || '').trim()) ? String(value).trim() : '');
     const [text, ...note] = String(row.text || '').split(/\s+[|·]\s+/);
     const all = (first, more) => [...new Set([first, ...(Array.isArray(more) ? more : [])].map(address).filter(Boolean))];
+    const list = (first, more) => [first, ...(Array.isArray(more) ? more : [])];
+    const hrefs = list(row.href, row.links).map(address);
+    const photos = list(row.image, row.images).map(address);
+    const titles = list(row.title, row.titles).map((title) => (typeof title === 'string' ? title.trim() : ''));
+    const titleOf = (addresses, one) => titles.find((title, i) => title && addresses[i] === one) || '';
     const seen = {};
     const links = all(row.href, row.links).map((href) => {
       const site = href.replace(/^https?:\/\/(www\.)?/i, '').split(/[/?#]/)[0].toLowerCase();
       seen[site] = (seen[site] || 0) + 1;
-      return { href, label: seen[site] > 1 ? `${site} ${seen[site]}` : site };
+      return { href, label: titleOf(hrefs, href) || (seen[site] > 1 ? `${site} ${seen[site]}` : site) };
     });
     const images = all(row.image, row.images);
-    const list = (first, more) => [first, ...(Array.isArray(more) ? more : [])].map(address);
-    const hrefs = list(row.href, row.links);
-    const photos = list(row.image, row.images);
     const linkOf = (href) => links.find((link) => link.href === href) || null;
     const photoLinks = images.map((src) => linkOf(hrefs.find((href, i) => href && photos[i] === src)));
-    return { text: text.trim(), note: note.join(' · ').trim(), links, images, photoLinks, otherLinks: links.filter((link) => !photoLinks.includes(link)) };
+    return { text: text.trim(), note: note.join(' · ').trim(), links, images, photoLinks, photoTitles: images.map((src) => titleOf(photos, src)), otherLinks: links.filter((link) => !photoLinks.includes(link)) };
   }
 
   /* The photos of the About window: `photo` first, then `photos`. Each has a caption of its

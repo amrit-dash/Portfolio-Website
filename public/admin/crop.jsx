@@ -376,8 +376,9 @@ function ImageSlot({ label, value, target, shape, hint, card, previewW = 90, out
     <>
       <input ref={inputRef} type="file" accept="image/*" hidden onChange={(e) => { handleFiles(e.target.files); e.target.value = ''; }} />
       {raw && (
-        <CropModal src={raw.startsWith('data:') ? raw : window.assetUrl(raw)} shapes={shapes} shape={shape} outputType={outputType} title={label}
-          onCancel={() => setRaw(null)} onSave={onCropped} />
+        // On the page itself: inside a row its buttons would take the small size of the row's buttons.
+        ReactDOM.createPortal(<CropModal src={raw.startsWith('data:') ? raw : window.assetUrl(raw)} shapes={shapes} shape={shape} outputType={outputType} title={label}
+          onCancel={() => setRaw(null)} onSave={onCropped} />, document.body)
       )}
     </>
   );

@@ -2723,6 +2723,8 @@ body::before {
    font-size: 12.5px;
 }
 
+.carditem__more > .carditem__title { flex: 1 1 130px; }
+
 .carditem__more > .iconbtn { flex: none; width: 38px; height: 38px; border-radius: 8px; }
 .carditem__more > .iconbtn[data-hidden] { visibility: hidden; } /* the last pair has the plus */
 
@@ -2758,8 +2760,8 @@ body::before {
    .imgrow { flex: 1; }
    .imgrow > img, .imgrow__none { width: 44px; margin-right: auto; }
    .carditem__more > .iconbtn[data-hidden] { display: none; }
-   .carditem__more > .inp { flex-basis: 100%; }
-   .carditem__more + .carditem__more { margin-top: 6px; }
+   .carditem__more > .inp, .carditem__more > .carditem__title { flex-basis: 100%; }
+   .carditem__more + .carditem__more { margin-top: 10px; }
 }
 
 
