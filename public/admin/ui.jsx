@@ -556,7 +556,7 @@ function ListItem({ gripProps, num, thumb, icon, title, sub, open, onToggle, onD
     <>
       <div className={hdClass} onClick={onToggle}>
         <span className="item__grip" {...gripProps} onClick={(e) => e.stopPropagation()} title="Drag to reorder"><AdminIcon name="grip" size={16} /></span>
-        {thumb && <img className="minithumb" src={window.assetUrl(thumb)} alt="" />}
+        {typeof thumb === 'string' ? thumb && <img className="minithumb" src={window.assetUrl(thumb)} alt="" /> : thumb}
         {icon && <span className="miniico">{icon}</span>}
         <div className="item__text">
           <div className="item__title">{title}</div>

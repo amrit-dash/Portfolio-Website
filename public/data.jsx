@@ -1112,8 +1112,10 @@ window.whenPageIdle = new Promise((resolve) => {
   else window.addEventListener('load', idle, { once: true });
 });
 
-/* The picture on the front of a folder, always whole. The parent's CSS gives it its size. */
-window.FolderPicture = function ({ src, className, alt = '' }) {
+/* The picture on the front of a folder, always whole. The parent's CSS gives it its size.
+   `isFilling`: for the small square tiles of the admin. A picture with its own background fills
+   the tile and loses a little at the edges; a logo or a very wide picture stays whole. */
+window.FolderPicture = function ({ src, className, alt = '', isFilling }) {
   const [look, setLook] = React.useState(null);
   const [isPlain, setIsPlain] = React.useState(false); // the host does not allow reading the image
   const [isEarly, setIsEarly] = React.useState(false);
@@ -1124,11 +1126,12 @@ window.FolderPicture = function ({ src, className, alt = '' }) {
     return () => { isGone = true; };
   }, []);
   const inset = look && !look.background ? '8%' : 0;
+  const isCover = isFilling && look && look.background && look.ratio > .5 && look.ratio < 2;
   return (
     <span className={className} style={{ containerType: 'size', background: (look && look.background) || undefined }}>
       <span style={{
         position: 'absolute', inset, margin: 'auto', overflow: 'hidden',
-        ...(look ? { aspectRatio: look.ratio, width: `min(${inset ? 84 : 100}cqw, ${(inset ? 84 : 100) * look.ratio}cqh)`, height: 'auto' } : {}),
+        ...(isCover ? { inset: 'auto', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', aspectRatio: look.ratio, width: `max(100cqw, ${100 * look.ratio}cqh)` } : look ? { aspectRatio: look.ratio, width: `min(${inset ? 84 : 100}cqw, ${(inset ? 84 : 100) * look.ratio}cqh)`, height: 'auto' } : {}),
       }}>
         {src && <img key={src + isPlain} src={src} alt={alt} loading={isEarly ? 'eager' : 'lazy'} decoding="async" fetchpriority="low" crossOrigin={isPlain ? undefined : 'anonymous'}
           style={look ? window.imageBoxStyle(look.box) : { width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}

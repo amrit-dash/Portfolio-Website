@@ -340,7 +340,7 @@ function ProjectsEditor({ firstOpenId, content, setAt }) {
   const update = (i, next) => setAt('projects', list.map((p, j) => j === i ? next : p));
   // Hidden projects stay in the list and in Review's duplicate check; the portfolio leaves them out.
   const toggleHidden = (i) => { const { hidden, ...shown } = list[i]; update(i, hidden ? shown : { ...shown, hidden: true }); };
-  const MAX_FEATURED = 4; // one row
+  const MAX_FEATURED = 6; // one row on a wide screen
   const featuredCount = list.filter((p) => p.featured).length;
   const toggleFeatured = (i) => { const { featured, ...rest } = list[i]; update(i, featured ? rest : { ...rest, featured: true }); };
   const hiddenCount = list.filter((p) => p.hidden).length;
@@ -348,14 +348,14 @@ function ProjectsEditor({ firstOpenId, content, setAt }) {
 
   return (
     <div className="canvas--narrow">
-      <PageHead eyebrow="/PROJECTS.DIR" title="Projects">Each project is a folder on the desktop. Open one to change its images, text, tags and links. The star puts up to 4 on the top row. The eye hides a project from your portfolio without deleting it. Drag to reorder.</PageHead>
+      <PageHead eyebrow="/PROJECTS.DIR" title="Projects">Each project is a folder on the desktop. Open one to change its images, text, tags and links. The star puts up to 6 on the top row. The eye hides a project from your portfolio without deleting it. Drag to reorder.</PageHead>
       <Panel className="panel--projects" title="Project folders" sub={`${list.length} items${featuredCount ? ` · ${featuredCount} featured` : ''}${hiddenCount ? ` · ${hiddenCount} hidden` : ''}`} actions={<div className="panel__actions">
         <button className="btn btn--sm btn--tall btn--primary" type="button" title="Add project" onClick={add}><AdminIcon name="plus" size={13} /><span className="btn__label">Add project</span></button>
       </div>}>
         <Reorderable items={list} getKey={(p, i) => p.id || i} onReorder={(next) => setAt('projects', next)}
           renderItem={(p, i, { gripProps }) => (
             <ListItem layout="card" gripProps={gripProps}
-              thumb={p.image || undefined}
+              thumb={p.image ? <window.FolderPicture className="minithumb minithumb--fill" src={window.assetUrl(p.image)} isFilling /> : undefined}
               icon={!p.image ? <AdminIcon name="projects" size={15} /> : undefined}
               title={p.hidden ? <span className="item__title-inline item__title-inline--hidden">{p.title}<span className="item__hidden">Hidden</span></span> : p.title} sub={[p.cat, p.type].filter(Boolean).join(' · ') || '—'}
               headRight={<>

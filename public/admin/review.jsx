@@ -358,7 +358,7 @@ function ReviewPendingRow({ item, isTicked, isOpen, onTick, onOpen, children }) 
       <div className="item__hd">
         <input type="checkbox" className="review__check" checked={isTicked} onChange={onTick} aria-label={'Select ' + reviewTitle(item)} />
         <button type="button" className="review__open" id={'review-open-' + item.id} aria-expanded={isOpen} onClick={onOpen}>
-          {image ? <img className="minithumb" src={window.assetUrl(image)} alt="" /> : <span className="miniico"><AdminIcon name="projects" size={15} /></span>}
+          {image ? <window.FolderPicture className="minithumb minithumb--fill" src={window.assetUrl(image)} isFilling /> : <span className="miniico"><AdminIcon name="projects" size={15} /></span>}
           <ReviewRowText item={item}>
             <ReviewBadge tone={item.kind === 'update' ? 'warn' : undefined}>{window.REVIEW_LOGIC.badgeOf(item)}</ReviewBadge>
             {!image && <ReviewBadge tone="danger">! Needs images</ReviewBadge>}
@@ -377,7 +377,7 @@ function ReviewDecidedRow({ item, badge, work, problem, action, children }) {
   return (
     <div className="item">
       <div className="item__hd review__decided">
-        {image ? <img className="minithumb" src={window.assetUrl(image)} alt="" /> : <span className="miniico"><AdminIcon name="projects" size={15} /></span>}
+        {image ? <window.FolderPicture className="minithumb minithumb--fill" src={window.assetUrl(image)} isFilling /> : <span className="miniico"><AdminIcon name="projects" size={15} /></span>}
         <ReviewRowText item={item}>{badge}</ReviewRowText>
         <Btn sm icon={action.icon} disabled={!!work} onClick={action.run} title={action.hint}>{action.label}</Btn>
       </div>
