@@ -12,7 +12,7 @@ function linksOf(content) {
   const links = [];
   const add = (route, where, label, href) => { if (typeof href === 'string' && href.trim()) links.push({ route, where, label: String(label || 'Link'), href: href.trim() }); };
   list(c.projects).forEach((p) => { if (p && !p.hidden) list(p.links).forEach((l) => l && add('projects', p.title || p.id, l.label, l.href)); });
-  list(c.cards).forEach((card) => { if (card) list(card.items).forEach((i) => i && add('cards', card.title || card.eyebrow, i.text, i.href)); });
+  list(c.cards).forEach((card) => { if (card) list(card.items).forEach((i) => i && [i.href, ...list(i.links)].forEach((href) => add('cards', card.title || card.eyebrow, i.text, href))); });
   list(c.contact && c.contact.socials).forEach((s) => s && add('contact', 'Contact', s.label || s.icon, s.href));
   list(c.hero && c.hero.ctas).forEach((b) => b && add('hero', 'Hero', b.label, b.href));
   return links.filter(({ href }) => !/^(?:#|mailto:|tel:)/i.test(href));

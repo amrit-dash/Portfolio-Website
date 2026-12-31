@@ -1002,12 +1002,21 @@
   }
 
   /* One line of an info card: plain text, or `{ text, href, image }` with a link and a
-     photo of the certificate or award. What follows ` | ` or ` · ` is a small second line. */
+     photo of the certificate or award, and further ones in `links` and `images` (addresses).
+     What follows ` | ` or ` · ` is a small second line. Each of the result's `links` is
+     `{ href, label }`, the label being the site, numbered when a site comes up again. */
   function cardItem(item) {
     const row = item && typeof item === 'object' ? item : { text: item };
     const address = (value) => (/^https?:\/\//i.test(String(value || '').trim()) ? String(value).trim() : '');
     const [text, ...note] = String(row.text || '').split(/\s+[|·]\s+/);
-    return { text: text.trim(), note: note.join(' · ').trim(), href: address(row.href), image: address(row.image) };
+    const all = (first, more) => [...new Set([first, ...(Array.isArray(more) ? more : [])].map(address).filter(Boolean))];
+    const seen = {};
+    const links = all(row.href, row.links).map((href) => {
+      const site = href.replace(/^https?:\/\/(www\.)?/i, '').split(/[/?#]/)[0].toLowerCase();
+      seen[site] = (seen[site] || 0) + 1;
+      return { href, label: seen[site] > 1 ? `${site} ${seen[site]}` : site };
+    });
+    return { text: text.trim(), note: note.join(' · ').trim(), links, images: all(row.image, row.images) };
   }
 
   /* The photos of the About window: `photo` first, then `photos`. Each has a caption of its

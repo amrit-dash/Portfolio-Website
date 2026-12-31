@@ -367,9 +367,9 @@ function ImageSlot({ label, value, target, shape, hint, card, previewW = 90, out
   const status = busy ? 'Uploading…' : (err ? '⚠ ' + err : (hint || 'Drop an image or browse'));
   const actions = (
     <>
-      <Btn sm icon="upload" onClick={() => inputRef.current.click()} disabled={busy}>{value ? 'Replace' : 'Upload'}</Btn>
-      {value && <Btn sm icon="crop" onClick={() => { setErr(null); setRaw(value); }} disabled={busy}>Edit image</Btn>}
-      {value && canRemove && <Btn sm icon="trash" onClick={() => { setErr(null); onChange(''); }} disabled={busy}>Remove</Btn>}
+      <Btn sm icon="upload" onClick={() => inputRef.current.click()} disabled={busy} title={value ? 'Replace' : 'Upload'}><span className="btn__label">{value ? 'Replace' : 'Upload'}</span></Btn>
+      {value && <Btn sm icon="crop" onClick={() => { setErr(null); setRaw(value); }} disabled={busy} title="Edit image"><span className="btn__label">Edit image</span></Btn>}
+      {value && canRemove && <Btn sm icon="trash" onClick={() => { setErr(null); onChange(''); }} disabled={busy} title="Remove"><span className="btn__label">Remove</span></Btn>}
     </>
   );
   const rest = (

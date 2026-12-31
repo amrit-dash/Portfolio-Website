@@ -181,7 +181,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Work timeline (phones):** up to 980 px the companies are a timeline instead of the sidebar (`CareerTimeline` in `app.jsx`, blocks from `careerTimeline` in `shared-schema.js`). A company opens in its place, with back, the next company and a dropdown for its sub-roles (`RolePick`). "Show more" jumps back in time inside the same box (`ERAS`); the last one, the Big Bang, sends `amritos:big-bang`, and `App` flashes once, plays the whole boot and returns to the section.
 
-**Info cards:** a line in `cards[].items` is text or `{ text, href, image }`, and text after ` | ` or ` · ` becomes a small second line; `cardView` in `shared-schema.js` decides what a card shows (`icon`: neon sign, `more`: further entries, each with its own `icon`). A card with only a list has no title: its first line leads the card beside the sign, the others are rows with the note at the right end. The sign is on the left of a list and on the right of a text (`side`).
+**Info cards:** a line in `cards[].items` is text or `{ text, href, image }`, with further links and photos in `links` and `images` (lists of addresses; `cardItem` joins them, and several photos are a carousel in `PhotoModal`), and text after ` | ` or ` · ` becomes a small second line; `cardView` in `shared-schema.js` decides what a card shows (`icon`: neon sign, `more`: further entries, each with its own `icon`). A card with only a list has no title: its first line leads the card beside the sign, the others are rows with the note at the right end. The sign is on the left of a list and on the right of a text (`side`).
 
 **About photos:** `about.photo` comes first, then the image URLs in `about.photos`; `aboutPhotos` in `shared-schema.js` joins them and counts the number in `photoStamp` up. Two or more run as a carousel without buttons (`PhotoReel` in `app.jsx`): autoplay, swipe, sideways scroll, mouse drag, arrow keys. It pauses under the mouse and out of view, and does not start on its own with reduced motion.
 
@@ -199,7 +199,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Splash:** the first visit gets the whole boot, later ones only the wordmark; after three days away the whole boot plays again (`amritos.boot` in `localStorage` holds the time of the last visit, `isShortBoot` in `shared-schema.js` decides). A click or a key goes one step on. `cosmetics.bootAnim` is `click` (default), `rows`, `drop`, `scan`, `type`, `flicker` or `still`, `cosmetics.bootStyle` is `terminal` (default), `clean`, `grid` or `accent` (Appearance, Splash screen); the admin preview plays a new choice at once, `?adminpreview=1&showboot=1` the whole boot and `&showboot=short` the wordmark.
 
-**Featured projects and results:** `projects[].featured` puts a project on the top row of larger folders (the star under Projects, up to 4); a filter shows one list. `projects[].result` is one line above the description in the project window. Never make up a number for it.
+**Featured projects and results:** `projects[].featured` puts a project on the top row of larger folders (the star under Projects, up to 6); a filter shows one list. `projects[].result` is one line above the description in the project window. Never make up a number for it.
 
 **Phones:** expertise starts with 4 tiles and a role with 2 points, each with a button for the rest (`ShowMore` in `app.jsx`, the rules in `styles.css`).
 

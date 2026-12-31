@@ -1961,32 +1961,71 @@ function useDialogFocus(box, getOpener) {
   }, []);
 }
 
+/* The photos of one card line. Several are a row that goes by swipe, the arrows or the arrow keys. */
 function PhotoModal({ item, onClose }) {
+  const { images, links } = item;
   const box = useRef(null);
+  const track = useRef(null);
+  const target = useRef(0); // where the row is heading, ahead of `at` while it moves
+  const [at, setAt] = useState(0);
   useDialogFocus(box);
+  const go = (way) => {
+    const row = track.current;
+    if (!row) return;
+    target.current = (target.current + way + images.length) % images.length;
+    const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    row.scrollTo({ left: target.current * row.clientWidth, behavior: isStill ? 'auto' : 'smooth' });
+  };
+  const rest = useRef(0);
+  const onScroll = (e) => {
+    const row = e.currentTarget;
+    const now = Math.round(row.scrollLeft / (row.clientWidth || 1));
+    setAt(now);
+    clearTimeout(rest.current);
+    rest.current = setTimeout(() => { target.current = now; }, 140);
+  };
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+      const way = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!way || images.length < 2 || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      go(way);
+    };
     document.addEventListener('keydown', onKey);
     document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
+      clearTimeout(rest.current);
       document.body.style.overflow = '';
     };
   }, []);
   const name = item.text.replace(/<[^>]*>/g, '');
+  const isMany = images.length > 1;
   return (
     <div className="project-modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="photo-modal window" role="dialog" aria-modal="true" aria-label={name} tabIndex={-1} ref={box}>
+      <div className="photo-modal window" data-many={isMany || undefined} role="dialog" aria-modal="true" aria-label={name} tabIndex={-1} ref={box}>
         <div className="window__titlebar">
           <div className="window__lights"><span style={{ cursor: 'pointer' }} onClick={onClose} title="close" /><span /><span /></div>
           <div className="window__title">{name}</div>
           <button className="photo-modal__close" onClick={onClose} aria-label="Close" title="Close"><Icon name="close" size={16} /></button>
         </div>
-        <div className="photo-modal__body"><img src={item.image} alt={name} /></div>
-        {item.href &&
+        {isMany
+          ? <div className="photo-modal__track" ref={track} onScroll={onScroll} tabIndex={-1}>
+              {images.map((src, i) => <div key={src} className="photo-modal__slide" aria-hidden={i !== at}><img src={src} alt={`${name}, photo ${i + 1} of ${images.length}`} /></div>)}
+            </div>
+          : <div className="photo-modal__body"><img src={images[0]} alt={name} /></div>}
+        {(isMany || links.length > 0) &&
           <div className="photo-modal__bar">
-            <a className="btn btn--primary" href={item.href} target="_blank" rel="noreferrer"
-              onClick={() => logEvent('link:click', { label: name, href: item.href })}>View original <BtnArrow /></a>
+            {isMany &&
+              <div className="photo-modal__nav">
+                <button type="button" className="photo-modal__step" onClick={() => go(-1)} aria-label="Previous photo"><Icon name="arrow-left" size={16} /></button>
+                <span aria-live="polite">{at + 1} / {images.length}</span>
+                <button type="button" className="photo-modal__step" onClick={() => go(1)} aria-label="Next photo"><Icon name="arrow-right" size={16} /></button>
+              </div>}
+            {links.map(({ href, label }) =>
+              <a key={href} className={links.length > 1 ? 'btn' : 'btn btn--primary'} href={href} target="_blank" rel="noreferrer"
+                onClick={() => logEvent('link:click', { label: name, href })}>{links.length > 1 ? label : 'View original'} <BtnArrow /></a>)}
           </div>
         }
       </div>
@@ -2002,14 +2041,21 @@ function CardItem({ item, onPhoto, isLead }) {
   const line = (value) => rt(value.replace(/(\d)[-–](\d)/g, '$1\u2060-\u2060$2'));
   const Text = isLead ? 'h3' : 'span';
   const text = <Text dangerouslySetInnerHTML={line(item.text)} />;
+  const { images, links } = item;
+  const seePhotos = images.length > 1 ? `See the ${images.length} photos` : 'See the photo';
   return (
     <>
       <span className="info-item__main">
-        {item.image ? <button type="button" className="info-item__open" onClick={onPhoto} title="See the photo">{text}</button> : text}
-        {item.image && <button type="button" className="info-item__go" onClick={onPhoto} aria-label={`See the photo: ${name}`} title="See the photo"><Icon name="image" size={13} /></button>}
-        {item.href &&
-          <a className="info-item__go" href={item.href} target="_blank" rel="noreferrer" aria-label={`Open the link: ${name}`} title="Open the link"
-            onClick={() => logEvent('link:click', { label: name, href: item.href })}><Icon name="out" size={13} /></a>}
+        {images.length ? <button type="button" className="info-item__open" onClick={onPhoto} title={seePhotos}>{text}</button> : text}
+        {(images.length > 0 || links.length > 0) && <span className="info-item__links">
+        {images.length > 0 && <button type="button" className="info-item__go" data-count={images.length > 1 || undefined} onClick={onPhoto} aria-label={`${seePhotos}: ${name}`} title={seePhotos}><Icon name="image" size={13} />{images.length > 1 && images.length}</button>}
+        {links.map(({ href, label }) => {
+          const open = links.length > 1 ? `Open ${label}` : 'Open the link';
+          return (
+            <a key={href} className="info-item__go" href={href} target="_blank" rel="noreferrer" aria-label={`${open}: ${name}`} title={open}
+              onClick={() => logEvent('link:click', { label: name, href })}><Icon name="out" size={13} /></a>);
+        })}
+        </span>}
       </span>
       {item.note && <small className={isLead ? 'info-card__sub' : 'info-item__note'} dangerouslySetInnerHTML={line(item.note)} />}
     </>
@@ -2794,7 +2840,7 @@ function ProjectsDesktop() {
           <div className="projects-empty">{chosen.length ? 'No projects with this expertise yet.' : 'No projects to show yet.'}</div> :
           <>
             {picks.length > 0 &&
-              <div className="projects-picks" role="group" aria-label="Featured projects">
+              <div className="projects-picks" data-many={picks.length > 4 || undefined} style={{ '--picks': Math.min(6, Math.max(4, picks.length)) }} role="group" aria-label="Featured projects">
                 <div className="projects-picks__label" aria-hidden="true">★ featured</div>
                 {picks.map(folder)}
               </div>

@@ -550,32 +550,68 @@ function CardItems({ items, name, storageKey, onChange }) {
   // A photo upload takes a while; the list may have changed by then.
   const latest = React.useRef(list);
   latest.current = list;
-  const set = (at, part) => {
+  const set = (at, change) => {
     const now = latest.current;
     const next = now.map((item, i) => {
       if (i !== at) return item;
-      const row = { ...rowOf(item), ...part };
+      const row = { ...rowOf(item) };
+      Object.assign(row, change(row));
       ['href', 'image'].forEach((key) => { if (!row[key]) delete row[key]; });
-      return row.href || row.image ? row : row.text;
+      ['links', 'images'].forEach((key) => { if (!row[key] || !row[key].length) delete row[key]; });
+      return Object.keys(row).some((key) => key !== 'text') ? row : row.text;
     });
     onChange(next);
   };
+  // The first link is in `href` and the first photo in `image`; further ones are in `links` and `images`.
+  const allOf = (row, first, more) => [row[first] || '', ...(Array.isArray(row[more]) ? row[more] : [])];
+  const setAll = (at, first, more, change) => set(at, (row) => {
+    const [head = '', ...others] = change(allOf(row, first, more));
+    return { [first]: head, [more]: others };
+  });
+  const isBadLink = (href) => !!href && !/^https?:\/\/\S+\.\S+/i.test(href);
   return (
     <div>
       <Reorderable items={list} getKey={(_, i) => i} onReorder={onChange}
         renderItem={(item, i, { gripProps }) => {
           const row = rowOf(item);
-          const isBad = !!row.href && !/^https?:\/\/\S+\.\S+/i.test(row.href);
+          const links = allOf(row, 'href', 'links');
+          const photos = allOf(row, 'image', 'images');
+          const setLinks = (change) => setAll(i, 'href', 'links', change);
+          const setPhotos = (change) => setAll(i, 'image', 'images', change);
+          const linkInput = (k) => (
+            <input className="inp" type="url" value={links[k]} placeholder="Link, https://…" aria-label={`Link ${k + 1} for ${row.text || name}`} aria-invalid={isBadLink(links[k])}
+              onChange={(e) => { const value = e.target.value.trim(); setLinks((all) => all.map((old, n) => (n === k ? value : old))); }} />
+          );
+          const photoSlot = (k) => (
+            <ImageSlot card="row" label={`Photo ${k + 1}`} canRemove={k === 0} value={photos[k]} target={TARGETS.certificate} storageKey={`cards/${storageKey}-${i + 1}`}
+              onChange={(url) => setPhotos((all) => (url ? all.map((old, n) => (n === k ? url : old)) : all.filter((_, n) => n !== k)))} />
+          );
+          const extra = (what, k, field, change) => (
+            <div key={what + k} className="carditem__more carditem__more--extra">
+              {field}
+              <button type="button" className="iconbtn iconbtn--danger" onClick={() => change((all) => all.filter((_, n) => n !== k))} title={`Remove this ${what}`} aria-label={`Remove ${what} ${k + 1}`}><AdminIcon name="x" size={13} /></button>
+            </div>
+          );
+          const mayAddPhoto = photos.every(Boolean);
+          const mayAddLink = links.every(Boolean);
           return (
             <ReorderPanel gripProps={gripProps} className="reorder-panel--carditem" actions={
               <button type="button" className="reorder-panel__del iconbtn iconbtn--danger" onClick={() => onChange(list.filter((_, k) => k !== i))} title="Remove" aria-label="Remove"><AdminIcon name="x" size={13} /></button>
             }>
-              <input className="inp" value={row.text || ''} placeholder={name} aria-label={name} onChange={(e) => set(i, { text: e.target.value })} />
+              <input className="inp" value={row.text || ''} placeholder={name} aria-label={name} onChange={(e) => { const text = e.target.value; set(i, () => ({ text })); }} />
               <div className="carditem__more">
-                <input className="inp" type="url" value={row.href || ''} placeholder="Link, https://…" aria-label={`Link for ${row.text || name}`} aria-invalid={isBad} onChange={(e) => set(i, { href: e.target.value.trim() })} />
-                <ImageSlot card="row" label="Photo" canRemove value={row.image} target={TARGETS.certificate} storageKey={`cards/${storageKey}-${i + 1}`} onChange={(url) => set(i, { image: url })} />
+                {linkInput(0)}
+                {photoSlot(0)}
               </div>
-              {isBad && <span className="helptext" data-tone="error">The link must start with https://. It stays hidden until then.</span>}
+              {links.slice(1).map((_, k) => extra('link', k + 1, linkInput(k + 1), setLinks))}
+              {photos.slice(1).map((_, k) => extra('photo', k + 1, photoSlot(k + 1), setPhotos))}
+              {(mayAddPhoto || mayAddLink) && (
+                <div className="carditem__add">
+                  {mayAddLink && <Btn sm icon="plus" kind="ghost" onClick={() => setLinks((all) => [...all, ''])}>Another link</Btn>}
+                  {mayAddPhoto && <Btn sm icon="plus" kind="ghost" onClick={() => setPhotos((all) => [...all, ''])}>Another photo</Btn>}
+                </div>
+              )}
+              {links.some(isBadLink) && <span className="helptext" data-tone="error">The link must start with https://. It stays hidden until then.</span>}
             </ReorderPanel>
           );
         }} />
@@ -619,7 +655,7 @@ function CardsEditor({ content, setAt }) {
                 <Field label="Neon sign" hint="left of the first line, flickers now and then">
                   <Select value={cardView(c).sign || 'none'} options={CARD_SIGN_OPTIONS} onChange={(v) => update(i, 'icon', v)} />
                 </Field>
-                <Field label="Lines" hint="the first line is the title of the card · text after a | goes on the right · link: button beside the line · photo: opens in a window">
+                <Field label="Lines" hint="the first line is the title of the card · text after a | goes on the right · links: buttons beside the line · photos: open in a window, several as a carousel">
                   <CardItems items={items} name={c.id === 'achievements' ? 'Achievement' : c.id === 'certifications' ? 'Certification' : 'Line'} storageKey={c.id || 'card'} onChange={(v) => update(i, 'items', v)} />
                 </Field>
               </>

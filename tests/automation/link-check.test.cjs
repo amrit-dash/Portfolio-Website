@@ -10,7 +10,7 @@ const content = {
     { title: 'Two', links: [{ label: 'Bare', href: 'two.test.com' }, { label: 'Again', href: 'https://good.test.com/' }] },
     { title: 'Hidden', hidden: true, links: [{ label: 'Gone', href: 'https://gone.test.com/' }] },
   ],
-  cards: [{ title: 'Awards', items: ['plain text', { text: 'Prize', href: 'https://gone.test.com/' }] }],
+  cards: [{ title: 'Awards', items: ['plain text', { text: 'Prize', href: 'https://good.test.com/', links: ['https://gone.test.com/'] }] }],
   contact: { socials: [{ label: 'LinkedIn', href: 'https://social.test.com/' }] },
   hero: { ctas: [{ label: 'Projects', href: '#projects' }, { label: 'Mail', href: 'mailto:a@b.c' }] },
 };
