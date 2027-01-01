@@ -3026,17 +3026,17 @@ button.exp-detail__company:hover { color: var(--accent); }
   #expertise .window__body { padding: 12px; }
   #expertise .window__meta { margin-right: 8px; }
   .projects-tools__count { font-size: 10.5px; letter-spacing: .03em; }
-  .expertise-card { grid-template: auto auto 1fr / 44px minmax(0, 1fr); padding: 12px; column-gap: 8px; }
-  .expertise-card__icon { grid-row: 1; width: 44px; height: 44px; border-radius: 8px; }
-  .expertise-card__icon :is(svg, .skillicon) { width: 24px !important; height: 24px !important; }
-  .expertise-card__num { align-self: center; }
-  .expertise-card__title { grid-column: 1 / -1; margin: 10px 0 0; font-size: 14.5px; line-height: 1.25; }
+  .expertise-card { --tile: 36px; grid-template: auto 1fr / minmax(0, 1fr) var(--tile); gap: 6px; padding: 10px 11px 11px; }
+  .expertise-card__icon { grid-area: 2 / 2; align-self: center; width: var(--tile); height: var(--tile); border-radius: 8px; }
+  .expertise-card__icon :is(svg, .skillicon) { width: 22px !important; height: 22px !important; }
+  .expertise-card__num { grid-area: 1 / 1 / 2 / -1; }
+  .expertise-card__title { grid-area: 2 / 1; align-self: center; margin: 0; font-size: 13px; letter-spacing: -.01em; overflow-wrap: break-word; hyphens: auto; line-height: 1.25; }
   /* Only the icons, each with its number below */
   .expertise-grid[data-view="icons"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   [data-view="icons"] .expertise-card { grid-template: auto auto / 1fr; justify-items: center; gap: 7px; padding: 12px 2px 9px; }
-  [data-view="icons"] .expertise-card__icon { grid-row: auto; width: 34px; height: 34px; border: 0; background: none !important; box-shadow: none !important; }
+  [data-view="icons"] .expertise-card__icon { grid-area: auto; width: 34px; height: 34px; border: 0; background: none !important; box-shadow: none !important; }
   [data-view="icons"] .expertise-card__icon :is(svg, .skillicon) { width: 30px !important; height: 30px !important; }
-  [data-view="icons"] .expertise-card__num { font-size: 9.5px; letter-spacing: .06em; }
+  [data-view="icons"] .expertise-card__num { grid-area: auto; font-size: 9.5px; letter-spacing: .06em; }
   /* One card at a time: the icon with the number below it, title and tools beside them */
   #expertise .window__body:has(.expertise-reel) { padding: 14px 4px 12px; }
   .expertise-reel { display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; }
@@ -3046,8 +3046,8 @@ button.exp-detail__company:hover { color: var(--accent); }
   .expertise-reel .expertise-card__part + .expertise-card__part { padding-top: 12px; } /* room for the number above */
   .expertise-reel .expertise-card__icon { width: 56px; height: 56px; border-radius: 10px; }
   .expertise-reel .expertise-card__icon :is(svg, .skillicon) { width: 32px !important; height: 32px !important; }
-  .expertise-reel .expertise-card__num { position: absolute; top: 10px; right: 12px; letter-spacing: .06em; }
-  .expertise-reel .expertise-card__title { margin: 0 0 4px; font-size: 17px; overflow-wrap: anywhere; }
+  .expertise-reel .expertise-card__num { grid-area: auto; position: absolute; top: 10px; right: 12px; letter-spacing: .06em; }
+  .expertise-reel .expertise-card__title { margin: 0 0 4px; font-size: 17px; letter-spacing: normal; overflow-wrap: anywhere; hyphens: none; }
   .expertise-reel .expertise-card__sub { display: block; font-size: 12px; }
   .expertise-reel__go { display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--fg-dim); }
   .expertise-reel__go span { width: 9px; height: 9px; margin-left: 4px; border: solid; border-width: 0 0 2px 2px; transform: rotate(45deg); }
@@ -3098,7 +3098,8 @@ button.exp-detail__company:hover { color: var(--accent); }
   .section .window__meta { flex: none; white-space: nowrap; }
   .window__meta .meta-hint { display: none; }
 }
-@media (max-width: 350px) { .expertise-reel .expertise-card { gap: 10px; padding-inline: 10px; } .expertise-reel .expertise-card__title { font-size: 15px; } }
+@media (max-width: 375px) { .expertise-card { --tile: 32px; padding-inline: 10px; } .expertise-grid .expertise-card__title { font-size: 12px; } }
+@media (max-width: 350px) { .expertise-card { --tile: 28px; } .expertise-grid .expertise-card__title { font-size: 10.8px; letter-spacing: -.02em; } .expertise-reel .expertise-card { gap: 10px; padding-inline: 10px; } .expertise-reel .expertise-card__title { font-size: 15px; } }
 
 /* ---------- Selection ---------- */
 ::selection { background: var(--selection-bg); color: var(--selection-fg); }

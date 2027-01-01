@@ -982,37 +982,59 @@
   }
 
   /* The companies as blocks of a timeline, the newest first: `size` in pixels follows the months,
-     `years` are the turns of the year inside a block (`at`: 0 its newest end, 1 its oldest). The
-     oldest block also names the year it starts in. A company without readable dates gets the
-     smallest block. */
+     `years` are the turns of the year inside a block (`at`: 0 its newest end, 1 its oldest; `up`:
+     pixels above that). The oldest block also names the year it starts in. A company without readable
+     dates gets the smallest block. The line of the present job runs on to "now", which is above its
+     block: a new year starts just below "now" and moves down a little every day. Where two years
+     would touch, one is left out, never the newest or the first. */
   function careerTimeline(entries, now = new Date()) {
     const PX_PER_MONTH = 7;
     const MIN = 92;
     const MAX = 176;
     const LABEL = 24; // years closer than this would touch
+    const HEAD = 61;  // from "now" to the first block (.tl__row--now in styles.css)
+    const NEW_YEAR = 28; // from "now" to a year that has just begun
     const present = now.getFullYear() * 12 + now.getMonth();
+    const today = present + (now.getDate() - 1) / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     let lastYear = Infinity;
-    const rows = (Array.isArray(entries) ? entries : []).filter((e) => e && e.id).map((entry) => {
+    let top = 0;
+    const marks = [];
+    const rows = (Array.isArray(entries) ? entries : []).filter((e) => e && e.id).map((entry, i) => {
       const from = monthNumber(entry.startedOn);
       const to = entry.current ? present : monthNumber(entry.endedOn);
-      if (from === null || to === null || to < from) return { entry, from, months: 0, size: MIN, years: [] };
+      if (from === null || to === null || to < from) { top += MIN; return { entry, from, months: 0, size: MIN, years: [] }; }
       const months = to - from + 1;
-      const size = Math.min(MAX, Math.max(MIN, months * PX_PER_MONTH));
-      const every = Math.ceil(LABEL / (12 / months * size));
+      const isOngoing = i === 0 && !!entry.current;
+      const size = Math.min(MAX, Math.max(MIN, (isOngoing ? today - from : months) * PX_PER_MONTH));
       const years = [];
       for (let year = Math.floor(to / 12); year * 12 > from; year--) {
-        if (year < lastYear && year % every === 0) years.push({ year, at: (to + 1 - year * 12) / months });
+        if (year < lastYear) {
+          const at = isOngoing ? (today - year * 12) / (today - from) : (to + 1 - year * 12) / months;
+          years.push({ year, at, up: isOngoing ? (1 - at) * (HEAD - NEW_YEAR) : 0 });
+        }
         lastYear = Math.min(lastYear, year);
       }
+      marks.push(...years.map((mark) => ({ mark, y: top + mark.at * size - mark.up })));
+      top += size;
       return { entry, from, months, size, years };
     });
     const oldest = rows[rows.length - 1];
     if (oldest && oldest.months) {
       const year = Math.floor(oldest.from / 12);
-      const near = oldest.years[oldest.years.length - 1];
-      if (year < lastYear && (!near || (1 - near.at) * oldest.size >= LABEL)) oldest.years.push({ year, at: 1 });
+      if (year < lastYear) {
+        const mark = { year, at: 1, up: 0 };
+        oldest.years.push(mark);
+        marks.push({ mark, y: top });
+      }
     }
-    return rows;
+    const kept = [];
+    marks.forEach((next, i) => {
+      const isNear = () => kept.length && next.y - kept[kept.length - 1].y < LABEL;
+      if (i === marks.length - 1) while (kept.length > 1 && isNear()) kept.pop();
+      if (!isNear()) kept.push(next);
+    });
+    const shown = new Set(kept.map(({ mark }) => mark));
+    return rows.map((row) => ({ ...row, years: row.years.filter((mark) => shown.has(mark)) }));
   }
 
   /* How many of `total` grains leave the hourglass in one second of the hour (0 to 3599): whole numbers

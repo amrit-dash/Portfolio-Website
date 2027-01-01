@@ -2681,7 +2681,7 @@ function CareerTimeline({ entries, isSidebar, active, view, isHidden, onOpen }) 
                     : <span className="tl__role">{experienceView(entry).title}</span>}
                 </span>
               </button>
-              {years.map(({ year, at }) => <span key={year} className="tl__mark" style={{ '--at': `${at * 100}%` }}>{year}</span>)}
+              {years.map(({ year, at, up }) => <span key={year} className="tl__mark" style={{ '--at': `calc(${at * 100}% - ${up}px)` }}>{year}</span>)}
             </div>
           );
         })}
