@@ -60,7 +60,7 @@ flowchart TB
 - `data.jsx` — seed content + Firestore/localStorage hydration layer
 - `tweaks-panel.jsx` — shared host-editable Tweaks shell (dormant in production)
 - `app.jsx` — portfolio React app
-- `admin/` — admin modules (`store.jsx`, editors, `agent.jsx`, `agent-settings.jsx`, `refiner.jsx`, `bot.jsx`, `logs.jsx`, `agent-logic.js`, `review.jsx` + `review-logic.js`, `workflows.jsx` + `workflows-logic.js`, `draft-merge.js`) + `admin.css`
+- `admin/` — admin modules (`store.jsx`, editors, `agent.jsx`, `agent-settings.jsx`, `refiner.jsx`, `bot.jsx`, `logs.jsx`, `agent-logic.js`, `review.jsx` + `review-logic.js`, `workflows.jsx` + `workflows-logic.js`, `draft-merge.js`, `edit-history.js`) + `admin.css`
 - `assets/` — images, icons, gallery shots, CVs (only referenced files live here)
 
 **Backend (`functions/`)**
@@ -369,5 +369,6 @@ npm run smoke                   # build + headless load of dist/site; this page 
 - JSX in `public/` transpiles in-browser at dev time; production uses esbuild output in `dist/`.
 - Admin live-preview uses cross-origin `?adminpreview=` on the portfolio site (`amritdash.web.app`); draft/published must stay in sync via Firestore, not shared `localStorage`.
 - `shared-schema.js` and `admin/draft-merge.js` are copied into `functions/` on build and on functions predeploy. Edit the files in `public/` only, then run the build and commit the copies.
-- **Undo** never writes an old draft back. The admin names the turn (`turnId`); `revert-path` also names the path. A value changed again since stays, and the answer says so; a list with entries that cannot be recognised (no ID, label or question) goes back only as a whole, when it is still as the turn left it. An undo that changes nothing because of later edits is refused and keeps the snapshot; when the change is gone already, the turn counts as undone. The page offers Undo on every turn with changes. A project in the current draft keeps its ID.
+- **Undo and redo while editing** (`admin/edit-history.js`, used in `useContent`): each `setAt`, discard or restored draft is a step, up to 100, gone when the page closes or reloads. Cmd+Z and Shift+Cmd+Z (Ctrl+Z and Ctrl+Y) or the buttons in the top bar; the page of the change opens. Typing is one step until a pause, what one click sets is one step. Edits from elsewhere since then stay. Not in it: API keys, agent turns and review decisions (each has its own undo), publishing, and text fields that are not part of the draft (they keep the undo of the browser).
+- **Undo of an agent turn** never writes an old draft back. The admin names the turn (`turnId`); `revert-path` also names the path. A value changed again since stays, and the answer says so; a list with entries that cannot be recognised (no ID, label or question) goes back only as a whole, when it is still as the turn left it. An undo that changes nothing because of later edits is refused and keeps the snapshot; when the change is gone already, the turn counts as undone. The page offers Undo on every turn with changes. A project in the current draft keeps its ID.
 - See `docs/handover/2026-06-02-admin-agentic-ai-handover.md` for implementation history; `PLAN.md` for the broader production migration roadmap.

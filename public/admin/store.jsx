@@ -1550,6 +1550,19 @@ function useContent() {
   // The only place that sets the content. contentRef must hold an edit at once: a save can
   // start before React renders it.
   const applyContent = React.useCallback((next) => { contentRef.current = next; setContent(next); }, []);
+  // Undo and redo: each change the owner makes here is a step. What an agent turn, a review
+  // decision or another device changes is none: those have their own way back.
+  const historyRef = React.useRef(null);
+  if (!historyRef.current) historyRef.current = window.EDIT_HISTORY.createHistory();
+  const isSameEventRef = React.useRef(false);
+  const [nextSteps, setNextSteps] = React.useState({ undo: null, redo: null });
+  const recordEdit = React.useCallback((before, after, isAlone = false) => {
+    const place = typeof window.location === 'object' ? String(window.location.hash || '').slice(1) : '';
+    historyRef.current.record(before, after, { place, isAlone, isSameEvent: isSameEventRef.current });
+    setNextSteps(historyRef.current.next());
+    isSameEventRef.current = true; // one click can set several values
+    Promise.resolve().then(() => { isSameEventRef.current = false; });
+  }, []);
   const noteSaved = React.useCallback((saved, updatedAtMs) => {
     savedRef.current = { content: saved, json: contentStateJson(saved) };
     if (updatedAtMs > 0) serverDraftUpdatedAtMsRef.current = updatedAtMs;
@@ -1978,16 +1991,29 @@ function useContent() {
       return base;
     };
     const next = copyIn(contentRef.current, 0);
+    recordEdit(contentRef.current, next);
     Store.saveDraft(next);
     applyContent(next);
     setDirty(true);
     touchDraftUpdatedAt();
     scheduleDraftSync(next);
-  }, [scheduleDraftSync, touchDraftUpdatedAt, applyContent]);
+  }, [scheduleDraftSync, touchDraftUpdatedAt, applyContent, recordEdit]);
 
   const replace = React.useCallback((next) => {
     applyContent(next); Store.saveDraft(next); setDirty(true); touchDraftUpdatedAt(); scheduleDraftSync(next);
   }, [scheduleDraftSync, touchDraftUpdatedAt, applyContent]);
+
+  // `which` is 'undo' or 'redo'. -> { ok, message, step }
+  const takeStep = React.useCallback((which) => {
+    if (replacingRef.current) return stopped('The draft is being changed right now. Try again in a moment.');
+    const moved = historyRef.current[which](contentRef.current);
+    setNextSteps(historyRef.current.next());
+    if (!moved) return stopped(`Nothing to ${which}.`);
+    if (!moved.content) return stopped('That was changed again somewhere else, so it stays as it is.');
+    replace(moved.content);
+    return { ok: true, message: '', step: moved.step };
+  }, [replace]);
+  const latestContent = React.useCallback(() => contentRef.current, []);
 
   // For what replaces the whole draft here: publish, revert, restore and discard. Lets a
   // running save finish and stops scheduled ones. Edits and remote changes that come in
@@ -2113,6 +2139,7 @@ function useContent() {
       queuedSyncRef.current = null;
       pendingRemoteRef.current = null;
       const merged = mergeDraftApiKeys(base, contentRef.current);
+      recordEdit(contentRef.current, merged, true);
       applyContent(merged);
       Store.saveDraft(merged);
       lastJsonRef.current = contentStateJson(merged);
@@ -2125,7 +2152,7 @@ function useContent() {
       await runDraftSave(merged, draftSaveGenRef.current); // tried again below when it fails
       return { ok: true, message: '' };
     });
-  }, [replaceDraft, cancelPendingDraftSync, applyContent, touchDraftUpdatedAt, runDraftSave]);
+  }, [replaceDraft, cancelPendingDraftSync, applyContent, touchDraftUpdatedAt, runDraftSave, recordEdit]);
 
   const previewDraft = React.useCallback(() => { Store.setPreview(contentRef.current); }, []);
 
@@ -2170,14 +2197,16 @@ function useContent() {
         ? 'Nothing was changed. There is no draft archive to restore.'
         : 'Nothing was changed. Check your connection, then try again.');
     }
+    const before = contentRef.current;
     const held = holdDraft(result.content, result.updatedAtMs);
+    recordEdit(before, held, true);
     setDirty(!draftMatchesPublished(held, publishedSnapshotRef.current));
     touchDraftUpdatedAt();
     return { ok: true, message: '' };
-  }), [replaceDraft, holdDraft, touchDraftUpdatedAt]);
+  }), [replaceDraft, holdDraft, touchDraftUpdatedAt, recordEdit]);
 
   return {
-    content, setAt, replace, publish, reset, discardDraft, syncDraftFromPublished: discardDraft, previewDraft,
+    content, setAt, replace, takeStep, nextSteps, latestContent, publish, reset, discardDraft, syncDraftFromPublished: discardDraft, previewDraft,
     dirty, hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, draftChanges, draftUpdatedAt,
     publishedSnapshot, publishedAt, setDirty, synced, draftLoadFailed, retryDraftLoad: loadDraft, remoteDraftNotice,
     saveLLMConfig, agentBusy, setAgentBusy, adoptRemoteDraft, flushDraftNow,

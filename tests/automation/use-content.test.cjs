@@ -198,7 +198,7 @@ async function openAdmin({ draft = START, published = START, isEchoFirst = false
     },
   };
   window.window = window;
-  for (const file of ['shared-schema.js', 'admin/draft-merge.js']) vm.runInContext(readFileSync(join(PUBLIC, file), 'utf8'), context);
+  for (const file of ['shared-schema.js', 'admin/draft-merge.js', 'admin/edit-history.js']) vm.runInContext(readFileSync(join(PUBLIC, file), 'utf8'), context);
   vm.runInContext(STORE, context);
   admin.Store = window.ADMIN_STORE.Store;
   admin.hook;
@@ -829,4 +829,44 @@ shared('what a turn commits after its request was dropped is joined with later e
   await admin.autosave();
   assert.deepEqual([admin.draft.hero.name, admin.draft.projects.map(({ id }) => id)], ['Typed after', ['new', 'p1']]);
   assert.deepEqual([admin.hero, admin.projects], ['Typed after', ['new', 'p1']]);
+});
+
+/* ---------- undo and redo ---------- */
+
+shared('an undo is saved like an edit, and a redo brings it back', async (open) => {
+  const admin = await open();
+  const first = admin.hero;
+  admin.type('Typed');
+  await admin.autosave();
+  assert.equal(admin.hook.takeStep('undo').ok, true);
+  assert.equal(admin.hero, first);
+  await admin.autosave();
+  assert.equal(admin.draft.hero.name, first);
+  assert.equal(admin.hook.takeStep('redo').ok, true);
+  await admin.autosave();
+  assert.deepEqual([admin.hero, admin.draft.hero.name], ['Typed', 'Typed']);
+  assert.equal(admin.hook.takeStep('redo').ok, false);
+});
+
+shared('an undo after an approval keeps the approved project', async (open) => {
+  const admin = await open();
+  const first = admin.hero;
+  admin.type('Typed');
+  await admin.change(async () => admin.approveOnServer());
+  assert.equal(admin.hook.takeStep('undo').ok, true);
+  await admin.autosave();
+  assert.deepEqual([admin.hero, admin.projects], [first, ['new', 'p1']]);
+  assert.deepEqual(admin.draft.projects.map(({ id }) => id), ['new', 'p1']);
+  assert.equal(admin.hook.nextSteps.undo, null);
+});
+
+shared('a discard can be taken back', async (open) => {
+  const admin = await open();
+  admin.type('Typed');
+  await admin.autosave();
+  assert.equal((await admin.hook.discardDraft()).ok, true);
+  assert.notEqual(admin.hero, 'Typed');
+  assert.equal(admin.hook.takeStep('undo').ok, true);
+  await admin.autosave();
+  assert.deepEqual([admin.hero, admin.draft.hero.name], ['Typed', 'Typed']);
 });

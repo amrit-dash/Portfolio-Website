@@ -764,6 +764,45 @@ function ConsoleThemeMenu({ theme, setTheme, accent, setAccent }) {
   );
 }
 
+/* ---------- Undo and redo ----------
+   Cmd+Z and Shift+Cmd+Z (Ctrl+Z and Ctrl+Y on Windows) everywhere. A text field that is not part
+   of the draft, such as the agent's message box, keeps the undo of the browser. */
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
+const STEP_KEYS = IS_MAC ? { undo: '⌘Z', redo: '⇧⌘Z' } : { undo: 'Ctrl+Z', redo: 'Ctrl+Y' };
+const DRAFT_PAGES = ['hero', 'about', 'expertise', 'work', 'projects', 'cards', 'contact', 'media', 'appearance', 'bot'];
+const isTextField = (el) => !!el && (el.tagName === 'TEXTAREA' || el.isContentEditable
+  || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'button', 'file'].includes(el.type)));
+
+function useStepKeys({ take, latestContent, route }) {
+  const latest = useARef(null);
+  latest.current = { take, route };
+  useAEffect(() => {
+    const own = new WeakSet(); // fields whose text went somewhere else than the draft
+    let before = null;
+    const onInputStart = () => { before = latestContent(); };
+    const onInputEnd = (e) => { if (latestContent() === before) own.add(e.target); else own.delete(e.target); };
+    const onKey = (e) => {
+      if (e.defaultPrevented || e.altKey || !(IS_MAC ? e.metaKey : e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      const which = key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' && !IS_MAC && !e.shiftKey ? 'redo' : null;
+      if (!which || document.querySelector('.modal, .agentmodal')) return;
+      const el = e.target;
+      const isOwn = isTextField(el) && (own.has(el) || !DRAFT_PAGES.includes(latest.current.route) || !!el.closest('.composer, .agentchat, .agentdock'));
+      if (isOwn) return;
+      e.preventDefault();
+      latest.current.take(which);
+    };
+    window.addEventListener('input', onInputStart, true); // before React hears of it
+    window.addEventListener('input', onInputEnd);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('input', onInputStart, true);
+      window.removeEventListener('input', onInputEnd);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [latestContent]);
+}
+
 /* ---------- App ---------- */
 function AdminApp() {
   // Firebase Auth state. `authReady` gates the first render until we know
@@ -840,7 +879,7 @@ function AdminApp() {
   const [revertingVersionId, setRevertingVersionId] = useAState(null);
   const [revertingDraft, setRevertingDraft] = useAState(false);
   const {
-    content, setAt, replace, publish, discardDraft, syncDraftFromPublished, previewDraft,
+    content, setAt, takeStep, nextSteps, latestContent, publish, discardDraft, syncDraftFromPublished, previewDraft,
     hasUnpublishedEdits, showSyncFromLive, draftDiffersFromPublished, draftChanges, publishedSnapshot,
     publishedAt, draftUpdatedAt, saveLLMConfig, agentBusy, setAgentBusy, publishing, draftSyncStatus,
     canPublish, remoteDraftNotice, synced, draftLoadFailed, retryDraftLoad, flushDraftNow, adoptRemoteDraft, revertToPublishedVersion, revertDraftFromArchive,
@@ -899,6 +938,20 @@ function AdminApp() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  // Undo or redo, on the page where the change was made, so that the owner sees it.
+  const stepFlashTimer = useARef(null);
+  const take = (which) => {
+    const next = nextSteps[which];
+    const place = next && Reflect.get(TITLES, next.place) ? next.place : routeRef.current;
+    if (place !== routeRef.current && !go(place, place === 'projects' ? next.change.id : null)) return;
+    const { ok, message, step } = takeStep(which);
+    const what = ok && [Reflect.get(TITLES, step.place), step.change.name].filter(Boolean).join(', ');
+    setFlash(ok ? `${which === 'undo' ? 'Undone' : 'Redone'}${what ? ': ' + what : ''}` : message);
+    clearTimeout(stepFlashTimer.current);
+    stepFlashTimer.current = setTimeout(() => setFlash(null), 2600);
+  };
+  useStepKeys({ take, latestContent, route });
+
   const openPreview = (mode = 'draft') => {
     setPreviewMode(mode);
     if (mode === 'draft') previewDraft(); else window.ADMIN_STORE.Store.clearPreview();
@@ -930,7 +983,7 @@ function AdminApp() {
   };
   const doSyncFromPublished = async () => {
     if (!showSyncFromLive || isDraftHeld()) return;
-    if (!confirm('Replace your entire draft with the live published snapshot? All unpublished edits will be lost. This cannot be undone.')) return;
+    if (!confirm('Replace your entire draft with the live published snapshot? All unpublished edits will be lost. Undo brings them back, but only until you close or reload this page.')) return;
     const { ok, message } = await syncDraftFromPublished();
     setPublishProblem(message || null);
     if (!ok) return;
@@ -1031,10 +1084,16 @@ function AdminApp() {
           <button className="hamburger" onClick={() => setNavOpen(true)} aria-label="Open menu"><AdminIcon name="menu" size={18} /></button>
           <span className="topbar__crumb">amrit.os / <b>{Reflect.get(TITLES, route) || route}</b></span>
           <span className="topbar__spacer" />
+          <span className="topbar__steps">
+            {['undo', 'redo'].map((which) => (
+              <button key={which} type="button" className="iconbtn" disabled={!user || !nextSteps[which]} onClick={() => take(which)}
+                title={`${which === 'undo' ? 'Undo' : 'Redo'} (${STEP_KEYS[which]})`} aria-label={which === 'undo' ? 'Undo' : 'Redo'}><AdminIcon name={which} size={15} /></button>
+            ))}
+          </span>
           {window.ADMIN_INBOX && <window.ADMIN_INBOX.InboxRunnerIndicator go={go} placement="topbar" />}
           <DraftSavingIndicator status={shownSyncStatus} placement="topbar" />
           {flash
-            ? <span className="dirty saved"><span className="dot" />{flash}</span>
+            ? <span className="dirty saved" role="status"><span className="dot" /><span className="dirty__text">{flash}</span></span>
             : <span className={'dirty topbar__hide-sm' + ((hasUnpublishedEdits || draftDiffersFromPublished) ? '' : ' saved')}><span className="dot" />{hasUnpublishedEdits ? 'Draft · unpublished changes' : (draftDiffersFromPublished ? 'Draft · older than the live site' : 'All changes published')}</span>}
           <span className="topbar__hide-sm"><Btn icon="eye" onClick={() => openPreview('draft')}>Preview</Btn></span>
           {hasUnpublishedEdits && publishedSnapshot && (

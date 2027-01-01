@@ -69,6 +69,8 @@ function AdminIcon({ name, size = 16, strokeWidth = 1.7 }) {
     // 'sparkles' — a multi-star twinkle (filled), for the AI refine affordance.
     case 'sparkles': return (<svg {...p}><path d="M11.5 2.6l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L5 9.1l4.8-1.7z" fill="currentColor" stroke="none"/><path d="M18.2 14l.85 2.35 2.35.85-2.35.85-.85 2.35-.85-2.35-2.35-.85 2.35-.85z" fill="currentColor" stroke="none"/></svg>);
     case 'chat': return (<svg {...p}><path d="M21 12a8 8 0 01-11.5 7.2L3 21l1.8-6.5A8 8 0 1121 12z"/></svg>);
+    case 'undo': return (<svg {...p}><path d="M8 5L4 9l4 4"/><path d="M4 9h10a5.5 5.5 0 010 11h-4"/></svg>);
+    case 'redo': return (<svg {...p}><path d="M16 5l4 4-4 4"/><path d="M20 9H10a5.5 5.5 0 000 11h4"/></svg>);
     case 'reset': return (<svg {...p}><path d="M3 12a9 9 0 109-9 9 9 0 00-7.5 4M3 4v4h4"/></svg>);
     case 'doc': return (<svg {...p}><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>);
     case 'desktop': return (<svg {...p}><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>);
