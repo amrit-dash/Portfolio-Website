@@ -3039,7 +3039,7 @@ button.exp-detail__company:hover { color: var(--accent); }
     justify-self: stretch;
   }
   .window__body { padding: 18px; }
-  .about-impact { gap: 9px; }
+  .about-impact { margin-top: 3px; gap: 17px; } /* with the margin of the intro: 17px above, too */
   .menubar__right .pill:not(.pill--bot) { display: none; }
   .menubar__right .pill--bot { display: inline-flex; }
   .console { height: 520px; }
@@ -3114,7 +3114,8 @@ html[data-bot-look="terminal"] .menubar::after {
 }
 @media (max-width: 980px) {
   html[data-bot-look="terminal"] .menubar { border-bottom: 0; }
-  html[data-bot-look="terminal"] .menubar__items { border-bottom: 1px solid var(--bar-line); }
+  html[data-bot-look="terminal"] .menubar__items { border-bottom: 1px solid var(--bar-line); border-top: 1px solid color-mix(in oklab, var(--accent-raw) 24%, var(--titlebar-end)); } /* the upper one never lights up */
+  html[data-theme="light"][data-bot-look="terminal"] .menubar__items { border-top-color: color-mix(in oklab, var(--accent-raw) 34%, #14180a); }
   html[data-bot-look="terminal"] .menubar::before, html[data-bot-look="terminal"] .menubar::after { top: calc(100% + 28px); }
 }
 
