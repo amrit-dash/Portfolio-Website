@@ -1735,9 +1735,11 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .tl__step[data-present]::before { left: 0; top: 6px; box-sizing: border-box; width: 7px; height: 7px; border: 1.5px solid var(--accent); background: var(--exp-solid); }
 .tl__step[data-present][data-open]::before { background: var(--accent); box-shadow: inset 0 0 0 1px var(--exp-solid-on); }
 .tl__step[data-open] { color: var(--fg); }
-/* The job that goes on: its line runs on to "now", with a light on its way up. */
-.tl__row--now:has(+ [data-ongoing])::before { bottom: 0; background: var(--accent); }
-.tl__row[data-ongoing]::before { background: var(--accent); }
+/* The job that goes on: its line runs on to "now", with a light on its way up. Beside the details it is
+   lit only while that job is open. */
+.tl__row--now:has(+ [data-ongoing])::before { bottom: 0; }
+.tl:not([data-sidebar]) :is(.tl__row--now:has(+ [data-ongoing]), [data-ongoing])::before { background: var(--accent); }
+.tl[data-sidebar] .tl__row:not([data-active]) .tl__ongoing { display: none; }
 .tl__ongoing { position: absolute; top: -61px; bottom: 8px; right: calc(var(--axis) - 1px); width: 3px; overflow: hidden; pointer-events: none; }
 .tl__ongoing::before { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent, var(--fg) 2px, transparent 26px) no-repeat; background-size: 100% 26px; animation: tlRise 4s linear infinite; }
 @keyframes tlRise { from { transform: translateY(100%); } 70%, to { transform: translateY(-26px); } }
@@ -1888,8 +1890,9 @@ html[data-theme="light"] .tl__today { color: var(--fg-dim); }
 .tl[data-sidebar] .tl__card { cursor: pointer; }
 .tl[data-sidebar] .tl__card:hover { border-color: color-mix(in oklab, var(--accent) 50%, var(--line-2)); }
 .tl[data-sidebar] .tl__card[aria-pressed="true"] { border-color: var(--accent); background: var(--exp-solid-on); }
-.tl[data-sidebar] .tl__row[data-active]::before { width: 2px; margin-right: -.5px; background: var(--accent); }
+.tl[data-sidebar] :is(.tl__row[data-active], .tl__row--now:has(+ [data-ongoing][data-active]))::before { width: 2px; margin-right: -.5px; background: var(--accent); }
 .tl[data-sidebar] .tl__row[data-active] .tl__mark { color: var(--accent); }
+.tl[data-sidebar] .tl__row[data-active] .tl__mark::before { background: var(--accent); }
 .tl[data-sidebar] .tl__open { display: none; }
 .tl[data-sidebar] .tl__end { padding-right: 66px; } /* as wide as the cards */
 .tl[data-sidebar] .tl__more:hover { border-color: var(--accent); }
