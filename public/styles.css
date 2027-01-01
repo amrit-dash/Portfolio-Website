@@ -385,7 +385,7 @@ html[data-theme="light"][data-bar-light="cream"] .menubar {
 .menubar__right > :is(.pill, .menubar__clock) { transition: transform var(--swell), background .15s, border-color .15s, color .15s; }
 .menubar__theme-wrap .icon-btn { transition: transform var(--swell), background .25s, color .25s, border-radius .25s, box-shadow .3s; }
 html[data-cv-hint] .menubar__wave { transform: none; }
-html[data-cv-hint] .menubar__right > :is(.pill, .menubar__clock) { transform: translateX(-22px); }
+html[data-cv-hint] .menubar__right > :is(.pill, .menubar__clock) { transform: translateX(-32px); } /* clear of the curve of the wave */
 html[data-cv-hint] .menubar__theme-wrap .icon-btn {
   transform: translateY(13px) scale(1.4);
   border-color: transparent; border-radius: 50%;
@@ -2364,7 +2364,7 @@ button.exp-detail__company:hover { color: var(--accent); }
 .info-item__go {
   position: relative; flex: none;
   display: inline-grid; place-items: center;
-  width: 24px; height: 22px;
+  width: 24px; height: 22px; padding: 0; /* a button has its own, which pushed the icon to the right */
   border: 1px solid color-mix(in oklab, var(--accent) 40%, transparent); border-radius: 6px;
   background: color-mix(in oklab, var(--accent) 9%, transparent);
   color: var(--accent);
