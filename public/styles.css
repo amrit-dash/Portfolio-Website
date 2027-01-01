@@ -1888,8 +1888,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .tl:not([data-sidebar]) .tl__count::after { left: -26px; right: auto; }
 .tl:not([data-sidebar]) .tl__spark { left: calc(var(--line) - 3.5px); right: auto; }
 .tl:not([data-sidebar]) .tl__card .tl__name { font-size: 16.5px; }
-.tl:not([data-sidebar]) .tl__open { position: absolute; right: 14px; bottom: 13px; width: 8px; height: 8px; margin: 0; border-width: 0 2px 2px 0; }
-.tl:not([data-sidebar]) .tl__card:not(:has(.tl__step)) .tl__open { top: 15px; bottom: auto; } /* one role: a low card, with its text at the bottom end */
+.tl:not([data-sidebar]) .tl__open { position: absolute; right: 12px; bottom: 10px; width: 8px; height: 8px; margin: 0; border-width: 0 2px 2px 0; }
 .tl:not([data-sidebar]) .tl__bang-text { left: var(--blocks); }
 @media (max-width: 350px) { .tl__passing b { font-size: 10.5px; } }
 /* The clock is at the right end, and its dashes fill all the way to the dot, towards it like on desktop. */
@@ -3037,11 +3036,11 @@ html[data-theme="light"] .projects-picks { --folder-tone: oklch(.77 .135 84); --
   #expertise .window__body { padding: 12px; }
   #expertise .window__meta { margin-right: 8px; }
   .projects-tools__count { font-size: 10.5px; letter-spacing: .03em; }
-  .expertise-card { --tile: 36px; grid-template: auto 1fr / minmax(0, 1fr) var(--tile); gap: 6px; padding: 10px 11px 11px; }
-  .expertise-card__icon { grid-area: 2 / 2; align-self: center; width: var(--tile); height: var(--tile); border-radius: 8px; }
+  .expertise-card { --tile: 36px; grid-template: auto 1fr / var(--tile) minmax(0, 1fr); gap: 6px 10px; padding: 10px 11px 11px; }
+  .expertise-card__icon { grid-area: 1 / 1 / -1 / 2; align-self: center; width: var(--tile); height: var(--tile); border-radius: 8px; }
   .expertise-card__icon :is(svg, .skillicon) { width: 22px !important; height: 22px !important; }
-  .expertise-card__num { grid-area: 1 / 1 / 2 / -1; }
-  .expertise-card__title { grid-area: 2 / 1; align-self: center; margin: 0; font-size: 13px; letter-spacing: -.01em; overflow-wrap: break-word; hyphens: auto; line-height: 1.25; }
+  .expertise-card__num { grid-area: 1 / 2; }
+  .expertise-card__title { grid-area: 2 / 2; align-self: center; margin: 0; font-size: 13px; letter-spacing: -.01em; overflow-wrap: break-word; hyphens: auto; line-height: 1.25; }
   /* Only the icons, each with its number below */
   .expertise-grid[data-view="icons"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   [data-view="icons"] .expertise-card { grid-template: auto auto / 1fr; justify-items: center; gap: 7px; padding: 12px 2px 9px; }
@@ -3109,8 +3108,8 @@ html[data-theme="light"] .projects-picks { --folder-tone: oklch(.77 .135 84); --
   .section .window__meta { flex: none; white-space: nowrap; }
   .window__meta .meta-hint { display: none; }
 }
-@media (max-width: 375px) { .expertise-card { --tile: 32px; padding-inline: 10px; } .expertise-grid .expertise-card__title { font-size: 12px; } }
-@media (max-width: 350px) { .expertise-card { --tile: 28px; } .expertise-grid .expertise-card__title { font-size: 10.8px; letter-spacing: -.02em; } .expertise-reel .expertise-card { gap: 10px; padding-inline: 10px; } .expertise-reel .expertise-card__title { font-size: 15px; } }
+@media (max-width: 375px) { .expertise-card { --tile: 32px; column-gap: 8px; padding-inline: 10px; } .expertise-grid .expertise-card__title { font-size: 12px; } }
+@media (max-width: 350px) { .tl:not([data-sidebar]) .tl__open { right: 8px; bottom: 7px; } .expertise-card { --tile: 28px; column-gap: 7px; padding-inline: 8px; } .expertise-grid .expertise-card__title { font-size: 10.8px; letter-spacing: -.02em; } .expertise-reel .expertise-card { gap: 10px; padding-inline: 10px; } .expertise-reel .expertise-card__title { font-size: 15px; } }
 
 /* ---------- Selection ---------- */
 ::selection { background: var(--selection-bg); color: var(--selection-fg); }

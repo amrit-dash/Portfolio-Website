@@ -203,7 +203,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Featured projects and results:** `projects[].featured` puts a project on the top row of larger, gold folders (the star under Projects, up to 6); a filter shows one list. `projects[].result` is one line above the description in the project window. Never make up a number for it.
 
-**Phones:** expertise has three views up to 540 px: one card at a time (`ExpertiseReel`, the default), a grid of 2 columns (the title at the left, the number above the icon at the right) that starts with 4 cards (`ShowMore`), and only the icons in 4 columns. The button in the window header switches them for that visitor only (`amritos.expertiseView` in `localStorage`). In each of them a card filters the projects. `useReel` moves the cards and the About photos. A role always shows all its points.
+**Phones:** expertise has three views up to 540 px: one card at a time (`ExpertiseReel`, the default), a grid of 2 columns (the icon at the left, the title at the right below the number) that starts with 4 cards (`ShowMore`), and only the icons in 4 columns. The button in the window header switches them for that visitor only (`amritos.expertiseView` in `localStorage`). In each of them a card filters the projects. `useReel` moves the cards and the About photos. A role always shows all its points.
 
 **Link addresses:** `webAddress` in `shared-schema.js` adds a missing `https://` when the site shows a link.
 
