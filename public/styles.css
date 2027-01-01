@@ -1885,6 +1885,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .tl:not([data-sidebar]) .tl__spark { left: calc(var(--line) - 3.5px); right: auto; }
 .tl:not([data-sidebar]) .tl__card .tl__name { font-size: 16.5px; }
 .tl:not([data-sidebar]) .tl__open { position: absolute; right: 14px; bottom: 13px; width: 8px; height: 8px; margin: 0; border-width: 0 2px 2px 0; }
+.tl:not([data-sidebar]) .tl__card:not(:has(.tl__step)) .tl__open { top: 15px; bottom: auto; } /* one role: a low card, with its text at the bottom end */
 .tl:not([data-sidebar]) .tl__bang-text { left: var(--blocks); }
 @media (max-width: 350px) { .tl__passing b { font-size: 10.5px; } }
 /* Small phones: a smaller icon leaves room for the title, and below 350px the title goes under it. */
@@ -3056,11 +3057,10 @@ button.exp-detail__company:hover { color: var(--accent); }
   .exp-detail__company { grid-area: company; place-self: start; margin: 0; font-family: var(--font-mono); font-size: 14px; line-height: 1.5; }
   .exp-detail__date { grid-area: date; margin: 8px 0 0; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; }
   .exp-detail__date + .exp-detail__company::before { content: none; }
-  /* The note goes below its line. */
-  /* A note is at the right end where it fits, else on its own line below the text. */
-  .info-list li { flex-wrap: wrap; justify-content: space-between; gap: 1px 14px; }
+  /* Every note is on its own line below the text. */
+  .info-list li { flex-wrap: wrap; gap: 1px 14px; }
   .info-list li:has(.info-item__note)::after { content: none; }
-  .info-item__note { max-width: 100%; text-align: left; }
+  .info-item__note { flex-basis: 100%; max-width: 100%; text-align: left; }
   .info-point__head { gap: 20px; }
   .info-card:not([data-sign-side="right"]) .info-point__head { margin-left: 4px; }
   /* Room for a thumb around the small links */
