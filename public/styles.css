@@ -1673,7 +1673,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 
 /* ---------- The timeline ----------
    Beside the details the line runs down the right side, with years and blocks on its left. At full width
-   (phones) it is on the left: line, years, blocks. Every block has its own piece of the line, as long as itself. */
+   (phones) it is at the left, between the years and the blocks. Every block has its own piece of the line, as long as itself. */
 .tl { --axis: 12px; --pad: 14px; --rail: color-mix(in oklab, var(--accent) 42%, transparent); overflow-anchor: none; /* else the page moves along with a jump */ position: relative; min-width: 0; font-family: var(--font-mono); }
 .tl[data-hidden] { position: absolute; inset: 0 0 auto; visibility: hidden; } /* keeps its scroll position */
 .tl__scroll { position: relative; overflow: hidden auto; scrollbar-width: none; }
@@ -1830,7 +1830,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 @keyframes eraShow { from { opacity: 0; } }
 @keyframes eraDraw { from { stroke-dashoffset: 130; } }
 
-/* The T. rex walks in with three heavy steps that shake the box, and keeps walking on the spot.
+/* The T-Rex walks in with three heavy steps that shake the box, and keeps walking on the spot.
    Every 3.6 s it roars twice: the mouth opens, and each roar flies out of it and is gone. */
 .era-trex { transform-box: fill-box; animation: eraWalk 1.4s linear both; }
 .era-body { animation: eraBob .4s ease-in-out infinite alternate; }
@@ -1858,21 +1858,23 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .tl__bang-text { position: absolute; top: calc(50% - 9px); color: var(--accent); font-size: 15px; font-weight: 600; animation: tlIn .4s .3s both; }
 @keyframes tlSpark { from { transform: scale(0); } 30% { transform: scale(1); } 45% { transform: scale(.7); } 60% { transform: scale(1.3); } 75% { transform: scale(.6); } 90% { transform: scale(2.2); } to { transform: scale(.2); } }
 
-/* At full width everything stands left to right: the line, the years, then clock and blocks on one edge.
-   The line is the pixel from 4 to 5, the middle of its 9px dot. */
-.tl:not([data-sidebar]) { --blocks: 54px; }
+/* At full width everything stands at the left: the years, the line, then clock and blocks on one edge.
+   The line is the pixel after `--line`, the middle of its 9px dot; the years end 11px before it. */
+.tl:not([data-sidebar]) { --line: 38px; --blocks: 53px; }
 .tl:not([data-sidebar]) :is(.tl__row, .tl__gap, .tl__end) { padding: 0 0 0 var(--blocks); }
-.tl:not([data-sidebar]) :is(.tl__row, .tl__tail)::before { left: 4px; right: auto; }
-.tl:not([data-sidebar]) .tl__mark { left: 16px; right: auto; width: auto; }
-.tl:not([data-sidebar]) .tl__mark--now::before, .tl:not([data-sidebar]) .tl__mark--now::after { left: -16px; width: 9px; height: 9px; margin-top: -4.5px; }
-.tl:not([data-sidebar]) .tl__ongoing { left: 3px; right: auto; }
-.tl:not([data-sidebar]) .tl__gap::before { left: 3px; right: auto; }
-.tl:not([data-sidebar]) .tl__gap[data-running]::after { left: -1px; right: auto; }
-.tl:not([data-sidebar]) .tl__passing { left: 158px; right: auto; text-align: left; }
-.tl:not([data-sidebar]) .tl__count { left: calc(var(--pad) + 26px); right: auto; }
+.tl:not([data-sidebar]) :is(.tl__row, .tl__tail)::before { left: var(--line); right: auto; }
+.tl:not([data-sidebar]) .tl__mark { right: calc(100% - 27px); width: auto; text-align: right; }
+.tl:not([data-sidebar]) .tl__mark::before { left: auto; right: -11px; }
+.tl:not([data-sidebar]) .tl__mark--now::before, .tl:not([data-sidebar]) .tl__mark--now::after { left: auto; right: -16px; width: 9px; height: 9px; margin-top: -4.5px; }
+.tl:not([data-sidebar]) .tl__row--bang .tl__mark { width: 34px; white-space: normal; } /* a long date, on two lines */
+.tl:not([data-sidebar]) .tl__ongoing { left: calc(var(--line) - 1px); right: auto; }
+.tl:not([data-sidebar]) .tl__gap::before { left: calc(var(--line) - 1px); right: auto; }
+.tl:not([data-sidebar]) .tl__gap[data-running]::after { left: calc(var(--line) - 5px); right: auto; }
+.tl:not([data-sidebar]) .tl__passing { left: 188px; right: 0; text-align: left; white-space: normal; }
+.tl:not([data-sidebar]) .tl__count { left: calc(var(--pad) + var(--line) + 22px); right: auto; }
 .tl:not([data-sidebar]) .tl__count::after { left: -26px; right: auto; }
-.tl:not([data-sidebar]) .tl__spark { left: .5px; right: auto; }
-.tl:not([data-sidebar]) .tl__bang-text { left: 88px; } /* after its long date */
+.tl:not([data-sidebar]) .tl__spark { left: calc(var(--line) - 3.5px); right: auto; }
+.tl:not([data-sidebar]) .tl__bang-text { left: var(--blocks); }
 @media (max-width: 350px) { .tl__passing b { font-size: 10.5px; } }
 
 /* Beside the open company, on wide screens: the line is the edge between the two, so years and blocks

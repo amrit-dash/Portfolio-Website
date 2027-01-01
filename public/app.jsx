@@ -2188,7 +2188,7 @@ const ERAS = [
     passing: [[2016, 'TikTok launches'], [2007, 'The first iPhone'], [2001, 'Wikipedia starts']] },
   { id: 'christ', year: 0, mark: '1\u00a0BC', date: '25 December, 1 BC', title: 'Jesus Christ is born', text: 'The calendar starts counting around here, give or take a few years.', more: 'Go further back', skipped: '2,000 years', length: 3600, ms: 4600, tick: 56,
     passing: [[1969, 'Moon landing'], [1903, 'First powered flight'], [1440, 'Printing press'], [1066, 'Battle of Hastings'], [476, 'Rome falls'], [79, 'Vesuvius erupts']] },
-  { id: 'trex', year: -67e6 + 1, mark: '67M', date: '14 Rawruary, 67,000,000 BC', title: 'Chompsky the T. rex is born', text: 'Big plans. Short arms.', more: 'Go way further back', skipped: '67 million years', length: 8000, ms: 7000, tick: 84,
+  { id: 'trex', year: -67e6 + 1, mark: '67M', date: '14 Rawruary, 67,000,000 BC', title: 'Tiny the T-Rex is born', text: 'Big plans. Short arms.', more: 'Go way further back', skipped: '67 million years', length: 8000, ms: 7000, tick: 84,
     passing: [[-2560, 'Pyramids of Giza'], [-9700, 'The ice age ends'], [-40000, 'Cave paintings'], [-3e5, 'First modern humans'], [-33e5, 'First stone tools'], [-2e7, 'Apes, everywhere'], [-66e6, 'The asteroid']] },
   { id: 'bang', year: -13.8e9 + 1, mark: '13.8B BC', title: 'Big Bang', more: 'Go all the way back', skipped: '13.7 billion years', length: 14000, ms: 9600, tick: 110,
     passing: [[-15e7, 'First flowers, soon'], [-23e7, 'First dinosaurs'], [-54e7, 'Animals get eyes'], [-15e8, 'Single cells only'], [-37e8, 'First life'], [-454e7, 'Earth forms'], [-136e8, 'First stars']] },
