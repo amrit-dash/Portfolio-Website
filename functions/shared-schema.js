@@ -1089,6 +1089,19 @@ function isShortBoot(last, now = Date.now()) {
   return at > 0 && now - at < FULL_BOOT_AFTER_MS;
 }
 
+/* White or black, whichever shows a see-through image better, from its pixels (RGBA bytes).
+   Null for an image that has a background. */
+function backdropOf(pixels) {
+  let clear = 0, solid = 0, light = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 128) { clear += 1; continue; }
+    solid += 1;
+    light += (0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2]) / 255;
+  }
+  if (!solid || clear < (clear + solid) * 0.02) return null;
+  return light / solid > 0.6 ? '#000000' : '#ffffff';
+}
+
 function aboutPhotos(about) {
     const row = about || {};
     const all = [row.photo, ...(Array.isArray(row.photos) ? row.photos : [])]
@@ -2362,7 +2375,7 @@ function aboutPhotos(about) {
     orderSubRoles,
     setPresentSubRole,
     experienceView, roleSteps, grainsInSecond,
-    careerTimeline, headerLogoChoice, headerLogo, webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
+    careerTimeline, headerLogoChoice, headerLogo, webAddress, backdropOf, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
     cardItem,
     cardView,
     CARD_SIGNS,

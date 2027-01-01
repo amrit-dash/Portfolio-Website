@@ -1068,27 +1068,44 @@ window.imageBoxStyle = ({ x, y, w, h }) => ({
   width: 100 / w + '%', height: 100 / h + '%', left: (-x / w) * 100 + '%', top: (-y / h) * 100 + '%',
 });
 
-/* What goes behind a picture on a folder, as { box, ratio, background }: its own edges drawn out
-   to both sides, so a square or rounded picture has no empty corners or bars. A logo without
-   a background of its own gets none. */
+/* White or black, whichever shows an image without a background better; null when it has one.
+   `box` is its part that is not blank, from imageBox. */
+window.imageBackdrop = function (img, box) {
+  try {
+    const n = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = n; canvas.height = n;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const [w, h] = [img.naturalWidth, img.naturalHeight];
+    ctx.drawImage(img, box.x * w, box.y * h, box.w * w, box.h * h, 0, 0, n, n);
+    return window.SHARED_SCHEMA.backdropOf(ctx.getImageData(0, 0, n, n).data);
+  } catch (e) { return null; } // an image of another site that cannot be read
+};
+
+/* What goes behind a picture on a folder, as { box, ratio, background, isLogo }: its own edges
+   drawn out to both sides, so a square or rounded picture has no empty corners or bars. A logo
+   without a background of its own gets white or black. */
 window.folderLook = function (img) {
   const box = window.imageBox(img);
   const [w, h] = [img.naturalWidth * box.w, img.naturalHeight * box.h];
-  const look = { box, ratio: w / h || 1, background: null };
+  const logo = () => ({ box, ratio: w / h || 1, background: window.imageBackdrop(img, box), isLogo: true });
+  // Without the outermost pixels, which are often half see-through: they would show as a line, and
+  // could pass for an edge without a colour.
+  const inner = { x: box.x + box.w * 0.015, y: box.y + box.h * 0.015, w: box.w * 0.97, h: box.h * 0.97 };
   try {
     const n = 24;
     const canvas = document.createElement('canvas');
     canvas.width = n; canvas.height = n;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(img, box.x * img.naturalWidth, box.y * img.naturalHeight, w, h, 0, 0, n, n);
+    ctx.drawImage(img, inner.x * img.naturalWidth, inner.y * img.naturalHeight, w * 0.97, h * 0.97, 0, 0, n, n);
     const { data } = ctx.getImageData(0, 0, n, n);
     const isSolid = (x, y) => data[(y * n + x) * 4 + 3] > 240;
     const spots = Array.from({ length: n * n }, (_, i) => [i % n, Math.floor(i / n)]);
-    if (spots.filter(([x, y]) => isSolid(x, y)).length < n * n * 0.75) return look;
+    if (spots.filter(([x, y]) => isSolid(x, y)).length < n * n * 0.75) return logo();
     const edges = ctx.createImageData(2, n);
     for (const [side, column] of [[0, 0], [1, n - 1]]) {
       const rows = spots.filter(([x, y]) => x === column && isSolid(x, y)).map(([, y]) => y);
-      if (!rows.length) return look;
+      if (!rows.length) return logo();
       for (let y = 0; y < n; y += 1) {
         // A rounded corner takes the colour of the nearest row that has one.
         const row = rows.reduce((best, one) => (Math.abs(one - y) < Math.abs(best - y) ? one : best));
@@ -1098,11 +1115,9 @@ window.folderLook = function (img) {
     }
     canvas.width = 2;
     ctx.putImageData(edges, 0, 0);
-    // Without the outermost pixels, which are often half see-through and would show as a line.
-    look.box = { x: box.x + box.w * 0.015, y: box.y + box.h * 0.015, w: box.w * 0.97, h: box.h * 0.97 };
-    look.background = `url(${canvas.toDataURL()}) center / 100% 100%`;
+    return { box: inner, ratio: w / h || 1, background: `url(${canvas.toDataURL()}) center / 100% 100%`, isLogo: false };
   } catch (e) { /* an image of another site that cannot be read */ }
-  return look;
+  return logo();
 };
 
 /* Resolves once the page has loaded and has nothing else to do; never for visitors who save data.
@@ -1118,17 +1133,20 @@ window.whenPageIdle = new Promise((resolve) => {
    `isFilling`: for the small square tiles of the admin. A picture with its own background fills
    the tile and loses a little at the edges; a logo or a very wide picture stays whole. */
 window.FolderPicture = function ({ src, className, alt = '', isFilling }) {
-  const [look, setLook] = React.useState(null);
-  const [isPlain, setIsPlain] = React.useState(false); // the host does not allow reading the image
+  // Both are kept with the picture they belong to, so a new one starts without them. An effect that
+  // cleared them instead would run after a picture from the cache has loaded, and take its look away.
+  const [loaded, setLoaded] = React.useState({ src: '', look: null });
+  const [plainSrc, setPlainSrc] = React.useState(''); // the host does not allow reading the image
+  const look = loaded.src === src ? loaded.look : null;
+  const isPlain = !!src && plainSrc === src;
   const [isEarly, setIsEarly] = React.useState(false);
-  React.useEffect(() => { setLook(null); setIsPlain(false); }, [src]);
   React.useEffect(() => {
     let isGone = false;
     window.whenPageIdle.then(() => { if (!isGone) setIsEarly(true); });
     return () => { isGone = true; };
   }, []);
-  const inset = look && !look.background ? '8%' : 0;
-  const isCover = isFilling && look && look.background && look.ratio > .5 && look.ratio < 2;
+  const inset = look && look.isLogo ? '8%' : 0;
+  const isCover = isFilling && look && !look.isLogo && look.ratio > .5 && look.ratio < 2;
   return (
     <span className={className} style={{ containerType: 'size', background: (look && look.background) || undefined }}>
       <span style={{
@@ -1137,7 +1155,7 @@ window.FolderPicture = function ({ src, className, alt = '', isFilling }) {
       }}>
         {src && <img key={src + isPlain} src={src} alt={alt} loading={isEarly ? 'eager' : 'lazy'} decoding="async" fetchpriority="low" crossOrigin={isPlain ? undefined : 'anonymous'}
           style={look ? window.imageBoxStyle(look.box) : { width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
-          onLoad={(e) => setLook(isPlain ? null : window.folderLook(e.currentTarget))} onError={() => setIsPlain(true)} />}
+          onLoad={(e) => setLoaded({ src, look: isPlain ? null : window.folderLook(e.currentTarget) })} onError={() => setPlainSrc(src)} />}
       </span>
     </span>
   );

@@ -34,8 +34,10 @@ function edgeColour(img, box) {
   } catch (e) { return null; }
 }
 
-/* `shapes`: [{ id, label, w, h }]. `onSave(dataUrl)`. */
-function CropModal({ src, shapes, shape: firstShape, title, outputType = 'image/webp', onCancel, onSave }) {
+/* `shapes`: [{ id, label, w, h }]. `onSave(dataUrl)`.
+   `isFolder`: for a picture on a folder, which is shown without its blank edges. An image without
+   a background gets white or black, and one made smaller its own colour, so the size set here stays. */
+function CropModal({ src, shapes, isFolder, shape: firstShape, title, outputType = 'image/webp', onCancel, onSave }) {
   const { AdminIcon, Btn } = window.ADMIN_UI;
   const stageRef = useRef(null);
   const imgRef = useRef(null);
@@ -44,7 +46,7 @@ function CropModal({ src, shapes, shape: firstShape, title, outputType = 'image/
   const [shapeId, setShapeId] = useState(firstShape || shapes[0].id);
   const [zoom, setZoom] = useState(1);            // 1: the whole image fits the frame
   const [at, setAt] = useState({ x: 0, y: 0 });   // image centre from the frame centre, in frame widths
-  const [background, setBackground] = useState(null);
+  const [picked, setBackground] = useState(null);
   const [saveErr, setSaveErr] = useState(null);
 
   useLayoutEffect(() => {
@@ -56,6 +58,9 @@ function CropModal({ src, shapes, shape: firstShape, title, outputType = 'image/
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  const auto = isFolder && image ? image.backdrop || (zoom < 1 ? image.edge : null) : null;
+  const background = picked || auto;
 
   /* ---------- geometry ---------- */
   const shape = shapes.find(({ id }) => id === shapeId) || shapes[0];
@@ -95,7 +100,7 @@ function CropModal({ src, shapes, shape: firstShape, title, outputType = 'image/
   const onImgLoad = (e) => {
     const img = e.currentTarget;
     const box = window.imageBox(img);
-    setImage({ w: img.naturalWidth * box.w, h: img.naturalHeight * box.h, box, edge: edgeColour(img, box) });
+    setImage({ w: img.naturalWidth * box.w, h: img.naturalHeight * box.h, box, edge: edgeColour(img, box), backdrop: window.imageBackdrop(img, box) });
   };
 
   const onPointerDown = (e) => {
@@ -217,7 +222,7 @@ function CropModal({ src, shapes, shape: firstShape, title, outputType = 'image/
             <div className="cropctl__row">
               <span className="cropctl__lbl">Background</span>
               <div className="cropctl__swatches" role="group" aria-label="Background">
-                <button type="button" className="swatch swatch--none" data-on={!background} aria-pressed={!background} aria-label="No background" title="No background" onClick={() => setBackground(null)} />
+                {!auto && <button type="button" className="swatch swatch--none" data-on={!background} aria-pressed={!background} aria-label="No background" title="No background" onClick={() => setBackground(null)} />}
                 {swatches.map((colour) => {
                   const name = image && colour === image.edge ? 'Colour from the image' : colour;
                   return <button key={colour} type="button" className="swatch" data-on={background === colour} aria-pressed={background === colour} aria-label={name} title={name} style={{ background: colour }} onClick={() => setBackground(colour)} />;
@@ -229,7 +234,7 @@ function CropModal({ src, shapes, shape: firstShape, title, outputType = 'image/
             </div>
           </div>
           <p className="helptext cropnote">
-            Drag the image to move it. {hasGaps && !background ? 'The space around it stays see-through. Pick a background to fill it.' : 'What is inside the frame gets saved.'}
+            Drag the image to move it. {hasGaps && auto && !picked ? 'The background was picked to suit it, so it keeps this size on the folder.' : hasGaps && !background ? isFolder ? 'On the folder, its own colours fill the sides.' : 'The space around it stays see-through. Pick a background to fill it.' : 'What is inside the frame gets saved.'}
           </p>
           {saveErr && <p className="helptext cropnote" role="alert" style={{ color: 'var(--danger)' }}>{saveErr}</p>}
         </div>
@@ -377,7 +382,7 @@ function ImageSlot({ label, value, target, shape, hint, card, previewW = 90, out
       <input ref={inputRef} type="file" accept="image/*" hidden onChange={(e) => { handleFiles(e.target.files); e.target.value = ''; }} />
       {raw && (
         // On the page itself: inside a row its buttons would take the small size of the row's buttons.
-        ReactDOM.createPortal(<CropModal src={raw.startsWith('data:') ? raw : window.assetUrl(raw)} shapes={shapes} shape={shape} outputType={outputType} title={label}
+        ReactDOM.createPortal(<CropModal src={raw.startsWith('data:') ? raw : window.assetUrl(raw)} shapes={shapes} shape={shape} outputType={outputType} title={label} isFolder={card === 'folder'}
           onCancel={() => setRaw(null)} onSave={onCropped} />, document.body)
       )}
     </>
