@@ -1886,7 +1886,7 @@ function ExpertiseWindow() {
         {view !== 'icons' &&
           <div className="expertise-card__part">
             <div className="expertise-card__title">{e.title}</div>
-            <div className="expertise-card__sub">{e.sub}</div>
+            {view !== 'grid' && <div className="expertise-card__sub">{e.sub}</div>}
           </div>}
       </button>);
   };
