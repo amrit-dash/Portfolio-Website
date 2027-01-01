@@ -755,7 +755,7 @@ html .boot[data-style="accent"] {
 .window__meta { opacity: .55; }
 .window__tool { flex: none; display: grid; place-items: center; width: 30px; height: 26px; margin: -4px -4px -4px 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; position: relative; }
 .window__tool::after { content: ''; position: absolute; inset: -8px -6px; } /* easier to tap */
-.window__tool:hover { color: var(--accent); background: color-mix(in oklab, var(--accent) 12%, transparent); }
+@media (hover: hover) { .window__tool:hover { color: var(--accent); background: color-mix(in oklab, var(--accent) 12%, transparent); } }
 .window__tool:focus-visible { outline: 2px solid var(--accent); }
 .window__body { padding: 28px; position: relative; }
 
@@ -1455,17 +1455,18 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   width: 100%; height: 100%; object-fit: cover; display: block;
   filter: saturate(.85);
 }
-.about-reel {
+/* A row of slides, one in view (`useReel`) */
+.reel {
   display: flex; width: 100%; height: 100%;
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
   scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
   cursor: grab; user-select: none; -webkit-user-select: none;
 }
-.about-reel::-webkit-scrollbar { display: none; }
-.about-reel[data-dragging] { cursor: grabbing; }
-.about-reel__slide { flex: none; width: 100%; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; }
-.about-photo:has(.about-reel:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
-.about-reel:focus { outline: none; }
+.reel::-webkit-scrollbar { display: none; }
+.reel[data-dragging] { cursor: grabbing; }
+.reel__slide { flex: none; width: 100%; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; }
+.about-photo:has(.reel:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.reel:focus { outline: none; }
 .about-photo::after {
   content: '';
   position: absolute; inset: 0;
@@ -1596,6 +1597,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   text-align: left;
   width: 100%;
 }
+.expertise-card__part { display: contents; } /* two boxes only in the carousel of phones */
 .expertise-card:hover {
   border-color: var(--accent);
   transform: translateY(-2px);
@@ -1745,6 +1747,8 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .tl__step[data-present]::before { left: 0; top: 6px; box-sizing: border-box; width: 7px; height: 7px; border: 1.5px solid var(--accent); background: var(--exp-solid); }
 .tl__step[data-present][data-open]::before { background: var(--accent); box-shadow: inset 0 0 0 1px var(--exp-solid-on); }
 .tl__step[data-open] { color: var(--fg); }
+.tl[data-sidebar] .tl__card .tl__name { font-size: 15.5px; }
+.tl[data-sidebar] .tl__card :is(.tl__role, .tl__step) { font-size: 10.5px; }
 /* The job that goes on: its line runs on to "now". Beside the details it is lit only while that job
    is open. */
 .tl__row--now:has(+ [data-ongoing])::before { bottom: 0; }
@@ -1888,13 +1892,6 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .tl:not([data-sidebar]) .tl__card:not(:has(.tl__step)) .tl__open { top: 15px; bottom: auto; } /* one role: a low card, with its text at the bottom end */
 .tl:not([data-sidebar]) .tl__bang-text { left: var(--blocks); }
 @media (max-width: 350px) { .tl__passing b { font-size: 10.5px; } }
-/* Small phones: a smaller icon leaves room for the title, and below 350px the title goes under it. */
-@media (max-width: 374px) { .expertise-grid .expertise-card { --tile: 40px; } }
-@media (max-width: 350px) {
-  .expertise-grid .expertise-card { --tile: 46px; grid-template-rows: auto auto auto 1fr; }
-  .expertise-card .expertise-card__title { grid-area: 3 / 1 / auto / -1; margin-top: 8px; font-size: 13.5px; }
-  .expertise-card .expertise-card__sub { grid-row: 4; margin-top: 3px; }
-}
 /* The clock is at the right end, and its dashes fill all the way to the dot, towards it like on desktop. */
 .tl:not([data-sidebar]) .tl__clock { text-align: right; }
 .tl:not([data-sidebar]) .tl__clock[data-face="uptime"] { grid-template-columns: minmax(0, 1fr) 34px; column-gap: 12px; }
@@ -3025,15 +3022,40 @@ button.exp-detail__company:hover { color: var(--accent); }
     min-width: 0;
   }
   .expertise-grid { gap: 8px; }
-  /* The icon with number and title beside it, and the tools in a line of their own, all to the right edge. */
   #expertise .window__body { padding: 12px; }
-  .expertise-card { --tile: 46px; container-type: inline-size; grid-template: auto 1fr auto / var(--tile) minmax(0, 1fr); align-content: start; padding: 10px; column-gap: 6px; }
-  .expertise-card__icon { grid-area: 1 / 1 / span 2; align-self: start; width: var(--tile); height: var(--tile); border-radius: 8px; }
-  .expertise-card__icon :is(svg, .skillicon) { width: 29px !important; height: 29px !important; }
+  #expertise .window__meta { margin-right: 8px; }
   .projects-tools__count { font-size: 10.5px; letter-spacing: .03em; }
-  .expertise-card__num { font-size: 9.5px; }
-  .expertise-card__title { align-self: end; margin: 3px 0 0; font-size: min(13.5px, calc((100cqi - var(--tile) - 6px) / var(--word))); line-height: 1.2; text-align: right; }
-  .expertise-card__sub { grid-column: 1 / -1; margin-top: 8px; font-size: 11px; text-align: right; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .expertise-card { grid-template: auto auto 1fr / 44px minmax(0, 1fr); padding: 12px; column-gap: 8px; }
+  .expertise-card__icon { grid-row: 1; width: 44px; height: 44px; border-radius: 8px; }
+  .expertise-card__icon :is(svg, .skillicon) { width: 24px !important; height: 24px !important; }
+  .expertise-card__title, .expertise-card__sub { grid-column: 1 / -1; }
+  .expertise-card__title { margin: 10px 0 3px; font-size: 14.5px; line-height: 1.25; }
+  .expertise-card__sub { font-size: 11px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  /* Only the icons, each with its number below */
+  .expertise-grid[data-view="icons"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  [data-view="icons"] .expertise-card { grid-template: auto auto / 1fr; justify-items: center; gap: 7px; padding: 12px 2px 9px; }
+  [data-view="icons"] .expertise-card__icon { grid-row: auto; width: 34px; height: 34px; border: 0; background: none !important; box-shadow: none !important; }
+  [data-view="icons"] .expertise-card__icon :is(svg, .skillicon) { width: 30px !important; height: 30px !important; }
+  [data-view="icons"] .expertise-card__num { font-size: 9.5px; letter-spacing: .06em; }
+  /* One card at a time: the icon with the number below it, title and tools beside them */
+  #expertise .window__body:has(.expertise-reel) { padding: 14px 4px 12px; }
+  .expertise-reel { display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; }
+  .expertise-reel .reel__slide { height: auto; display: flex; padding: 1px 3px; }
+  .expertise-reel .expertise-card { grid-template: auto / auto minmax(0, 1fr); align-items: center; gap: 14px; padding: 12px 14px; transform: none; }
+  .expertise-reel .expertise-card__part { display: block; min-width: 0; }
+  .expertise-reel .expertise-card__icon { width: 56px; height: 56px; border-radius: 10px; }
+  .expertise-reel .expertise-card__icon :is(svg, .skillicon) { width: 32px !important; height: 32px !important; }
+  .expertise-reel .expertise-card__num { margin-top: 6px; text-align: center; letter-spacing: .06em; }
+  .expertise-reel .expertise-card__title { margin: 0 0 4px; font-size: 17px; overflow-wrap: anywhere; }
+  .expertise-reel .expertise-card__sub { display: block; font-size: 12px; }
+  .expertise-reel__go { display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--fg-dim); }
+  .expertise-reel__go span { width: 9px; height: 9px; margin-left: 4px; border: solid; border-width: 0 0 2px 2px; transform: rotate(45deg); }
+  .expertise-reel__go[data-next] span { margin: 0 4px 0 0; border-width: 2px 2px 0 0; }
+  .expertise-reel__go:active { color: var(--accent); }
+  .expertise-reel__go:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .expertise-reel__place { grid-column: 2; display: flex; gap: 4px; justify-content: center; margin-top: 12px; }
+  .expertise-reel__place i { width: 10px; height: 2px; border-radius: 1px; background: var(--line-2); transition: background .3s; }
+  .expertise-reel__place i[data-on] { background: var(--accent); }
   .about-photo { aspect-ratio: 5 / 6; }
   .about-photo img { object-position: 50% 25%; }
   .about-text h2 { margin-bottom: 12px; font-size: 30px; }
@@ -3075,6 +3097,7 @@ button.exp-detail__company:hover { color: var(--accent); }
   .section .window__meta { flex: none; white-space: nowrap; }
   .window__meta .meta-hint { display: none; }
 }
+@media (max-width: 350px) { .expertise-reel .expertise-card { gap: 10px; padding-inline: 10px; } .expertise-reel .expertise-card__title { font-size: 15px; } }
 
 /* ---------- Selection ---------- */
 ::selection { background: var(--selection-bg); color: var(--selection-fg); }

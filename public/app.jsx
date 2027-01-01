@@ -291,6 +291,25 @@ function Icon({ name, size = 18 }) {
           <rect x="4" y="4" width="8.500" height="6" rx="1.500" />
           <rect x="4" y="13" width="8.500" height="6.500" rx="1.500" />
         </svg>);
+    case 'view-reel': // one card between two arrows
+      return (
+        <svg {...common}>
+          <rect x="7" y="6" width="10" height="12" rx="2" />
+          <path d="M4 9.500L2 12l2 2.500M20 9.500l2 2.500-2 2.500" />
+        </svg>);
+    case 'view-grid':
+      return (
+        <svg {...common}>
+          <rect x="4" y="4" width="6.500" height="6.500" rx="1.500" />
+          <rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500" />
+          <rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500" />
+          <rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.500" />
+        </svg>);
+    case 'view-icons':
+      return (
+        <svg {...common} strokeWidth="3">
+          <path d="M5 5h.01M12 5h.01M19 5h.01M5 12h.01M12 12h.01M19 12h.01M5 19h.01M12 19h.01M19 19h.01" />
+        </svg>);
     case 'folders': // a list beside a page
       return (
         <svg {...common}>
@@ -1250,6 +1269,7 @@ function visitorPick(key, values) {
 }
 const botLookPick = visitorPick('amritos.botLook', ['terminal', 'modern']);
 const workLayoutPick = visitorPick('amritos.workLayout', ['timeline', 'folders']);
+const expertiseViewPick = visitorPick('amritos.expertiseView', ['reel', 'grid', 'icons']);
 function useVisitorPick(store, ownerValue) {
   const [picked, setPicked] = useState(store.value);
   useEffect(() => {
@@ -1533,15 +1553,16 @@ function Hero({ botIcon, botIconColor, botLook }) {
 }
 
 /* =====================================================
-   PHOTO REEL — the photos of the About window. No buttons: it moves on by itself, and a
-   swipe, a sideways scroll, a mouse drag or the arrow keys move it by hand. A copy of the
-   last photo sits before the first and one of the first after the last, so that it runs in
-   a circle; on a copy it jumps to the real one, which looks the same.
+   REEL — a row of slides that moves on by itself, and by hand with a swipe, a sideways
+   scroll, a mouse drag, the arrow keys or `move(1)` and `move(-1)`. The row starts with a copy
+   of the last slide and ends with one of the first, so that it runs in a circle; on a copy it
+   jumps to the real one, which looks the same. The photos of the About window and, on phones,
+   the expertise cards run in one.
    ===================================================== */
 const REEL_WAIT = 5000;
 const REEL_GLIDE = 720;
-function PhotoReel({ photos, onIndex }) {
-  const count = photos.length;
+function useReel(count, onIndex) {
+  const moveRef = useRef(() => {});
   const trackRef = useRef(null);
   const [isSeen, setIsSeen] = useState(false);
   const latest = useRef(onIndex);
@@ -1559,7 +1580,7 @@ function PhotoReel({ photos, onIndex }) {
     const jump = (n) => { slot = n; track.scrollLeft = n * width(); };
     const plan = () => {
       clearTimeout(next);
-      if (!isInView || isTouched || isHovered || drag || still.matches || document.hidden || track.matches(':focus-visible')) return;
+      if (!isInView || isTouched || isHovered || drag || still.matches || document.hidden || track.matches(':focus-visible, :has(:focus-visible)')) return;
       next = setTimeout(() => glide(slot + 1), REEL_WAIT);
     };
     const stop = () => { cancelAnimationFrame(frame); frame = 0; };
@@ -1605,12 +1626,15 @@ function PhotoReel({ photos, onIndex }) {
       clearTimeout(next);
       clearTimeout(rest);
       drag = { id: e.pointerId, x: e.clientX, from: track.scrollLeft, slot, last: e.clientX, time: e.timeStamp, speed: 0 };
-      track.setPointerCapture(e.pointerId);
-      track.style.scrollSnapType = 'none';
-      track.dataset.dragging = 'true';
     };
     const onMove = (e) => {
       if (!drag || e.pointerId !== drag.id) return;
+      if (!track.dataset.dragging) { // a click on a slide is not a drag
+        if (Math.abs(e.clientX - drag.x) < 6) return;
+        track.setPointerCapture(e.pointerId);
+        track.style.scrollSnapType = 'none';
+        track.dataset.dragging = 'true';
+      }
       const passed = Math.max(1, e.timeStamp - drag.time);
       drag.speed = (e.clientX - drag.last) / passed;
       drag.last = e.clientX;
@@ -1621,6 +1645,7 @@ function PhotoReel({ photos, onIndex }) {
       if (!drag || e.pointerId !== drag.id) return;
       const { x, last, speed, slot: from } = drag;
       drag = null;
+      if (!track.dataset.dragging) { plan(); return; }
       delete track.dataset.dragging;
       const moved = last - x;
       const isFar = Math.abs(moved) > width() * .18 || (Math.abs(speed) > .4 && Math.abs(moved) > 12);
@@ -1630,11 +1655,18 @@ function PhotoReel({ photos, onIndex }) {
       const way = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
       if (!way || e.altKey || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
+      moveRef.current(way);
+    };
+    moveRef.current = (way) => {
       if (frame) { stop(); jump(real(slot)); }
       glide(slot + way);
     };
     const onEnter = (e) => { if (e.pointerType === 'mouse') { isHovered = true; clearTimeout(next); } };
-    const onLeave = () => { isHovered = false; plan(); };
+    const onLeave = () => {
+      isHovered = false;
+      if (drag && !track.dataset.dragging) drag = null; // pressed, but left before it became a drag
+      plan();
+    };
 
     const watch = window.IntersectionObserver && new IntersectionObserver(([entry]) => {
       isInView = entry.isIntersecting;
@@ -1661,16 +1693,21 @@ function PhotoReel({ photos, onIndex }) {
       document.removeEventListener('visibilitychange', plan);
     };
   }, [count]);
+  return { trackRef, isSeen, move: (way) => moveRef.current(way) };
+}
 
+function PhotoReel({ photos, onIndex }) {
+  const count = photos.length;
+  const { trackRef, isSeen } = useReel(count, onIndex);
   const row = [photos[count - 1], ...photos, photos[0]];
   return (
-    <div className="about-reel" ref={trackRef} tabIndex={0} role="group" aria-roledescription="carousel"
+    <div className="reel" ref={trackRef} tabIndex={0} role="group" aria-roledescription="carousel"
       aria-label={`${count} photos of Amrit Dash. Swipe, drag or use the arrow keys.`}>
       {row.map((photo, i) => {
         const isCopy = i === 0 || i === count + 1;
         // The other photos load once the window is in view.
         return (
-          <div className="about-reel__slide" key={i} aria-hidden={isCopy || undefined}>
+          <div className="reel__slide" key={i} aria-hidden={isCopy || undefined}>
             {(i === 1 || isSeen) &&
               <img src={photo.src} alt={isCopy ? '' : `Amrit Dash, photo ${i} of ${count}`} draggable={false}
                 loading={i === 1 ? 'lazy' : undefined} decoding="async" fetchpriority="low" />}
@@ -1782,15 +1819,36 @@ function ShowMore({ isOpen, more, onToggle }) {
   );
 }
 
-/* About how wide the longest word of a title is, in em. On phones the title is beside the icon, and
-   its size follows from this, so that no word is wider than its place (styles.css). */
-const widestWord = (title) => Math.max(1, ...String(title || '').split(/\s+/).map((word) =>
-  [...word].reduce((sum, c) => sum + (/[fijlrtI.,]/.test(c) ? .36 : /[mwMW]/.test(c) ? .86 : .6), 0)));
+/* The cards on phones: one at a time, with a button on each side. */
+function ExpertiseReel({ count, slide }) {
+  const [at, setAt] = useState(0);
+  const { trackRef, move } = useReel(count, setAt);
+  const row = [count - 1, ...Array(count).keys(), 0];
+  return (
+    <div className="expertise-reel" role="group" aria-roledescription="carousel" aria-label="Expertise">
+      <button type="button" className="expertise-reel__go" onClick={() => move(-1)} aria-label="Previous"><span /></button>
+      <div className="reel" ref={trackRef}>
+        {row.map((n, i) => {
+          const isCopy = i === 0 || i === count + 1;
+          return <div className="reel__slide" key={i} aria-hidden={isCopy || undefined}>{slide(n, i - 1 !== at)}</div>;
+        })}
+      </div>
+      <button type="button" className="expertise-reel__go" data-next onClick={() => move(1)} aria-label="Next"><span /></button>
+      <div className="expertise-reel__place" aria-hidden="true">{Array.from({ length: count }, (_, i) => <i key={i} data-on={i === at || undefined} />)}</div>
+    </div>
+  );
+}
 
 function ExpertiseWindow() {
   const EXPERTISE = useSiteContent().expertise || [];
   const [skills, setSkills] = useSkillFilter();
-  const [isLong, setIsLong] = useState(false); // phones start with the first 4 (styles.css)
+  const [isLong, setIsLong] = useState(false); // the grid on phones starts with the first 4 (styles.css)
+  // Phones have three views; wider screens always show all cards.
+  const isPhone = useMaxWidth(540);
+  const [picked, pickView] = useVisitorPick(expertiseViewPick, 'reel');
+  const view = !isPhone ? undefined : picked === 'reel' && EXPERTISE.length < 2 ? 'grid' : picked;
+  const nextView = { reel: 'grid', grid: 'icons', icons: 'reel' }[view];
+  const nextLabel = { reel: 'Show one at a time', grid: 'Show as a grid', icons: 'Show only the icons' }[nextView];
 
   // A card shows only its own projects; the pills above the folders combine several.
   const handleClick = (icon) => {
@@ -1805,6 +1863,34 @@ function ExpertiseWindow() {
     }
   };
 
+  // `isAside`: a card of the carousel that is not in view.
+  const card = (e, i, isAside) => {
+    const isActive = skills.includes(e.icon);
+    const reveal = view ? {} : { 'data-reveal': true, 'data-reveal-type': 'up', 'data-reveal-delay': Math.min(i, 5) };
+    return (
+      <button
+        type="button"
+        key={e.num}
+        className="expertise-card"
+        {...reveal}
+        data-active={isActive}
+        onClick={() => handleClick(e.icon)}
+        tabIndex={isAside ? -1 : undefined}
+        aria-pressed={isActive}
+        aria-label={view === 'icons' ? e.title : undefined}
+        title={isActive ? 'Click again to clear filter' : 'Filter projects by ' + e.title}>
+        <div className="expertise-card__part">
+          <div className="expertise-card__icon"><Icon name={e.icon} size={30} /></div>
+          <div className="expertise-card__num">MOD_{e.num}</div>
+        </div>
+        {view !== 'icons' &&
+          <div className="expertise-card__part">
+            <div className="expertise-card__title">{e.title}</div>
+            <div className="expertise-card__sub">{e.sub}</div>
+          </div>}
+      </button>);
+  };
+
   return (
     <section id="expertise" className="section" style={{ paddingTop: '40px' }}>
       <div className="section__label" data-reveal data-reveal-type="left">/EXPERTISE.SYS</div>
@@ -1813,30 +1899,16 @@ function ExpertiseWindow() {
           <div className="window__lights"><span /><span /><span /></div>
           <div className="window__title">~/system/expertise<span className="meta-hint"> - installed_modules.list</span></div>
           <div className="window__meta">{EXPERTISE.length.toString().padStart(2, '0')} modules<span className="meta-hint"> · click to filter</span></div>
+          {view &&
+            <button type="button" className="window__tool" onClick={() => pickView(nextView)} title={nextLabel} aria-label={nextLabel}>
+              <Icon name={`view-${nextView}`} size={16} />
+            </button>}
         </div>
         <div className="window__body" data-comment-anchor="fe2f9673c1-div-233-9">
-          <div className="expertise-grid" data-short={!isLong || undefined}>
-            {EXPERTISE.map((e, i) =>
-              <button
-                type="button"
-                key={e.num}
-                className="expertise-card"
-                style={{ '--word': widestWord(e.title).toFixed(2) }}
-                data-reveal
-                data-reveal-type="up"
-                data-reveal-delay={Math.min(i, 5)}
-                data-active={skills.includes(e.icon)}
-                onClick={() => handleClick(e.icon)}
-                aria-pressed={skills.includes(e.icon)}
-                title={skills.includes(e.icon) ? 'Click again to clear filter' : 'Filter projects by ' + e.title}>
-                <div className="expertise-card__icon"><Icon name={e.icon} size={30} /></div>
-                <div className="expertise-card__num">MOD_{e.num}</div>
-                <div className="expertise-card__title">{e.title}</div>
-                <div className="expertise-card__sub">{e.sub}</div>
-              </button>
-            )}
-          </div>
-          {EXPERTISE.length > 4 &&
+          {view === 'reel'
+            ? <ExpertiseReel count={EXPERTISE.length} slide={(i, isAside) => card(EXPERTISE[i], i, isAside)} />
+            : <div className="expertise-grid" key={view || 'wide'} data-view={view} data-short={(view === 'grid' && !isLong) || undefined}>{EXPERTISE.map((e, i) => card(e, i))}</div>}
+          {view === 'grid' && EXPERTISE.length > 4 &&
             <ShowMore isOpen={isLong} more={`Show all ${EXPERTISE.length}`} onToggle={() => setIsLong(!isLong)} />
           }
         </div>
