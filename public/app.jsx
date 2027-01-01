@@ -2419,7 +2419,8 @@ function drawSand(canvas, { now, total, isTurning, isStill }) {
   const [width, height] = [canvas.width, canvas.height];
   const ms = now.getMinutes() * 60000 + now.getSeconds() * 1000 + now.getMilliseconds();
   const gone = isTurning ? SAND.length : Math.round(SAND.length * ms / 3600000);
-  const dot = (x, y, seed) => { pen.globalAlpha = .45 + .5 * chance(seed); pen.fillRect(x, y, 1, 1); };
+  const solid = document.documentElement.dataset.theme === 'light' ? .75 : .45; // on light ground, faint grains get lost
+  const dot = (x, y, seed) => { pen.globalAlpha = solid + (.95 - solid) * chance(seed); pen.fillRect(x, y, 1, 1); };
   pen.clearRect(0, 0, width, height);
   pen.fillStyle = getComputedStyle(canvas).color;
   SAND.forEach(({ x, y }, i) => dot(x, i < gone ? height - 1 - y : y, x * 7 + y * 13));
@@ -2448,7 +2449,12 @@ const Hourglass = React.memo(function Hourglass({ isTurning, isPaused }) {
     const draw = () => drawSand(el, { now: new Date(), total, isTurning, isStill });
     draw();
     if (isTurning || isPaused) return undefined;
-    if (isStill || !window.IntersectionObserver) { const timer = setInterval(draw, 5000); return () => clearInterval(timer); }
+    if (isStill || !window.IntersectionObserver) {
+      const timer = setInterval(draw, 5000);
+      const theme = new MutationObserver(draw); // the sand takes the color of the theme at once
+      theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+      return () => { clearInterval(timer); theme.disconnect(); };
+    }
     let frame = 0;
     const step = () => { draw(); frame = requestAnimationFrame(step); };
     const seen = new IntersectionObserver((entries) => {

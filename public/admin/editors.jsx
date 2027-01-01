@@ -20,7 +20,7 @@ const TYPE_OPTIONS = [
   { value: 'retro', label: 'Retro · Press Start' },
 ];
 const BOOT_ANIMS = [
-  { value: 'click', label: 'Click', hint: 'the rows jump into place, like an old CRT' },
+  { value: 'click', label: 'Click', hint: 'the rows jump into place' },
   { value: 'rows', label: 'Shake', hint: 'every row shakes, then locks in' },
   { value: 'drop', label: 'Drop', hint: 'the rows fall in and stack up' },
   { value: 'scan', label: 'Scan', hint: 'the rows light up from top to bottom' },
@@ -1059,7 +1059,7 @@ function AppearanceEditor({ content, setAt }) {
   const editingSlot = editingCustomId ? customVibes.find((s) => s.id === editingCustomId) : null;
 
   return (
-    <div className="canvas--narrow">
+    <div className="canvas--narrow appearance">
       <PageHead eyebrow="/APPEARANCE.CFG" title="Appearance & cosmetics">Every site-wide tweak in one place — these become the published defaults visitors land on. Start from a vibe, then fine-tune below.</PageHead>
 
       <Panel
@@ -1125,19 +1125,23 @@ function AppearanceEditor({ content, setAt }) {
         )}
       </Panel>
 
-      <Panel title="Work history">
-        <Field label="Layout" className="field--last" hint="Visitors can switch it with the button in the window header."><Segmented value={c.workLayout === 'folders' ? 'folders' : 'timeline'} options={[{ value: 'timeline', label: 'Timeline' }, { value: 'folders', label: 'Folders' }]} onChange={(v) => setCosAt('cosmetics.workLayout', v)} /></Field>
-        <ToggleRow title="Show full logos" sub="the wide logo at the top right, with the dates below the title. Off: it stays stored, and the dates move to the right" value={!!c.workFullLogo} onChange={(v) => setCosAt('cosmetics.workFullLogo', v)} />
-      </Panel>
+      <div className="grid2 looks">
+        <Panel title="Work history">
+          <Field label="Layout" className="field--last" hint="visitors can switch it"><Segmented value={c.workLayout === 'folders' ? 'folders' : 'timeline'} options={[{ value: 'timeline', label: 'Timeline' }, { value: 'folders', label: 'Folders' }]} onChange={(v) => setCosAt('cosmetics.workLayout', v)} /></Field>
+          <ToggleRow title="Show full logos" sub="the wide logo at the top right, dates below the title" value={!!c.workFullLogo} onChange={(v) => setCosAt('cosmetics.workFullLogo', v)} />
+        </Panel>
 
-      <Panel title="Menu bar">
-        <Field label="In light mode" hint={MENU_BARS_LIGHT.find((a) => a.value === (c.menuBarLight || 'accent'))?.hint}><Segmented value={c.menuBarLight || 'accent'} options={MENU_BARS_LIGHT} onChange={(v) => setCosAt('cosmetics.menuBarLight', v)} /></Field>
-        <Field label="In dark mode" className="field--last" hint={MENU_BARS_DARK.find((a) => a.value === (c.menuBarDark || 'dark'))?.hint}><Segmented value={c.menuBarDark || 'dark'} options={MENU_BARS_DARK} onChange={(v) => setCosAt('cosmetics.menuBarDark', v)} /></Field>
-      </Panel>
+        <Panel title="Menu bar">
+          <Field label="In light mode" hint={MENU_BARS_LIGHT.find((a) => a.value === (c.menuBarLight || 'accent'))?.hint}><Segmented value={c.menuBarLight || 'accent'} options={MENU_BARS_LIGHT} onChange={(v) => setCosAt('cosmetics.menuBarLight', v)} /></Field>
+          <Field label="In dark mode" className="field--last" hint={MENU_BARS_DARK.find((a) => a.value === (c.menuBarDark || 'dark'))?.hint}><Segmented value={c.menuBarDark || 'dark'} options={MENU_BARS_DARK} onChange={(v) => setCosAt('cosmetics.menuBarDark', v)} /></Field>
+        </Panel>
+      </div>
 
-      <Panel title="Splash screen">
-        <Field label="Animation" hint={BOOT_ANIMS.find((a) => a.value === (c.bootAnim || 'click'))?.hint}><Segmented value={c.bootAnim || 'click'} options={BOOT_ANIMS} onChange={(v) => setCosAt('cosmetics.bootAnim', v)} /></Field>
-        <Field label="Style" className="field--last" hint={BOOT_STYLES.find((a) => a.value === (c.bootStyle || 'terminal'))?.hint}><Segmented value={c.bootStyle || 'terminal'} options={BOOT_STYLES} onChange={(v) => setCosAt('cosmetics.bootStyle', v)} /></Field>
+      <Panel title="Splash screen" className="looks">
+        <div className="looks__pair">
+          <Field label="Animation" hint={BOOT_ANIMS.find((a) => a.value === (c.bootAnim || 'click'))?.hint}><Segmented value={c.bootAnim || 'click'} options={BOOT_ANIMS} onChange={(v) => setCosAt('cosmetics.bootAnim', v)} /></Field>
+          <Field label="Style" className="field--last" hint={BOOT_STYLES.find((a) => a.value === (c.bootStyle || 'terminal'))?.hint}><Segmented value={c.bootStyle || 'terminal'} options={BOOT_STYLES} onChange={(v) => setCosAt('cosmetics.bootStyle', v)} /></Field>
+        </div>
       </Panel>
 
       <button
@@ -1179,10 +1183,10 @@ function AppearanceEditor({ content, setAt }) {
             }} /></Field>
             <p className="helptext" style={{ margin: '4px 0 0' }}>Patterns marked <span className="mono">✦ animated</span> open the animated wallpaper panel below for motion and per-pattern controls.</p>
             {!bgAnimated && (
-              <>
+              <div className="looks__pair looks__pair--even" style={{ marginTop: 12 }}>
                 <Field label="Pattern brightness" hint="faint ← → vivid"><RangeRow label="Brightness" value={c.wallpaperBrightness == null ? 50 : c.wallpaperBrightness} min={0} max={100} step={5} unit="" onChange={(v) => setCosAt('cosmetics.wallpaperBrightness', v)} /></Field>
                 <Field label="Pattern density" hint="sparse ← → dense"><RangeRow label="Density" value={c.wallpaperIntensity == null ? 50 : c.wallpaperIntensity} min={0} max={100} step={5} unit="" onChange={(v) => setCosAt('cosmetics.wallpaperIntensity', v)} /></Field>
-              </>
+              </div>
             )}
             {bgPattern === 'honeycomb' && (
               <Field label="Honeycomb style" hint="outline = wire grid · fill = sparse filled cells"><Select value={c.honeycombStyle || 'outline'} options={HONEYCOMB_STYLE_OPTIONS} onChange={(v) => setCosAt('cosmetics.honeycombStyle', v)} /></Field>
@@ -1195,8 +1199,10 @@ function AppearanceEditor({ content, setAt }) {
               <p className="helptext" style={{ margin: '4px 0 0' }}>Wallpaper tint follows accent (<span className="mono" style={{ color: wallpaperTint }}>{wallpaperTint}</span>).</p>
             )}
             <div className="divider" />
-            <Field label="Vignette intensity" hint="0 off · higher = stronger edge fade"><RangeRow label="Intensity" value={c.vignetteIntensity == null ? 45 : c.vignetteIntensity} min={0} max={100} step={5} unit="" onChange={(v) => setCosAt('cosmetics.vignetteIntensity', v)} /></Field>
-            <Field label="Vignette direction" hint="which edges/corners fade"><Select value={c.vignetteDirection || 'center'} options={VIGNETTE_DIRECTION_OPTIONS} onChange={(v) => setCosAt('cosmetics.vignetteDirection', v)} /></Field>
+            <div className="looks__pair looks__pair--even">
+              <Field label="Vignette intensity" hint="0 off · higher = stronger edge fade"><RangeRow label="Intensity" value={c.vignetteIntensity == null ? 45 : c.vignetteIntensity} min={0} max={100} step={5} unit="" onChange={(v) => setCosAt('cosmetics.vignetteIntensity', v)} /></Field>
+              <Field label="Vignette direction" hint="which edges/corners fade"><Select value={c.vignetteDirection || 'center'} options={VIGNETTE_DIRECTION_OPTIONS} onChange={(v) => setCosAt('cosmetics.vignetteDirection', v)} /></Field>
+            </div>
           </Panel>
 
           {bgAnimated && (

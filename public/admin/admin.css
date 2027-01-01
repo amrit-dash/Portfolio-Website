@@ -1141,6 +1141,20 @@ body::before {
 :is(.panel__actions, .logs__bar) .seg button { min-height: 28px; padding-block: 0; }
 .panel__actions:has(.seg) .btn, .logs__bar .composer__tool { min-height: 36px; }
 
+/* On Appearance the choices are side by side, and each fills its bar. */
+.appearance .seg button { flex: 1 1 auto; }
+.looks.grid2 { align-items: stretch; margin-bottom: 18px; }
+.looks.grid2 > .panel { margin-bottom: 0; }
+.looks .togrow { padding-bottom: 0; }
+.looks__pair { display: grid; grid-template-columns: 1.6fr 1fr; gap: 14px 16px; }
+.looks__pair > .field { margin-bottom: 0; }
+.looks__pair--even { grid-template-columns: 1fr 1fr; column-gap: 28px; }
+.looks__pair .seg button { padding-inline: 8px; }
+@media (max-width: 760px) {
+   .looks.grid2, .looks__pair { grid-template-columns: minmax(0, 1fr); }
+   .looks__pair .seg button { padding-inline: 4px; }
+}
+
 /* swatches */
 .swatches {
    display: flex;
