@@ -2453,9 +2453,12 @@ button.exp-detail__company:hover { color: var(--accent); }
 }
 .projects-picks__label {
   grid-column: 1 / -1; margin: -12px 0 8px 4px;
-  color: var(--accent);
+  color: var(--folder-ink);
   font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase;
 }
+/* Featured folders are gold, the others take the accent. */
+.projects-picks { --folder-tone: oklch(.83 .135 87); --folder-ink: var(--folder-tone); }
+html[data-theme="light"] .projects-picks { --folder-tone: oklch(.77 .135 84); --folder-ink: oklch(.53 .11 78); }
 .projects-picks .folder-icon { width: 100%; }
 .projects-picks .folder-icon__art { --folder: 148px; }
 .projects-picks .folder-icon__label { max-width: 100%; margin-top: 12px; font-size: 13px; }
@@ -2484,13 +2487,13 @@ button.exp-detail__company:hover { color: var(--accent); }
   text-align: center;
 }
 .folder-icon:hover {
-  background: color-mix(in oklab, var(--accent) 8%, transparent);
+  background: color-mix(in oklab, var(--folder-tone, var(--accent)) 8%, transparent);
   transform: translateY(-3px);
 }
 .folder-icon:focus-visible {
   outline: none;
-  border-color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  border-color: var(--folder-tone, var(--accent));
+  background: color-mix(in oklab, var(--folder-tone, var(--accent)) 14%, transparent);
 }
 .folder-icon__art {
   /* A landscape folder: a tab at the back, and the picture on the front. */
@@ -2504,7 +2507,7 @@ button.exp-detail__company:hover { color: var(--accent); }
   /* back, with the tab */
   content: '';
   position: absolute; inset: 0;
-  background: color-mix(in oklab, var(--accent) 72%, #000);
+  background: color-mix(in oklab, var(--folder-tone, var(--accent)) 72%, #000);
   border-radius: 7px;
   /* cut out by a shape, so that the tab and every corner stay round at any size */
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 76' preserveAspectRatio='none'%3E%3Cpath d='M7 0H31Q34.5 0 37 2.3L41.5 6.4Q44 8.5 47.5 8.5H89Q96 8.5 96 15.5V46H0V7Q0 0 7 0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
@@ -2515,7 +2518,7 @@ button.exp-detail__company:hover { color: var(--accent); }
   content: '';
   position: absolute;
   inset: 15% 0 0;
-  background: linear-gradient(180deg, var(--accent) 0%, color-mix(in oklab, var(--accent) 78%, #000) 100%);
+  background: linear-gradient(180deg, var(--folder-tone, var(--accent)) 0%, color-mix(in oklab, var(--folder-tone, var(--accent)) 78%, #000) 100%);
   border-radius: 6px 6px 8px 8px;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.4);
 }
@@ -2542,7 +2545,7 @@ button.exp-detail__company:hover { color: var(--accent); }
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--folder-tone, var(--accent));
   color: var(--bg);
   font-size: 9px;
   font-weight: 700;
@@ -2573,7 +2576,7 @@ button.exp-detail__company:hover { color: var(--accent); }
 .folder-icon__type {
   font-family: var(--font-mono);
   font-size: 10.5px;
-  color: var(--accent);
+  color: var(--folder-ink, var(--accent));
   letter-spacing: .14em;
   font-weight: 500;
   text-transform: lowercase;

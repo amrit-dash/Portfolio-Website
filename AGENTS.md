@@ -201,7 +201,7 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 
 **Splash:** the first visit gets the whole boot, later ones only the wordmark; after three days away the whole boot plays again (`amritos.boot` in `localStorage` holds the time of the last visit, `isShortBoot` in `shared-schema.js` decides). A click or a key goes one step on. `cosmetics.bootAnim` is `click` (default), `rows`, `drop`, `scan`, `type`, `flicker` or `still`, `cosmetics.bootStyle` is `terminal` (default), `clean`, `grid` or `accent` (Appearance, Splash screen); the admin preview plays a new choice at once, `?adminpreview=1&showboot=1` the whole boot and `&showboot=short` the wordmark.
 
-**Featured projects and results:** `projects[].featured` puts a project on the top row of larger folders (the star under Projects, up to 6); a filter shows one list. `projects[].result` is one line above the description in the project window. Never make up a number for it.
+**Featured projects and results:** `projects[].featured` puts a project on the top row of larger, gold folders (the star under Projects, up to 6); a filter shows one list. `projects[].result` is one line above the description in the project window. Never make up a number for it.
 
 **Phones:** expertise has three views up to 540 px: one card at a time (`ExpertiseReel`, the default), a grid of 2 columns (the title at the left, the number above the icon at the right) that starts with 4 cards (`ShowMore`), and only the icons in 4 columns. The button in the window header switches them for that visitor only (`amritos.expertiseView` in `localStorage`). In each of them a card filters the projects. `useReel` moves the cards and the About photos. A role always shows all its points.
 
@@ -210,6 +210,8 @@ Region: `asia-south1`. Keys live in Firestore (`config/llm`, `config/agent`); Fu
 **Share picture:** `public/assets/share.jpg` (1200x630) is what a shared link shows. `index.html`, `llms.txt` and that picture are static: update them by hand when the role changes.
 
 **Project links:** each project has the address `#projects/<id>`.
+
+**Folder pictures:** `folderLook` in `data.jsx` draws the edges of a picture out to both sides of the folder, and gives one without a background white or black (`backdropOf` in `shared-schema.js`). Blank edges are cut off, so the image editor fills them for a thumbnail: white or black behind a see-through image, its own colour around a smaller one. That keeps the size set there.
 
 **Project windows:** `projects[].layout` is `side` (image beside the text), `stacked` (image on top) or `auto` (by image shape). `window.projectLayout` in `data.jsx` decides; projects older than the field have their pick in `PROJECT_LAYOUT_PICKS` there. The drafter and the agent choose a layout for new projects, and the owner can change it under Projects or in Review.
 
