@@ -2480,6 +2480,7 @@ button.exp-detail__company:hover { color: var(--accent); }
 }
 .folder-icon:focus-visible {
   outline: none;
+  border-color: var(--accent);
   background: color-mix(in oklab, var(--accent) 14%, transparent);
 }
 .folder-icon__art {
@@ -2557,11 +2558,9 @@ button.exp-detail__company:hover { color: var(--accent); }
   background: color-mix(in oklab, var(--bg-elev) 80%, transparent);
   letter-spacing: 0;
 }
+/* The tile behind the whole folder is the highlight; the name gets none of its own. */
 .folder-icon:hover .folder-icon__label,
-.folder-icon:focus-visible .folder-icon__label {
-  background: var(--accent);
-  color: var(--accent-fg);
-}
+.folder-icon:focus-visible .folder-icon__label { background: transparent; }
 .folder-icon__type {
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -3106,9 +3105,7 @@ button.exp-detail__company:hover { color: var(--accent); }
 
 /* Inverted selection on filled-accent surfaces — swap fg/bg like cursor difference */
 .btn--primary,
-.user-msg__bubble,
-.folder-icon:hover .folder-icon__label,
-.folder-icon:focus-visible .folder-icon__label {
+.user-msg__bubble {
   --selection-bg: var(--accent-fg);
   --selection-fg: var(--accent);
 }
