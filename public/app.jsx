@@ -2301,28 +2301,78 @@ function NowClock({ isPaused }) {
   );
 }
 
-/* The hourglass holds 60 grains, one for each minute of the hour. They lie in rows, from the cap to
-   the neck, and each row goes from its middle outwards. `GRAINS[i]` is where a grain lies in the top
-   half; the lower half is its mirror image, so a turned glass looks like a new one. */
-const GLASS = { width: 34, height: 52, pitch: 2, top: 4.5 };
-const GRAINS = [10, 10, 10, 8, 8, 6, 4, 2, 1, 1].flatMap((size, row) => Array.from({ length: size }, (_, i) => i)
-  .sort((a, b) => Math.abs(a - (size - 1) / 2) - Math.abs(b - (size - 1) / 2))
-  .map((i) => [(GLASS.width - size * GLASS.pitch) / 2 + i * GLASS.pitch, GLASS.top + row * GLASS.pitch]));
+/* The hourglass. Its sand lies in cells of half a pixel: `SAND` has the ones of the top half in the
+   order they empty, the surface first and its middle before its sides. The lower half is the mirror image
+   and fills in the same order, so a turned glass looks like a new one. */
+const GLASS = { width: 34, height: 52, neck: 26 };
+const chance = (n) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); }; // 0 to 1, always the same for n
+const SAND = (() => {
+  // The wall is a straight line down to 12 and a curve from there to the neck (the path in Hourglass).
+  const curve = (a, b, c, d, t) => a * (1 - t) ** 3 + 3 * b * (1 - t) ** 2 * t + 3 * c * (1 - t) * t ** 2 + d * t ** 3;
+  const wallAt = (y) => { let t = 0; while (t < 1 && curve(12, 19, 21, 26, t) < y) t += .01; return curve(5, 5, 15.5, 15.5, t); };
+  const cells = [];
+  for (let y = 10; y < GLASS.neck * 2; y++) {
+    const half = Math.max(.5, GLASS.width / 2 - wallAt(y / 2) - 1.3) * 2;
+    for (let x = 0; x < GLASS.width * 2; x++) {
+      const side = Math.abs(x + .5 - GLASS.width);
+      if (side <= half) cells.push({ x, y, order: y + side * .35 + chance(x * 131 + y) * 1.6 });
+    }
+  }
+  return cells.sort((a, b) => a.order - b.order);
+})();
 
-/* `fallen` grains of the hour are down. At the full hour the last one is, and the glass turns. */
-const Hourglass = React.memo(function Hourglass({ fallen, isTurning }) {
-  const grain = ([x, y], i) => <rect key={i} x={x + .25} y={y + .25} width="1.5" height="1.5" />;
-  const pile = fallen ? GLASS.height - GRAINS[fallen - 1][1] - 2 : GLASS.height - GLASS.top;
-  const wall = 'V12C5 19 15.500 21 15.500 26S5 33 5 40V50';
+/* The sand of one hour: a random number of grains, about ten a second, each at its own moment. */
+function drawSand(canvas, { now, total, isTurning, isStill }) {
+  const pen = canvas.getContext('2d');
+  const [width, height] = [canvas.width, canvas.height];
+  const ms = now.getMinutes() * 60000 + now.getSeconds() * 1000 + now.getMilliseconds();
+  const gone = isTurning ? SAND.length : Math.round(SAND.length * ms / 3600000);
+  const dot = (x, y, seed) => { pen.globalAlpha = .45 + .5 * chance(seed); pen.fillRect(x, y, 1, 1); };
+  pen.clearRect(0, 0, width, height);
+  pen.fillStyle = getComputedStyle(canvas).color;
+  SAND.forEach(({ x, y }, i) => dot(x, i < gone ? height - 1 - y : y, x * 7 + y * 13));
+  if (isTurning || isStill) return;
+  const floor = gone ? height - 1 - SAND[gone - 1].y : height - 11;
+  const second = Math.floor(ms / 1000);
+  for (let s = Math.max(0, second - 1); s <= second; s++) {
+    const count = window.SHARED_SCHEMA.grainsInSecond(total, s);
+    for (let i = 0; i < count; i++) {
+      const seed = s * 31 + i;
+      const age = ms / 1000 - s - (i + chance(seed)) / count;
+      const y = GLASS.neck * 2 + 14 * age + 95 * age * age;
+      if (age < 0 || y > floor) continue;
+      pen.globalAlpha = .95;
+      pen.fillRect(Math.round(width / 2 - 1 + (chance(seed + .5) - .5) * (1.5 + age * 7)), Math.round(y), 1, 1);
+    }
+  }
+}
+
+const Hourglass = React.memo(function Hourglass({ isTurning }) {
+  const canvas = useRef(null);
+  React.useLayoutEffect(() => {
+    const el = canvas.current;
+    const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const total = 30000 + Math.floor(Math.random() * 12000); // a new number with every load and every hour
+    const draw = () => drawSand(el, { now: new Date(), total, isTurning, isStill });
+    draw();
+    if (isTurning) return undefined;
+    if (isStill || !window.IntersectionObserver) { const timer = setInterval(draw, 5000); return () => clearInterval(timer); }
+    let frame = 0;
+    const step = () => { draw(); frame = requestAnimationFrame(step); };
+    const seen = new IntersectionObserver((entries) => {
+      cancelAnimationFrame(frame);
+      if (entries[entries.length - 1].isIntersecting) step();
+    });
+    seen.observe(el);
+    return () => { seen.disconnect(); cancelAnimationFrame(frame); };
+  }, [isTurning]);
   return (
-    <svg className="tl__glass" viewBox={`0 0 ${GLASS.width} ${GLASS.height}`} data-turning={isTurning || undefined} aria-hidden="true">
-      <g className="tl__sand">
-        {GRAINS.slice(fallen).map(grain)}
-        {GRAINS.slice(0, fallen).map(([x, y], i) => grain([x, GLASS.height - y - 2], i))}
-      </g>
-      {!isTurning && [0, 1].map((i) => <rect key={i} className="tl__falling" x="16.250" y="25" width="1.5" height="1.5" style={{ '--fall': `${pile - 27}px`, animationDelay: `${i * .5}s` }} />)}
-      <path className="tl__glass-line" d={`M5 2${wall}M29 2V12C29 19 18.500 21 18.500 26S29 33 29 40V50M2.500 1.500H31.500M2.500 50.500H31.500`} />
-    </svg>
+    <span className="tl__glass" data-turning={isTurning || undefined} aria-hidden="true">
+      <canvas ref={canvas} width={GLASS.width * 2} height={GLASS.height * 2} />
+      <svg viewBox={`0 0 ${GLASS.width} ${GLASS.height}`}>
+        <path d="M5 2V12C5 19 15.5 21 15.5 26S5 33 5 40V50M29 2V12C29 19 18.5 21 18.5 26S29 33 29 40V50M2.5 1.5H31.5M2.5 50.5H31.5" />
+      </svg>
+    </span>
   );
 });
 
@@ -2332,8 +2382,8 @@ const Hourglass = React.memo(function Hourglass({ fallen, isTurning }) {
    one more each second. */
 function Uptime({ from }) {
   const now = useSecond(false);
-  const [minute, second] = [now.getMinutes(), now.getSeconds()];
-  const isTurning = minute === 0 && second < 2;
+  const second = now.getSeconds();
+  const isTurning = now.getMinutes() === 0 && second < 2;
   const total = Math.max(0, now.getFullYear() * 12 + now.getMonth() - from);
   const [months, setMonths] = useState(0);
   const box = useRef(null);
@@ -2357,7 +2407,7 @@ function Uptime({ from }) {
   const since = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][from % 12]} ${Math.floor(from / 12)}`;
   return (
     <div className="tl__clock tl__clock--glass" data-arrived={second === 0 || undefined} ref={box}>
-      <Hourglass fallen={isTurning ? 60 : minute} isTurning={isTurning} />
+      <Hourglass isTurning={isTurning} />
       <div className="tl__time"><span role="img" aria-label={`${Math.floor(total / 12)} years and ${total % 12} months of work`}>{Math.floor(months / 12)}<i>y</i> {months % 12}<i>m</i></span><span className="tl__minute" style={{ '--second': second + 1 }} aria-hidden="true" /></div>
       <div className="tl__today">uptime since {since}</div>
     </div>
@@ -2515,7 +2565,7 @@ function CareerTimeline({ entries, isSidebar, active, view, isHidden, onOpen }) 
                   <span className="tl__name">{name}<span className="tl__open" aria-hidden="true" /></span>
                   {steps.length
                     ? <span className="tl__steps">
-                      {steps.map((r, n) => <span key={r.id} className="tl__step" data-step={r.id} data-open={(isOpen && view.role === r) || undefined} data-present={r === presentSubRole(entry) || undefined}>{r.name}{n < steps.length - 1 && <span className="tl__step-up" aria-hidden="true" />}</span>)}
+                      {steps.map((r) => <span key={r.id} className="tl__step" data-step={r.id} data-open={(isOpen && view.role === r) || undefined} data-present={r === presentSubRole(entry) || undefined}>{r.name}</span>)}
                     </span>
                     : <span className="tl__role">{experienceView(entry).title}</span>}
                 </span>

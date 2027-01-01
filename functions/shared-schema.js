@@ -1015,6 +1015,12 @@
     return rows;
   }
 
+  /* How many of `total` grains leave the hourglass in one second of the hour (0 to 3599): whole numbers
+     that differ by one at most and add up to the total, like 10, 10, 11. */
+  function grainsInSecond(total, second) {
+    return Math.floor((second + 1) * total / 3600) - Math.floor(second * total / 3600);
+  }
+
   /* A link as it was typed. "example.com" would lead to a page of this site, so it gets https://. */
   function webAddress(href) {
     const text = String(href == null ? '' : href).trim();
@@ -2333,7 +2339,7 @@ function aboutPhotos(about) {
     presentSubRole,
     orderSubRoles,
     setPresentSubRole,
-    experienceView, roleSteps,
+    experienceView, roleSteps, grainsInSecond,
     careerTimeline, headerLogoChoice, headerLogo, webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
     cardItem,
     cardView,

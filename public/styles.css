@@ -1721,21 +1721,19 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 }
 .tl__logo img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
 .tl__text { flex: 1; min-width: 0; }
-.tl__name { display: flex; align-items: baseline; gap: 7px; color: var(--accent); font-size: 13px; font-weight: 600; line-height: 1.35; }
+.tl__name { display: flex; align-items: baseline; gap: 7px; color: var(--accent); font-size: 14.5px; font-weight: 600; line-height: 1.35; }
 .tl__role { display: block; margin-top: 3px; color: var(--fg-dim); font-size: 11.5px; line-height: 1.4; }
-/* The way up inside a company, the latest role on top: one line through all of them, with an arrowhead
-   at each step up. The role held now has a ring. */
+/* The way up inside a company, the latest role on top, drawn like the timeline itself: a dot for each
+   role and one line through them. The role held now has a ring. */
 .tl__steps { display: block; margin-top: 4px; }
 .tl__step { position: relative; display: block; padding: 1.5px 0 1.5px 14px; color: var(--fg-mute); font-size: 11.5px; line-height: 16px; transition: color .15s; }
 .tl__step::before { content: ''; position: absolute; z-index: 1; left: 1px; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: var(--fg-mute); }
-.tl__step:not(:last-child)::after { /* the line, and the arrowhead on top of it */
-  content: ''; position: absolute; left: 0; top: 15px; bottom: -6px; width: 7px; color: color-mix(in oklab, var(--accent) 70%, var(--fg-mute));
-  background: linear-gradient(currentColor, currentColor) 50% 1px / 1px 100% no-repeat;
-}
-.tl__step-up { position: absolute; z-index: 1; left: 1.5px; top: 16px; width: 4px; height: 4px; border: solid color-mix(in oklab, var(--accent) 70%, var(--fg-mute)); border-width: 1px 0 0 1px; transform: rotate(45deg); }
+.tl__step:not(:last-child)::after { content: ''; position: absolute; left: 3px; top: 9px; bottom: -10px; width: 1px; background: var(--rail); }
 .tl__step:first-child { color: var(--fg-dim); }
-.tl__step:first-child::before { background: var(--accent); }
-.tl__step[data-present]::before { left: 0; top: 6px; background: var(--exp-solid); border: 1.5px solid var(--accent); box-sizing: border-box; width: 7px; height: 7px; }
+.tl__step:first-child::before, .tl__step[data-open]::before { background: var(--accent); }
+.tl__steps:has([data-open]) .tl__step:not([data-open], [data-present])::before { background: var(--fg-mute); }
+.tl__step[data-present]::before { left: 0; top: 6px; box-sizing: border-box; width: 7px; height: 7px; border: 1.5px solid var(--accent); background: var(--exp-solid); }
+.tl__step[data-present][data-open]::before { background: var(--accent); box-shadow: inset 0 0 0 1px var(--exp-solid-on); }
 .tl__step[data-open] { color: var(--fg); }
 /* The job that goes on: its line runs on to "now", with a light on its way up. */
 .tl__row--now:has(+ [data-ongoing])::before { bottom: 0; background: var(--accent); }
@@ -1870,13 +1868,11 @@ html[data-theme="light"] .tl__today { color: var(--fg-dim); }
 .tl[data-sidebar] .tl__row--now { padding-right: 56px; justify-content: stretch; text-align: left; }
 .tl[data-sidebar] .tl__time { display: flex; align-items: center; }
 .tl__clock--glass { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 13px; align-items: start; }
-.tl__glass { grid-row: span 2; width: 34px; height: 52px; margin-top: -3px; color: var(--accent); }
+.tl__glass { position: relative; grid-row: span 2; width: 34px; height: 52px; margin-top: -3px; color: var(--accent); }
+.tl__glass > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 .tl__glass[data-turning] { animation: tlTurn 1.5s .3s cubic-bezier(.6, 0, .3, 1) both; }
-.tl__glass-line { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.tl__sand, .tl__falling { fill: currentColor; opacity: .8; }
-.tl__falling { animation: tlFall 1s cubic-bezier(.5, 0, .9, .6) infinite backwards; }
+.tl__glass path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 @keyframes tlTurn { to { transform: rotate(180deg); } }
-@keyframes tlFall { from { transform: none; } to { transform: translateY(var(--fall)); } }
 /* The minute: 60 dashes, and `--second` of them are on. */
 .tl__minute { --dash: 2.5px; position: relative; flex: none; width: calc(var(--dash) * 60); height: 2px; margin-left: auto; }
 .tl__minute::before, .tl__minute::after {

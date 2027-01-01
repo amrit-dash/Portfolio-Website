@@ -1,7 +1,7 @@
 // What the site shows for a work history entry and an info card.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { aboutPhotos, aboutStats, ABOUT_STATS, experienceView, roleSteps, cardView, cardItem, isShortBoot, validateCosmeticsWrite } = require('../../public/shared-schema.js');
+const { aboutPhotos, aboutStats, ABOUT_STATS, experienceView, roleSteps, grainsInSecond, cardView, cardItem, isShortBoot, validateCosmeticsWrite } = require('../../public/shared-schema.js');
 
 const ENTRY = {
   id: 'x', company: 'Acme Corporation', short: 'Acme', role: 'Lead', startedOn: 'Jan 2020', endedOn: 'Feb 2024', stack: ['Shared'], logo: 'https://x.test/acme.png',
@@ -112,6 +112,14 @@ test('the steps inside a company go from the latest role to the first; clients a
   assert.deepEqual(roleSteps({ roles, logoPerRole: true }), []);
   assert.deepEqual(roleSteps({ roles: [roles[0]] }), []);
   assert.deepEqual(roleSteps({}), []);
+});
+
+test('every grain of the hour falls, in whole numbers that differ by one at most', () => {
+  for (const total of [30000, 36720, 41999]) {
+    const seconds = Array.from({ length: 3600 }, (_, second) => grainsInSecond(total, second));
+    assert.equal(seconds.reduce((sum, n) => sum + n, 0), total);
+    assert.ok(Math.max(...seconds) - Math.min(...seconds) <= 1);
+  }
 });
 
 test('the chat look takes two values', () => {
