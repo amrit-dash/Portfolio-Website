@@ -316,6 +316,19 @@ function Icon({ name, size = 18 }) {
           <rect x="3" y="4.500" width="18" height="15" rx="2.500" />
           <path d="M9.500 4.500v15M5.500 9h1.500M5.500 12h1.500" />
         </svg>);
+    case 'folders-phone': // the list below the page
+      return (
+        <svg {...common}>
+          <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+          <path d="M3 12.5h18M7 16h3.5M13.5 16H17" />
+        </svg>);
+    case 'timeline-phone': // the line is at the left there
+      return (
+        <svg {...common}>
+          <path d="M5.5 3.5v17M8.5 7h-3M8.5 16h-3" />
+          <rect x="11.5" y="4" width="8.5" height="6" rx="1.5" />
+          <rect x="11.5" y="13" width="8.5" height="6.5" rx="1.5" />
+        </svg>);
     case 'messages': // the frame of 'terminal' with a message from each side
       return (
         <svg {...common}>
@@ -1925,13 +1938,13 @@ const initialsOf = (name) => String(name || '').split(/[^\p{L}\p{N}]+/u).filter(
 
 /* The logo on an old TV. `state`: 'off' before the visitor gets here, 'tuning' while the
    set warms up and finds the channel, 'on' after that. `run` restarts the tuning. */
-function CrtLogo({ src, name, isWide, channel, state, run, onTuned }) {
+function CrtLogo({ src, name, isWide, channel, state, run, onTuned, onClick }) {
   const [broken, setBroken] = useState(null);
   const picture = src && broken !== src
     ? <img src={src} alt="" onError={() => setBroken(src)} />
     : <span className="crt__name">{initialsOf(name)}</span>;
   return (
-    <div className="crt" data-wide={isWide || undefined} role="img" aria-label={`${name} logo`}>
+    <div className="crt" data-wide={isWide || undefined} role="img" aria-label={`${name} logo`} onClick={onClick}>
       <div className="crt__screen" key={run} data-state={state}
         onAnimationEnd={(e) => { if (e.animationName === 'crt-end') onTuned(); }}>
         <div className="crt__picture">{picture}</div>
@@ -2726,9 +2739,10 @@ function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
   const EXPERIENCE = useSiteContent().experience || [];
   const [active, setActive] = useState(() => (EXPERIENCE[0] && EXPERIENCE[0].id));
   const [activeRole, setActiveRole] = useState({});
-  // The TV tunes in when the section is first seen and on a click on the company name. Any
-  // other change shows the next logo at once.
+  // The TV tunes in when the section is first seen and on a click on the logo or the company
+  // name. Any other change shows the next logo at once.
   const [tv, setTv] = useState({ state: 'off', run: 0 });
+  const [swapped, setSwapped] = useState(''); // the layout and company whose other logo is on
   const folderRef = useRef(null);
   const tune = () => {
     const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2784,9 +2798,14 @@ function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
   const view = experienceView(current, activeRole[current.id]);
   const { role } = view;
   const presentRole = presentSubRole(current);
-  // The timeline beside the details has the short logo already, so there the TV is for the full one.
+  // The timeline has the short logo already, so there the TV starts with the full one; with the
+  // folders it starts with the short one. A click changes to the other.
   const fullLogo = showFullLogo ? view.logoFull : '';
   const hasTv = isPhone || layout !== 'timeline' || !!fullLogo;
+  const canSwap = !!(fullLogo && view.logo);
+  const place = `${layout}/${current.id}`;
+  const isFull = !!fullLogo && (!canSwap || (layout === 'timeline') !== (swapped === place));
+  const onLogo = canSwap ? () => { setSwapped(swapped === place ? '' : place); tune(); } : layout === 'folders' ? tune : undefined;
   const following = EXPERIENCE[EXPERIENCE.indexOf(current) + 1];
   return (
     <section id="work" className="section">
@@ -2805,7 +2824,7 @@ function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
           <div className="window__lights"><span /><span /><span /></div>
           <div className="window__title">~/work/experience - {EXPERIENCE.length} {EXPERIENCE.length === 1 ? 'entry' : 'entries'}</div>
           <button type="button" className="window__tool" onClick={() => pickLayout(otherLayout)} title={`Show as ${otherLayout}`} aria-label={`Show as ${otherLayout}`}>
-            <Icon name={otherLayout} size={16} />
+            <Icon name={isPhone ? `${otherLayout}-phone` : otherLayout} size={16} />
           </button>
         </div>
         <div className="exp-folder__body" data-layout={layout}>
@@ -2830,11 +2849,11 @@ function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
               </div>
               <div className="exp-detail__meta">
                 {view.date && <span className="exp-detail__date">{view.date}</span>}
-                {hasTv
-                  ? <button type="button" className="exp-detail__company" onClick={tune} title="Replay the logo">{current.company}</button>
+                {onLogo
+                  ? <button type="button" className="exp-detail__company" onClick={onLogo} title={canSwap ? 'Show the other logo' : 'Replay the logo'}>{current.company}</button>
                   : <span className="exp-detail__company">{current.company}</span>}
               </div>
-              {hasTv && <CrtLogo src={fullLogo || view.logo} isWide={!!fullLogo} name={view.logoName} channel={EXPERIENCE.indexOf(current) + 1} state={tv.state} run={tv.run} onTuned={settle} />}
+              {hasTv && <CrtLogo src={isFull ? fullLogo : view.logo} isWide={!!fullLogo} onClick={onLogo} name={view.logoName} channel={EXPERIENCE.indexOf(current) + 1} state={tv.state} run={tv.run} onTuned={settle} />}
             </div>
             {current.desc && <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>}
             {isPhone && view.roles.length > 1 &&

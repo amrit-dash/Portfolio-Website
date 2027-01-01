@@ -753,9 +753,9 @@ html .boot[data-style="accent"] {
 .window__lights span:nth-child(3) { background: #28c840; }
 .window__title { flex: 1; text-align: center; opacity: .85; }
 .window__meta { opacity: .55; }
-.window__tool { flex: none; display: grid; place-items: center; width: 30px; height: 26px; margin: -4px -4px -4px 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; position: relative; }
+.window__tool { flex: none; display: grid; place-items: center; width: 30px; height: 26px; margin: -4px -4px -4px 0; border: 1px solid color-mix(in oklab, var(--accent) 38%, transparent); border-radius: 6px; background: color-mix(in oklab, var(--accent) 10%, transparent); color: var(--accent); cursor: pointer; position: relative; transition: border-color .15s, background .15s; }
 .window__tool::after { content: ''; position: absolute; inset: -8px -6px; } /* easier to tap */
-@media (hover: hover) { .window__tool:hover { color: var(--accent); background: color-mix(in oklab, var(--accent) 12%, transparent); } }
+@media (hover: hover) { .window__tool:hover { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 20%, transparent); } }
 .window__tool:focus-visible { outline: 2px solid var(--accent); }
 .window__body { padding: 28px; position: relative; }
 
@@ -3036,11 +3036,11 @@ html[data-theme="light"] .projects-picks { --folder-tone: oklch(.77 .135 84); --
   #expertise .window__body { padding: 12px; }
   #expertise .window__meta { margin-right: 8px; }
   .projects-tools__count { font-size: 10.5px; letter-spacing: .03em; }
-  .expertise-card { --tile: 36px; grid-template: auto 1fr / var(--tile) minmax(0, 1fr); gap: 6px 10px; padding: 10px 11px 11px; }
-  .expertise-card__icon { grid-area: 1 / 1 / -1 / 2; align-self: center; width: var(--tile); height: var(--tile); border-radius: 8px; }
-  .expertise-card__icon :is(svg, .skillicon) { width: 22px !important; height: 22px !important; }
-  .expertise-card__num { grid-area: 1 / 2; }
-  .expertise-card__title { grid-area: 2 / 2; align-self: center; margin: 0; font-size: 13px; letter-spacing: -.01em; overflow-wrap: break-word; hyphens: auto; line-height: 1.25; }
+  .expertise-card { --tile: 42px; grid-template: auto 1fr / var(--tile) minmax(0, 1fr); gap: 5px 8px; padding: 9px 8px 11px 11px; }
+  .expertise-card__icon { grid-area: 1 / 1 / -1 / 2; align-self: end; width: var(--tile); height: var(--tile); border-radius: 8px; }
+  .expertise-card__icon :is(svg, .skillicon) { width: 27px !important; height: 27px !important; }
+  .expertise-card__num { grid-area: 1 / 2; font-size: 8.5px; letter-spacing: .1em; }
+  .expertise-card__title { grid-area: 2 / 2; align-self: end; margin: 0 0 -2px; font-size: 12.8px; letter-spacing: -.01em; overflow-wrap: break-word; hyphens: auto; line-height: 1.25; }
   /* Only the icons, each with its number below */
   .expertise-grid[data-view="icons"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   [data-view="icons"] .expertise-card { grid-template: auto auto / 1fr; justify-items: center; gap: 7px; padding: 12px 2px 9px; }
@@ -3056,7 +3056,7 @@ html[data-theme="light"] .projects-picks { --folder-tone: oklch(.77 .135 84); --
   .expertise-reel .expertise-card__part + .expertise-card__part { padding-top: 12px; } /* room for the number above */
   .expertise-reel .expertise-card__icon { width: 56px; height: 56px; border-radius: 10px; }
   .expertise-reel .expertise-card__icon :is(svg, .skillicon) { width: 32px !important; height: 32px !important; }
-  .expertise-reel .expertise-card__num { grid-area: auto; position: absolute; top: 10px; right: 12px; letter-spacing: .06em; }
+  .expertise-reel .expertise-card__num { grid-area: auto; font-size: 10.5px; position: absolute; top: 10px; right: 12px; letter-spacing: .06em; }
   .expertise-reel .expertise-card__title { margin: 0 0 4px; font-size: 17px; letter-spacing: normal; overflow-wrap: anywhere; hyphens: none; }
   .expertise-reel .expertise-card__sub { display: block; font-size: 12px; }
   .expertise-reel__go { display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--fg-dim); }
@@ -3082,17 +3082,23 @@ html[data-theme="light"] .projects-picks { --folder-tone: oklch(.77 .135 84); --
   .menubar__right .pill:not(.pill--bot) { display: none; }
   .menubar__right .pill--bot { display: inline-flex; }
   .console { height: 520px; }
-  /* Title and company beside the logo, the dates below. */
-  .exp-detail__top { grid-template: "path path" auto "role tv" auto "company tv" auto "date date" auto / minmax(0, 1fr) auto; gap: 6px 14px; }
+  /* Title, company and dates beside the logo. */
+  .exp-detail__top { grid-template: "path path" auto "role tv" auto "company tv" auto "date tv" 1fr / minmax(0, 1fr) auto; gap: 4px 14px; }
+  .crt { align-self: center; width: clamp(118px, calc(100vw - 242px), 148px); height: 100px; }
   .exp-detail__head, .exp-detail__meta { display: contents; }
   .exp-detail__path { grid-area: path; margin: 0 0 8px; }
   .exp-detail__role { grid-area: role; align-self: end; }
   .exp-detail__company { grid-area: company; place-self: start; margin: 0; font-family: var(--font-mono); font-size: 14px; line-height: 1.5; }
-  .exp-detail__date { grid-area: date; margin: 8px 0 0; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; }
+  .exp-detail__date { grid-area: date; margin: 0; font-family: var(--font-mono); font-size: 11.5px; letter-spacing: -.02em; line-height: 1.5; }
   .exp-detail__date + .exp-detail__company::before { content: none; }
   /* Every note is on its own line below the text. */
   .info-list li { flex-wrap: wrap; gap: 1px 14px; }
   .info-list li:has(.info-item__note)::after { content: none; }
+  /* The photo and link buttons are at the right end, with the dotted line between. */
+  .info-list .info-item__main:has(.info-item__links) { flex: 1 0 100%; display: flex; align-items: last baseline; }
+  .info-list .info-item__main:has(.info-item__links)::after { content: ''; order: 1; flex: 1 1 0; margin-left: 6px; border-bottom: 1px dotted var(--line-2); }
+  .info-list .info-item__open { min-width: 0; }
+  .info-list .info-item__links { order: 2; }
   .info-item__note { flex-basis: 100%; max-width: 100%; text-align: left; }
   .info-point__head { gap: 20px; }
   .info-card:not([data-sign-side="right"]) .info-point__head { margin-left: 4px; }
@@ -3108,8 +3114,8 @@ html[data-theme="light"] .projects-picks { --folder-tone: oklch(.77 .135 84); --
   .section .window__meta { flex: none; white-space: nowrap; }
   .window__meta .meta-hint { display: none; }
 }
-@media (max-width: 375px) { .expertise-card { --tile: 32px; column-gap: 8px; padding-inline: 10px; } .expertise-grid .expertise-card__title { font-size: 12px; } }
-@media (max-width: 350px) { .tl:not([data-sidebar]) .tl__open { right: 8px; bottom: 7px; } .expertise-card { --tile: 28px; column-gap: 7px; padding-inline: 8px; } .expertise-grid .expertise-card__title { font-size: 10.8px; letter-spacing: -.02em; } .expertise-reel .expertise-card { gap: 10px; padding-inline: 10px; } .expertise-reel .expertise-card__title { font-size: 15px; } }
+@media (max-width: 389px) { .expertise-card { --tile: 38px; column-gap: 7px; padding-inline: 9px 7px; } .expertise-grid .expertise-card__title { font-size: 11.8px; } }
+@media (max-width: 350px) { .tl:not([data-sidebar]) .tl__open { right: 8px; bottom: 7px; } .expertise-card { --tile: 34px; column-gap: 6px; padding-inline: 8px 6px; } .expertise-card__icon :is(svg, .skillicon) { width: 23px !important; height: 23px !important; } .exp-detail__top { grid-template: "path path" auto "role tv" auto "company tv" 1fr "date date" auto / minmax(0, 1fr) auto; } .expertise-grid .expertise-card__title { font-size: 10.8px; letter-spacing: -.02em; } .expertise-reel .expertise-card { gap: 10px; padding-inline: 10px; } .expertise-reel .expertise-card__title { font-size: 15px; } }
 
 /* ---------- Selection ---------- */
 ::selection { background: var(--selection-bg); color: var(--selection-fg); }

@@ -1128,7 +1128,7 @@ function AppearanceEditor({ content, setAt }) {
       <div className="grid2 looks">
         <Panel title="Work history">
           <Field label="Layout" className="field--last" hint="visitors can switch it"><Segmented value={c.workLayout === 'folders' ? 'folders' : 'timeline'} options={[{ value: 'timeline', label: 'Timeline' }, { value: 'folders', label: 'Folders' }]} onChange={(v) => setCosAt('cosmetics.workLayout', v)} /></Field>
-          <ToggleRow title="Show full logos" sub="the wide logo at the top right, dates below the title" value={!!c.workFullLogo} onChange={(v) => setCosAt('cosmetics.workFullLogo', v)} />
+          <ToggleRow title="Show full logos" sub="first in the timeline; a click on the logo changes to the small one" value={!!c.workFullLogo} onChange={(v) => setCosAt('cosmetics.workFullLogo', v)} />
         </Panel>
 
         <Panel title="Menu bar">
