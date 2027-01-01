@@ -2220,6 +2220,27 @@ const PIXELS = {
 const pixelPath = (rows, top = 0) => rows.map((row, y) =>
   [...row].map((c, x) => (c === '#' ? `M${x} ${y + top}h1v1h-1z` : '')).join('')).join('');
 
+/* What the T-Rex walks past, in pixels of half a unit that stand on the line at y 19. A strip repeats
+   every 48 units and is long enough for the widest card. */
+const PLANTS = {
+  tuft: ['#...#..', '.#.#..#', '.#.#.#.', '..###..'],
+  blades: ['..#..', '#.#.#', '.###.'],
+  sprout: ['#.#', '.#.'],
+  stone: ['..###..', '.#####.', '#######'],
+  pebble: ['.##.', '####'],
+  fern: ['#..#..#', '.#.#.#.', '#.###.#', '.#.#.#.', '...#...', '...#...'],
+  palm: ['..###.###..', '.###.#.###.', '##..###..##', '#..#.#.#..#', '.....#.....', '.....#.....', '....##.....', '....#......', '....#......', '....#......', '....#......', '...###.....'],
+};
+const strip = (things) => [-96, -48, 0, 48, 96, 144].map((from) => things.map(([x, name, drop = 0]) => {
+  const rows = PLANTS[name];
+  return rows.map((row, y) => [...row].map((c, i) => (c === '#' ? `M${from + x + i / 2} ${19 + drop + (y - rows.length) / 2}h.5v.5h-.5z` : '')).join('')).join('');
+}).join('')).join('');
+const GROUND = {
+  far: strip([[2, 'palm'], [13, 'fern'], [21, 'stone'], [28, 'palm'], [36, 'fern'], [42, 'fern']]),
+  grass: strip([[1, 'tuft'], [5, 'sprout'], [11, 'blades'], [19, 'sprout'], [22, 'tuft'], [26, 'blades'], [34, 'sprout'], [37, 'tuft'], [45, 'blades']]),
+  stones: strip([[7.5, 'pebble'], [15, 'stone'], [30, 'pebble'], [41.5, 'stone'], [3, 'pebble', 2], [12, 'pebble', 2.5], [25, 'pebble', 2], [33, 'pebble', 2.5], [44, 'pebble', 2]]),
+};
+
 function EraArt({ id }) {
   if (id === 'born') {
     return (
@@ -2257,10 +2278,12 @@ function EraArt({ id }) {
       </div>
     );
   }
-  // One round of 3.6 s: two roars, each with the mouth open.
+  // One round of 4 s: two roars, each with the mouth open. They are behind the head, so they come out of it.
   return (
     <div className="era-art" aria-hidden="true">
       <svg viewBox="-1 -3 38 24" shapeRendering="crispEdges">
+        <path className="era-strip era-strip--far" fill="currentColor" d={GROUND.far} />
+        {[0, 1].map((i) => <text key={i} className="era-roar" x="17" y="6.9" data-second={i || undefined}>RAWR</text>)}
         <g className="era-trex">
           <g className="era-body">
             <path d={pixelPath(PIXELS.trex)} />
@@ -2269,9 +2292,11 @@ function EraArt({ id }) {
           </g>
           <path className="era-legs" d={pixelPath(PIXELS.legsA, 15)} />
           <path className="era-legs era-legs--b" d={pixelPath(PIXELS.legsB, 15)} />
+          {[0, 1, 2].map((i) => <path key={i} className="era-dust" fill="currentColor" d="M6 18.5h.5v.5h-.5z" style={{ '--x': `${-1.5 - i * 1.3}px`, '--y': `${-.6 - (i % 2) * .9}px` }} />)}
         </g>
-        <path className="era-ground" d="M-20 19.500h90" />
-        {[0, 1].map((i) => <text key={i} className="era-roar" x="21" y="5" data-second={i || undefined}>RAWR</text>)}
+        <path className="era-ground" fill="currentColor" d="M-96 19h288v.5h-288z" />
+        <path className="era-strip era-strip--stones" fill="currentColor" d={GROUND.stones} />
+        <path className="era-strip era-strip--grass" fill="currentColor" d={GROUND.grass} />
       </svg>
     </div>
   );
@@ -2288,17 +2313,6 @@ function useSecond(isPaused) {
     return () => clearTimeout(timer);
   }, [isPaused]);
   return now;
-}
-
-function NowClock({ isPaused }) {
-  const now = useSecond(isPaused);
-  const [h, m, s] = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0'));
-  return (
-    <div className="tl__clock">
-      <div className="tl__time" role="timer" aria-label="Time now">{h}:{m}:<span className="tl__sec" data-beat={now.getSeconds() % 2}>{s}</span></div>
-      <div className="tl__today">{now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(',', '')}</div>
-    </div>
-  );
 }
 
 /* The hourglass. Its sand lies in cells of half a pixel: `SAND` has the ones of the top half in the
@@ -2347,7 +2361,7 @@ function drawSand(canvas, { now, total, isTurning, isStill }) {
   }
 }
 
-const Hourglass = React.memo(function Hourglass({ isTurning }) {
+const Hourglass = React.memo(function Hourglass({ isTurning, isPaused }) {
   const canvas = useRef(null);
   React.useLayoutEffect(() => {
     const el = canvas.current;
@@ -2355,7 +2369,7 @@ const Hourglass = React.memo(function Hourglass({ isTurning }) {
     const total = 30000 + Math.floor(Math.random() * 12000); // a new number with every load and every hour
     const draw = () => drawSand(el, { now: new Date(), total, isTurning, isStill });
     draw();
-    if (isTurning) return undefined;
+    if (isTurning || isPaused) return undefined;
     if (isStill || !window.IntersectionObserver) { const timer = setInterval(draw, 5000); return () => clearInterval(timer); }
     let frame = 0;
     const step = () => { draw(); frame = requestAnimationFrame(step); };
@@ -2365,7 +2379,7 @@ const Hourglass = React.memo(function Hourglass({ isTurning }) {
     });
     seen.observe(el);
     return () => { seen.disconnect(); cancelAnimationFrame(frame); };
-  }, [isTurning]);
+  }, [isTurning, isPaused]);
   return (
     <span className="tl__glass" data-turning={isTurning || undefined} aria-hidden="true">
       <canvas ref={canvas} width={GLASS.width * 2} height={GLASS.height * 2} />
@@ -2376,15 +2390,16 @@ const Hourglass = React.memo(function Hourglass({ isTurning }) {
   );
 });
 
-/* Beside the details, where the menu bar has the time: how long the career has run, like the uptime
-   of a computer. `from` is its first month, counted like careerTimeline does. It counts up once, when
-   it is first seen. The glass beside it runs for an hour, and the line to "now" for a minute: 60 dashes,
-   one more each second. */
-function Uptime({ from }) {
-  const now = useSecond(false);
+/* Beside "now": how long the career has run, like the uptime of a computer, and on a click the time of
+   day instead. `from` is the first month, counted like careerTimeline does; without one there is only the
+   time. The uptime counts up once, when it is first seen. Its glass runs for an hour, and the line to
+   "now" for a minute: 60 dashes, one more each second. */
+function TimelineClock({ from, isPaused }) {
+  const now = useSecond(isPaused);
+  const [isTime, setIsTime] = useState(from === null);
   const second = now.getSeconds();
   const isTurning = now.getMinutes() === 0 && second < 2;
-  const total = Math.max(0, now.getFullYear() * 12 + now.getMonth() - from);
+  const total = from === null ? 0 : Math.max(0, now.getFullYear() * 12 + now.getMonth() - from);
   const [months, setMonths] = useState(0);
   const box = useRef(null);
   useEffect(() => {
@@ -2404,13 +2419,23 @@ function Uptime({ from }) {
     seen.observe(box.current);
     return () => { seen.disconnect(); cancelAnimationFrame(frame); };
   }, [total]);
-  const since = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][from % 12]} ${Math.floor(from / 12)}`;
+  const since = from === null ? '' : `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][from % 12]} ${Math.floor(from / 12)}`;
+  const [h, m, s] = [now.getHours(), now.getMinutes(), second].map((n) => String(n).padStart(2, '0'));
+  const today = now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(',', '');
+  const label = isTime ? `Time now: ${h}:${m}, ${today}.` : `${Math.floor(total / 12)} years and ${total % 12} months of work since ${since}.`;
+  const swap = isTime ? 'Show the uptime' : 'Show the time';
   return (
-    <div className="tl__clock tl__clock--glass" data-arrived={second === 0 || undefined} ref={box}>
-      <Hourglass isTurning={isTurning} />
-      <div className="tl__time"><span role="img" aria-label={`${Math.floor(total / 12)} years and ${total % 12} months of work`}>{Math.floor(months / 12)}<i>y</i> {months % 12}<i>m</i></span><span className="tl__minute" style={{ '--second': second + 1 }} aria-hidden="true" /></div>
-      <div className="tl__today">uptime since {since}</div>
-    </div>
+    <button type="button" className="tl__clock" data-face={isTime ? 'time' : 'uptime'} data-arrived={second === 0 || undefined} ref={box}
+      disabled={from === null} title={from === null ? undefined : swap} aria-label={from === null ? label : `${label} ${swap}`} onClick={() => setIsTime(!isTime)}>
+      {!isTime && <Hourglass isTurning={isTurning} isPaused={isPaused} />}
+      <span className="tl__time">
+        {isTime
+          ? <span key="time" className="tl__value">{h}:{m}:<span className="tl__sec" data-beat={second % 2}>{s}</span></span>
+          : <span key="uptime" className="tl__value">{Math.floor(months / 12)}<i>y</i> {months % 12}<i>m</i></span>}
+        <span className="tl__minute" style={{ '--second': second + 1 }} />
+      </span>
+      <span key={swap} className="tl__today">{isTime ? today : `uptime since ${since}`}</span>
+    </button>
   );
 }
 
@@ -2549,7 +2574,7 @@ function CareerTimeline({ entries, isSidebar, active, view, isHidden, onOpen }) 
     <div className="tl" data-sidebar={isSidebar || undefined} data-hidden={isHidden || undefined} data-jumping={run !== null || undefined}>
       <div className="tl__scroll" ref={box}><div className="tl__track" ref={track}>
         <div className="tl__row tl__row--now">
-          {isSidebar && firstMonth < Infinity ? <Uptime from={firstMonth} /> : <NowClock isPaused={isHidden} />}
+          <TimelineClock from={firstMonth < Infinity ? firstMonth : null} isPaused={isHidden} />
           <span className="tl__mark tl__mark--now">now</span>
         </div>
         {rows.map(({ entry, size, years }, i) => {
