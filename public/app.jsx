@@ -1782,6 +1782,11 @@ function ShowMore({ isOpen, more, onToggle }) {
   );
 }
 
+/* About how wide the longest word of a title is, in em. On phones the title is beside the icon, and
+   its size follows from this, so that no word is wider than its place (styles.css). */
+const widestWord = (title) => Math.max(1, ...String(title || '').split(/\s+/).map((word) =>
+  [...word].reduce((sum, c) => sum + (/[fijlrtI.,]/.test(c) ? .36 : /[mwMW]/.test(c) ? .86 : .6), 0)));
+
 function ExpertiseWindow() {
   const EXPERTISE = useSiteContent().expertise || [];
   const [skills, setSkills] = useSkillFilter();
@@ -1816,6 +1821,7 @@ function ExpertiseWindow() {
                 type="button"
                 key={e.num}
                 className="expertise-card"
+                style={{ '--word': widestWord(e.title).toFixed(2) }}
                 data-reveal
                 data-reveal-type="up"
                 data-reveal-delay={Math.min(i, 5)}
@@ -2392,7 +2398,8 @@ const Hourglass = React.memo(function Hourglass({ isTurning, isPaused }) {
 
 /* Beside "now": how long the career has run, like the uptime of a computer, and on a click the time of
    day instead. `from` is the first month, counted like careerTimeline does; without one there is only the
-   time. The uptime counts up once, when it is first seen. Its glass runs for an hour, and the line to
+   time. The uptime counts up once, when it is first seen: years and months each to their own figure, in a
+   place as wide as that figure, so that nothing beside them moves. Its glass runs for an hour, and the line to
    "now" for a minute: 60 dashes, one more each second. */
 function TimelineClock({ from, isPaused }) {
   const now = useSecond(isPaused);
@@ -2400,10 +2407,10 @@ function TimelineClock({ from, isPaused }) {
   const second = now.getSeconds();
   const isTurning = now.getMinutes() === 0 && second < 2;
   const total = from === null ? 0 : Math.max(0, now.getFullYear() * 12 + now.getMonth() - from);
-  const [months, setMonths] = useState(0);
+  const [part, setPart] = useState(0); // how far the count is, 0 to 1
   const box = useRef(null);
   useEffect(() => {
-    if (!window.IntersectionObserver || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setMonths(total); return undefined; }
+    if (!window.IntersectionObserver || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setPart(1); return undefined; }
     let frame = 0;
     const seen = new IntersectionObserver((entries) => {
       if (!entries.some((e) => e.isIntersecting)) return;
@@ -2411,7 +2418,7 @@ function TimelineClock({ from, isPaused }) {
       const began = performance.now();
       const step = (time) => {
         const t = Math.min(1, Math.max(0, time - began) / 1800);
-        setMonths(Math.round(total * (1 - (1 - t) ** 3)));
+        setPart(1 - (1 - t) ** 3);
         if (t < 1) frame = requestAnimationFrame(step);
       };
       frame = requestAnimationFrame(step);
@@ -2419,6 +2426,7 @@ function TimelineClock({ from, isPaused }) {
     seen.observe(box.current);
     return () => { seen.disconnect(); cancelAnimationFrame(frame); };
   }, [total]);
+  const figure = (end) => <span className="tl__figure" style={{ minWidth: `${String(end).length}ch` }}>{Math.round(end * part)}</span>;
   const since = from === null ? '' : `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][from % 12]} ${Math.floor(from / 12)}`;
   const [h, m, s] = [now.getHours(), now.getMinutes(), second].map((n) => String(n).padStart(2, '0'));
   const today = now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(',', '');
@@ -2431,7 +2439,7 @@ function TimelineClock({ from, isPaused }) {
       <span className="tl__time">
         {isTime
           ? <span key="time" className="tl__value">{h}:{m}:<span className="tl__sec" data-beat={second % 2}>{s}</span></span>
-          : <span key="uptime" className="tl__value">{Math.floor(months / 12)}<i>y</i> {months % 12}<i>m</i></span>}
+          : <span key="uptime" className="tl__value">{figure(Math.floor(total / 12))}<i>y</i> {figure(total % 12)}<i>m</i></span>}
         <span className="tl__minute" style={{ '--second': second + 1 }} />
       </span>
       <span key={swap} className="tl__today">{isTime ? today : `uptime since ${since}`}</span>
@@ -2595,7 +2603,6 @@ function CareerTimeline({ entries, isSidebar, active, view, isHidden, onOpen }) 
                     : <span className="tl__role">{experienceView(entry).title}</span>}
                 </span>
               </button>
-              {i === 0 && entry.current && <span className="tl__ongoing" aria-hidden="true" />}
               {years.map(({ year, at }) => <span key={year} className="tl__mark" style={{ '--at': `${at * 100}%` }}>{year}</span>)}
             </div>
           );

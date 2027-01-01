@@ -1698,6 +1698,7 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 @keyframes tlFace { from { opacity: 0; } }
 .tl__clock:not(:disabled):hover .tl__today { color: var(--fg-dim); }
 .tl__time { display: flex; align-items: center; color: var(--fg); font-size: 25px; font-weight: 500; line-height: 26px; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.tl__figure { display: inline-block; text-align: right; }
 .tl__sec { display: inline-block; color: var(--accent); animation: tlSec .28s ease-out; }
 .tl__sec[data-beat="1"] { animation-name: tlSecB; } /* the same again, so that it plays every second */
 .tl__today { margin-top: 5px; color: var(--fg-mute); font-size: 11.5px; }
@@ -1744,15 +1745,10 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .tl__step[data-present]::before { left: 0; top: 6px; box-sizing: border-box; width: 7px; height: 7px; border: 1.5px solid var(--accent); background: var(--exp-solid); }
 .tl__step[data-present][data-open]::before { background: var(--accent); box-shadow: inset 0 0 0 1px var(--exp-solid-on); }
 .tl__step[data-open] { color: var(--fg); }
-/* The job that goes on: its line runs on to "now", with a light on its way up. Beside the details it is
-   lit only while that job is open. */
+/* The job that goes on: its line runs on to "now". Beside the details it is lit only while that job
+   is open. */
 .tl__row--now:has(+ [data-ongoing])::before { bottom: 0; }
 .tl:not([data-sidebar]) :is(.tl__row--now:has(+ [data-ongoing]), [data-ongoing])::before { background: var(--accent); }
-.tl[data-sidebar] .tl__row:not([data-active]) .tl__ongoing { display: none; }
-.tl[data-sidebar] .tl__ongoing { right: var(--axis); width: 2px; margin-right: -.5px; } /* as wide as the lit line */
-.tl__ongoing { position: absolute; top: -61px; bottom: 8px; right: calc(var(--axis) - 1px); width: 3px; overflow: hidden; pointer-events: none; }
-.tl__ongoing::before { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent, var(--fg) 2px, transparent 26px) no-repeat; background-size: 100% 26px; animation: tlRise 4s linear infinite; }
-@keyframes tlRise { from { transform: translateY(100%); } 70%, to { transform: translateY(-26px); } }
 .tl__open { align-self: center; flex: none; margin: 0 3px 0 auto; width: 6px; height: 6px; border: solid var(--fg-mute); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
 
 .tl__tail { position: relative; height: 26px; }
@@ -1774,7 +1770,6 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
   .tl { --pad: 10px; }
   .tl__card { gap: 9px; padding-inline: 9px; }
   .tl__logo { width: 34px; height: 34px; padding: 5px; }
-  .tl__open { display: none; }
 }
 
 /* A jump: the line grows long and gets ticks, then it folds up into the dotted line (`--fold` 0 to 1). */
@@ -1876,21 +1871,29 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 /* At full width everything stands at the left: the years, the line, then clock and blocks on one edge.
    The line is the pixel after `--line`, the middle of its 9px dot; the years end 11px before it. */
 .tl:not([data-sidebar]) { --line: 38px; --blocks: 53px; }
-.tl:not([data-sidebar]) :is(.tl__row, .tl__gap, .tl__end) { padding: 0 0 0 var(--blocks); }
+.tl:not([data-sidebar]) :is(.tl__row, .tl__gap) { padding: 0 0 0 var(--blocks); }
 .tl:not([data-sidebar]) :is(.tl__row, .tl__tail)::before { left: var(--line); right: auto; }
 .tl:not([data-sidebar]) .tl__mark { right: calc(100% - 27px); width: auto; text-align: right; }
 .tl:not([data-sidebar]) .tl__mark::before { left: auto; right: -11px; }
 .tl:not([data-sidebar]) .tl__mark--now::before, .tl:not([data-sidebar]) .tl__mark--now::after { left: auto; right: -16px; width: 9px; height: 9px; margin-top: -4.5px; }
 .tl:not([data-sidebar]) .tl__row--bang .tl__mark { width: 34px; white-space: normal; } /* a long date, on two lines */
-.tl:not([data-sidebar]) .tl__ongoing { left: calc(var(--line) - 1px); right: auto; }
 .tl:not([data-sidebar]) .tl__gap::before { left: calc(var(--line) - 1px); right: auto; }
 .tl:not([data-sidebar]) .tl__gap[data-running]::after { left: calc(var(--line) - 5px); right: auto; }
 .tl:not([data-sidebar]) .tl__passing { left: 188px; right: 0; text-align: left; white-space: normal; }
 .tl:not([data-sidebar]) .tl__count { left: calc(var(--pad) + var(--line) + 22px); right: auto; }
 .tl:not([data-sidebar]) .tl__count::after { left: -26px; right: auto; }
 .tl:not([data-sidebar]) .tl__spark { left: calc(var(--line) - 3.5px); right: auto; }
+.tl:not([data-sidebar]) .tl__card .tl__name { font-size: 16.5px; }
+.tl:not([data-sidebar]) .tl__open { position: absolute; right: 14px; bottom: 13px; width: 8px; height: 8px; margin: 0; border-width: 0 2px 2px 0; }
 .tl:not([data-sidebar]) .tl__bang-text { left: var(--blocks); }
 @media (max-width: 350px) { .tl__passing b { font-size: 10.5px; } }
+/* Small phones: a smaller icon leaves room for the title, and below 350px the title goes under it. */
+@media (max-width: 374px) { .expertise-grid .expertise-card { --tile: 40px; } }
+@media (max-width: 350px) {
+  .expertise-grid .expertise-card { --tile: 46px; grid-template-rows: auto auto auto 1fr; }
+  .expertise-card .expertise-card__title { grid-area: 3 / 1 / auto / -1; margin-top: 8px; font-size: 13.5px; }
+  .expertise-card .expertise-card__sub { grid-row: 4; margin-top: 3px; }
+}
 /* The clock is at the right end, and its dashes fill all the way to the dot, towards it like on desktop. */
 .tl:not([data-sidebar]) .tl__clock { text-align: right; }
 .tl:not([data-sidebar]) .tl__clock[data-face="uptime"] { grid-template-columns: minmax(0, 1fr) 34px; column-gap: 12px; }
@@ -3021,14 +3024,16 @@ button.exp-detail__company:hover { color: var(--accent); }
     min-width: 0;
   }
   .expertise-grid { gap: 8px; }
-  .expertise-card { grid-template: auto auto 1fr / 44px minmax(0, 1fr); padding: 12px; column-gap: 8px; }
-  .expertise-card__icon { grid-row: 1; width: 44px; height: 44px; border-radius: 8px; }
-  .expertise-card__icon :is(svg, .skillicon) { width: 24px !important; height: 24px !important; }
+  /* The icon with number and title beside it, and the tools in a line of their own, all to the right edge. */
+  #expertise .window__body { padding: 12px; }
+  .expertise-card { --tile: 46px; container-type: inline-size; grid-template: auto 1fr auto / var(--tile) minmax(0, 1fr); align-content: start; padding: 10px; column-gap: 6px; }
+  .expertise-card__icon { grid-area: 1 / 1 / span 2; align-self: start; width: var(--tile); height: var(--tile); border-radius: 8px; }
+  .expertise-card__icon :is(svg, .skillicon) { width: 29px !important; height: 29px !important; }
   .projects-tools__count { font-size: 10.5px; letter-spacing: .03em; }
-  .expertise-card__title, .expertise-card__sub { grid-column: 1 / -1; }
-  .expertise-card__title { margin: 10px 0 3px; font-size: 14.5px; line-height: 1.25; }
-  .expertise-card__sub { font-size: 11px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  .about-photo { aspect-ratio: 1; }
+  .expertise-card__num { font-size: 9.5px; }
+  .expertise-card__title { align-self: end; margin: 3px 0 0; font-size: min(13.5px, calc((100cqi - var(--tile) - 6px) / var(--word))); line-height: 1.2; text-align: right; }
+  .expertise-card__sub { grid-column: 1 / -1; margin-top: 8px; font-size: 11px; text-align: right; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .about-photo { aspect-ratio: 5 / 6; }
   .about-photo img { object-position: 50% 25%; }
   .about-text h2 { margin-bottom: 12px; font-size: 30px; }
   .about-text p { font-size: 14px; line-height: 1.55; }
