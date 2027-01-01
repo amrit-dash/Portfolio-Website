@@ -1127,6 +1127,7 @@ function AppearanceEditor({ content, setAt }) {
 
       <Panel title="Work history">
         <Field label="Layout" className="field--last" hint="Visitors can switch it with the button in the window header."><Segmented value={c.workLayout === 'folders' ? 'folders' : 'timeline'} options={[{ value: 'timeline', label: 'Timeline' }, { value: 'folders', label: 'Folders' }]} onChange={(v) => setCosAt('cosmetics.workLayout', v)} /></Field>
+        <ToggleRow title="Show full logos" sub="the wide logo at the top right, with the dates below the title. Off: it stays stored, and the dates move to the right" value={!!c.workFullLogo} onChange={(v) => setCosAt('cosmetics.workFullLogo', v)} />
       </Panel>
 
       <Panel title="Menu bar">

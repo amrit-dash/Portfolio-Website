@@ -2278,7 +2278,7 @@ function EraArt({ id }) {
 }
 
 /* The time right now, to the second. */
-function NowClock({ isPaused }) {
+function useSecond(isPaused) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     if (isPaused) return undefined;
@@ -2287,6 +2287,11 @@ function NowClock({ isPaused }) {
     tick();
     return () => clearTimeout(timer);
   }, [isPaused]);
+  return now;
+}
+
+function NowClock({ isPaused }) {
+  const now = useSecond(isPaused);
   const [h, m, s] = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0'));
   return (
     <div className="tl__clock">
@@ -2296,11 +2301,39 @@ function NowClock({ isPaused }) {
   );
 }
 
+/* The hourglass holds 60 grains, one for each minute of the hour. They lie in rows, from the cap to
+   the neck, and each row goes from its middle outwards. `GRAINS[i]` is where a grain lies in the top
+   half; the lower half is its mirror image, so a turned glass looks like a new one. */
+const GLASS = { width: 34, height: 52, pitch: 2, top: 4.5 };
+const GRAINS = [10, 10, 10, 8, 8, 6, 4, 2, 1, 1].flatMap((size, row) => Array.from({ length: size }, (_, i) => i)
+  .sort((a, b) => Math.abs(a - (size - 1) / 2) - Math.abs(b - (size - 1) / 2))
+  .map((i) => [(GLASS.width - size * GLASS.pitch) / 2 + i * GLASS.pitch, GLASS.top + row * GLASS.pitch]));
+
+/* `fallen` grains of the hour are down. At the full hour the last one is, and the glass turns. */
+const Hourglass = React.memo(function Hourglass({ fallen, isTurning }) {
+  const grain = ([x, y], i) => <rect key={i} x={x + .25} y={y + .25} width="1.5" height="1.5" />;
+  const pile = fallen ? GLASS.height - GRAINS[fallen - 1][1] - 2 : GLASS.height - GLASS.top;
+  const wall = 'V12C5 19 15.500 21 15.500 26S5 33 5 40V50';
+  return (
+    <svg className="tl__glass" viewBox={`0 0 ${GLASS.width} ${GLASS.height}`} data-turning={isTurning || undefined} aria-hidden="true">
+      <g className="tl__sand">
+        {GRAINS.slice(fallen).map(grain)}
+        {GRAINS.slice(0, fallen).map(([x, y], i) => grain([x, GLASS.height - y - 2], i))}
+      </g>
+      {!isTurning && [0, 1].map((i) => <rect key={i} className="tl__falling" x="16.250" y="25" width="1.5" height="1.5" style={{ '--fall': `${pile - 27}px`, animationDelay: `${i * .5}s` }} />)}
+      <path className="tl__glass-line" d={`M5 2${wall}M29 2V12C29 19 18.500 21 18.500 26S29 33 29 40V50M2.500 1.500H31.500M2.500 50.500H31.500`} />
+    </svg>
+  );
+});
+
 /* Beside the details, where the menu bar has the time: how long the career has run, like the uptime
-   of a computer. `from` is its first month, counted like careerTimeline does. It counts up once, when it
-   is first seen, next to an hourglass that runs and turns over. */
+   of a computer. `from` is its first month, counted like careerTimeline does. It counts up once, when
+   it is first seen. The glass beside it runs for an hour, and the line to "now" for a minute: 60 dashes,
+   one more each second. */
 function Uptime({ from }) {
-  const now = new Date();
+  const now = useSecond(false);
+  const [minute, second] = [now.getMinutes(), now.getSeconds()];
+  const isTurning = minute === 0 && second < 2;
   const total = Math.max(0, now.getFullYear() * 12 + now.getMonth() - from);
   const [months, setMonths] = useState(0);
   const box = useRef(null);
@@ -2322,30 +2355,22 @@ function Uptime({ from }) {
     return () => { seen.disconnect(); cancelAnimationFrame(frame); };
   }, [total]);
   const since = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][from % 12]} ${Math.floor(from / 12)}`;
-  const outline = 'M7 3v5c0 4 4 5 4 8s-4 4-4 8v5M17 3v5c0 4-4 5-4 8s4 4 4 8v5';
   return (
-    <div className="tl__clock tl__clock--glass" ref={box}>
-      <svg className="tl__glass" viewBox="0 0 24 32" aria-hidden="true">
-        <defs>
-          <clipPath id="tl-sand-top"><path d="M8 3v5c0 3.400 3.600 4.600 4 8 .4-3.400 4-4.600 4-8V3z" /></clipPath>
-          <clipPath id="tl-sand-low"><path d="M8 29v-5c0-3.400 3.600-4.600 4-8 .4 3.400 4 4.600 4 8v5z" /></clipPath>
-        </defs>
-        <g clipPath="url(#tl-sand-top)"><rect className="tl__sand tl__sand--top" x="7" y="6" width="10" height="10" /></g>
-        <g clipPath="url(#tl-sand-low)"><rect className="tl__sand tl__sand--low" x="7" y="19" width="10" height="10" /></g>
-        <path className="tl__stream" d="M12 15v13" />
-        <path className="tl__glass-line" d={outline + 'M5 2.500h14M5 29.500h14'} />
-      </svg>
-      <div className="tl__time"><span role="img" aria-label={`${Math.floor(total / 12)} years and ${total % 12} months of work`}>{Math.floor(months / 12)}<i>y</i> {months % 12}<i>m</i></span></div>
+    <div className="tl__clock tl__clock--glass" data-arrived={second === 0 || undefined} ref={box}>
+      <Hourglass fallen={isTurning ? 60 : minute} isTurning={isTurning} />
+      <div className="tl__time"><span role="img" aria-label={`${Math.floor(total / 12)} years and ${total % 12} months of work`}>{Math.floor(months / 12)}<i>y</i> {months % 12}<i>m</i></span><span className="tl__minute" style={{ '--second': second + 1 }} aria-hidden="true" /></div>
       <div className="tl__today">uptime since {since}</div>
     </div>
   );
 }
 
-function TimelineLogo({ entry }) {
-  const logo = window.SHARED_SCHEMA.headerLogo(entry);
+/* The picture of the company. While a company with a logo per sub-role is open beside the timeline,
+   it is the logo of the open sub-role (`view`). */
+function TimelineLogo({ entry, view }) {
+  const logo = (view && entry.logoPerRole && view.logo) || window.SHARED_SCHEMA.headerLogo(entry);
   return (
     <span className="tl__logo" aria-hidden="true">
-      {logo ? <img src={logo} alt="" /> : (entry.short || entry.company || '?').charAt(0)}
+      {logo ? <img key={logo} src={logo} alt="" /> : (entry.short || entry.company || '?').charAt(0)}
     </span>
   );
 }
@@ -2359,8 +2384,8 @@ function yearText(year) {
   return `${(ago >= 1e4 ? Math.round(ago / 1000) * 1000 : ago).toLocaleString('en-US')} BC`;
 }
 
-function CareerTimeline({ entries, isSidebar, active, isHidden, onOpen }) {
-  const { careerTimeline, experienceView, formatExperienceDateRange } = window.SHARED_SCHEMA;
+function CareerTimeline({ entries, isSidebar, active, view, isHidden, onOpen }) {
+  const { careerTimeline, experienceView, roleSteps, presentSubRole, formatExperienceDateRange } = window.SHARED_SCHEMA;
   const rows = useMemo(() => careerTimeline(entries), [entries]);
   const [shown, setShown] = useState(0);        // eras on the page
   const [run, setRun] = useState(null);         // the era the jump leads to
@@ -2477,17 +2502,25 @@ function CareerTimeline({ entries, isSidebar, active, isHidden, onOpen }) {
           {isSidebar && firstMonth < Infinity ? <Uptime from={firstMonth} /> : <NowClock isPaused={isHidden} />}
           <span className="tl__mark tl__mark--now">now</span>
         </div>
-        {rows.map(({ entry, size, years }) => {
+        {rows.map(({ entry, size, years }, i) => {
           const name = entry.short || entry.company;
+          const isOpen = isSidebar && entry.id === active;
+          const steps = roleSteps(entry);
           return (
-            <div key={entry.id} className="tl__row" data-active={(isSidebar && entry.id === active) || undefined} style={{ minHeight: isSidebar ? size * .8 : size }}>
-              <button type="button" className="tl__card" data-company={entry.id} aria-pressed={isSidebar ? entry.id === active : undefined} aria-label={[name, experienceView(entry).title, formatExperienceDateRange(entry)].filter(Boolean).join(', ')} onClick={() => onOpen(entry.id)}>
-                <TimelineLogo entry={entry} />
+            <div key={entry.id} className="tl__row" data-active={isOpen || undefined} data-ongoing={(i === 0 && entry.current) || undefined} style={{ minHeight: isSidebar ? size * .8 : size }}>
+              <button type="button" className="tl__card" data-company={entry.id} aria-pressed={isSidebar ? isOpen : undefined} aria-label={[name, ...(steps.length ? steps.map((r) => r.name) : [experienceView(entry).title]), formatExperienceDateRange(entry)].filter(Boolean).join(', ')}
+                onClick={(e) => { const step = e.target.closest('[data-step]'); onOpen(entry.id, step ? step.dataset.step : undefined); }}>
+                <TimelineLogo entry={entry} view={isOpen ? view : null} />
                 <span className="tl__text">
-                  <span className="tl__name">{entry.current && <span className="exp-dot" aria-hidden="true" />}{name}<span className="tl__open" aria-hidden="true" /></span>
-                  <span className="tl__role">{experienceView(entry).title}</span>
+                  <span className="tl__name">{name}<span className="tl__open" aria-hidden="true" /></span>
+                  {steps.length
+                    ? <span className="tl__steps">
+                      {steps.map((r, n) => <span key={r.id} className="tl__step" data-step={r.id} data-open={(isOpen && view.role === r) || undefined} data-present={r === presentSubRole(entry) || undefined}>{r.name}{n < steps.length - 1 && <span className="tl__step-up" aria-hidden="true" />}</span>)}
+                    </span>
+                    : <span className="tl__role">{experienceView(entry).title}</span>}
                 </span>
               </button>
+              {i === 0 && entry.current && <span className="tl__ongoing" aria-hidden="true" />}
               {years.map(({ year, at }) => <span key={year} className="tl__mark" style={{ '--at': `${at * 100}%` }}>{year}</span>)}
             </div>
           );
@@ -2527,7 +2560,7 @@ function CareerTimeline({ entries, isSidebar, active, isHidden, onOpen }) {
   );
 }
 
-function ExperienceFolder({ layout: ownerLayout }) {
+function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
   const [layout, pickLayout] = useVisitorPick(workLayoutPick, ownerLayout);
   const otherLayout = layout === 'timeline' ? 'folders' : 'timeline';
   const EXPERIENCE = useSiteContent().experience || [];
@@ -2545,7 +2578,8 @@ function ExperienceFolder({ layout: ownerLayout }) {
   // The timeline comes first. On a phone a company opens in its place, else beside it.
   const isPhone = useMaxWidth(980);
   const [isOpen, setIsOpen] = useState(false);
-  const openCompany = (id) => { settle(); setActive(id); setIsOpen(true); };
+  const openRole = (id, roleId) => { settle(); setActiveRole((s) => ({ ...s, [id]: roleId })); };
+  const openCompany = (id, roleId) => { settle(); if (roleId) openRole(id, roleId); setActive(id); setIsOpen(true); };
   const lastView = useRef('');
   const phoneView = isPhone && isOpen ? active : '';
   React.useLayoutEffect(() => {
@@ -2562,9 +2596,9 @@ function ExperienceFolder({ layout: ownerLayout }) {
   }, [phoneView]);
   const hasEntries = EXPERIENCE.length > 0;
   const isOff = tv.state === 'off';
-  // Another company brings a new screen, so watch that one if the TV has not come on yet.
+  // Another company or role brings a new screen or none, so watch that one if the TV has not come on yet.
   useEffect(() => {
-    const screen = isOff && folderRef.current && folderRef.current.querySelector('.exp-detail__top');
+    const screen = isOff && folderRef.current && folderRef.current.querySelector('.crt');
     if (!screen) return undefined;
     if (!window.IntersectionObserver) { setTv({ state: 'on', run: 0 }); return undefined; }
     const seen = new IntersectionObserver((entries) => {
@@ -2574,7 +2608,7 @@ function ExperienceFolder({ layout: ownerLayout }) {
     }, { threshold: .6 });
     seen.observe(screen);
     return () => seen.disconnect();
-  }, [hasEntries, isOff, active, isPhone, isOpen]);
+  }, [hasEntries, isOff, active, activeRole, isPhone, isOpen, layout, showFullLogo]);
   const current = EXPERIENCE.find((x) => x.id === active) || EXPERIENCE[0];
   const { formatExperienceDateRange, presentSubRole, experienceView } = window.SHARED_SCHEMA;
   // Fetch every logo once the page itself has loaded, so that each is there before it is opened.
@@ -2590,9 +2624,9 @@ function ExperienceFolder({ layout: ownerLayout }) {
   const view = experienceView(current, activeRole[current.id]);
   const { role } = view;
   const presentRole = presentSubRole(current);
-  // The timeline beside the details has the short logo already, so there the TV is for the full one
-  // or for the logos of sub-roles.
-  const hasTv = isPhone || layout !== 'timeline' || !!view.logoFull || !!(role && current.logoPerRole);
+  // The timeline beside the details has the short logo already, so there the TV is for the full one.
+  const fullLogo = showFullLogo ? view.logoFull : '';
+  const hasTv = isPhone || layout !== 'timeline' || !!fullLogo;
   const following = EXPERIENCE[EXPERIENCE.indexOf(current) + 1];
   return (
     <section id="work" className="section">
@@ -2616,7 +2650,7 @@ function ExperienceFolder({ layout: ownerLayout }) {
         </div>
         <div className="exp-folder__body" data-layout={layout}>
           {layout === 'timeline'
-            ? <CareerTimeline key={isPhone} entries={EXPERIENCE} isSidebar={!isPhone} active={current.id} isHidden={isPhone && isOpen} onOpen={openCompany} />
+            ? <CareerTimeline key={isPhone} entries={EXPERIENCE} isSidebar={!isPhone} active={current.id} view={view} isHidden={isPhone && isOpen} onOpen={openCompany} />
             : !(isPhone && isOpen) && <div className="exp-sidebar" role="group" aria-label="Companies">
               {EXPERIENCE.map((e) =>
                 <button key={e.id} type="button" className="exp-tab" data-company={e.id} data-active={!isPhone && e.id === current.id} aria-pressed={isPhone ? undefined : e.id === current.id} onClick={() => openCompany(e.id)}>
@@ -2640,18 +2674,18 @@ function ExperienceFolder({ layout: ownerLayout }) {
                   ? <button type="button" className="exp-detail__company" onClick={tune} title="Replay the logo">{current.company}</button>
                   : <span className="exp-detail__company">{current.company}</span>}
               </div>
-              {hasTv && <CrtLogo src={view.logoFull || view.logo} isWide={!!view.logoFull} name={view.logoName} channel={EXPERIENCE.indexOf(current) + 1} state={tv.state} run={tv.run} onTuned={settle} />}
+              {hasTv && <CrtLogo src={fullLogo || view.logo} isWide={!!fullLogo} name={view.logoName} channel={EXPERIENCE.indexOf(current) + 1} state={tv.state} run={tv.run} onTuned={settle} />}
             </div>
             {current.desc && <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>}
             {isPhone && view.roles.length > 1 &&
               <RolePick roles={view.roles} current={role} present={presentRole} label={`Roles at ${current.company}`}
-                onPick={(id) => { settle(); setActiveRole((s) => ({ ...s, [current.id]: id })); }} />
+                onPick={(id) => openRole(current.id, id)} />
             }
             {!isPhone && view.roles.length > 0 &&
               <div className="exp-roles" role="group" aria-label={`Roles at ${current.company}`}>
                 {view.roles.map((r) =>
                   <button key={r.id} type="button" className="exp-role-tab" data-active={r === role} aria-pressed={r === role}
-                    onClick={() => { settle(); setActiveRole((s) => ({ ...s, [current.id]: r.id })); }}>
+                    onClick={() => openRole(current.id, r.id)}>
                     {r === presentRole && <span className="exp-dot" role="img" aria-label="Present role" />}
                     <span className="exp-role-tab__name">{r.name}</span>
                   </button>
@@ -3153,6 +3187,7 @@ const _COSMETICS_BASE = /*EDITMODE-BEGIN*/{
   "botIconColor": "accent",
   "botLook": "terminal",
   "workLayout": "timeline",
+  "workFullLogo": false,
   "bootAnim": "click",
   "bootStyle": "terminal",
   "menuBarLight": "accent",
@@ -4838,6 +4873,7 @@ const TWEAK_DEFAULTS = (() => {
     botIcon: typeof c.botIcon === 'string' ? c.botIcon : _COSMETICS_BASE.botIcon,
     botIconColor: typeof c.botIconColor === 'string' ? c.botIconColor : _COSMETICS_BASE.botIconColor,
     botLook: typeof c.botLook === 'string' ? c.botLook : _COSMETICS_BASE.botLook,
+    workFullLogo: c.workFullLogo == null ? _COSMETICS_BASE.workFullLogo : !!c.workFullLogo,
     workLayout: typeof c.workLayout === 'string' ? c.workLayout : _COSMETICS_BASE.workLayout,
     bootAnim: typeof c.bootAnim === 'string' ? c.bootAnim : _COSMETICS_BASE.bootAnim,
     bootStyle: typeof c.bootStyle === 'string' ? c.bootStyle : _COSMETICS_BASE.bootStyle,
@@ -4972,7 +5008,7 @@ function App() {
     if (!liveCos) return;
     const merged = resolveLiveCos(liveCos);
     const next = {};
-    ['accent', 'accentTone', 'scanlines', 'cursorStyle', 'cursorColor', 'botIcon', 'botIconColor', 'botLook', 'workLayout', 'bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark', 'type', 'fontScale',
+    ['accent', 'accentTone', 'scanlines', 'cursorStyle', 'cursorColor', 'botIcon', 'botIconColor', 'botLook', 'workLayout', 'workFullLogo', 'bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark', 'type', 'fontScale',
       'headingFont', 'tracking', 'bgPattern', 'wallpaperBrightness', 'wallpaperIntensity', 'wallpaperAnimSpeed', 'wallpaperAnimPaused', 'wallpaperRandomness',
       'rainDirection', 'waveDirection', 'starSize', 'moonScale', 'cometDensity', 'cometDirection',
       'particleSize', 'particleDensity', 'particleOpacity', 'particleDrift', 'numberFormat', 'binaryFontSize',
@@ -5181,7 +5217,7 @@ function App() {
         <Hero botIcon={uiCos.botIcon} botIconColor={uiCos.botIconColor} botLook={uiCos.botLook} />
         <AboutWindow cvUrl={cvUrl} cvVariant={cvVariant} cvFileName={cvFileName} />
         <ExpertiseWindow />
-        <ExperienceFolder layout={uiCos.workLayout} />
+        <ExperienceFolder layout={uiCos.workLayout} showFullLogo={uiCos.workFullLogo} />
         <ProjectsDesktop />
         <ContactWindow />
         <Dock />

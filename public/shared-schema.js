@@ -907,12 +907,24 @@
     return { ...next, roles: orderSubRoles(next) };
   }
 
+  /* The first sub-role in time comes first. */
+  function subRolesInTime(entry) {
+    const start = (r) => Date.parse(`1 ${parseSubRoleDate(r.date).startedOn}`) || Number.MAX_VALUE; // without a date: last
+    return (entry && Array.isArray(entry.roles) ? entry.roles : []).filter(Boolean).sort((a, b) => start(a) - start(b));
+  }
+
+  /* The way up inside one company, the latest role first like the timeline. Empty with fewer than
+     two sub-roles, and with a logo per sub-role: those are clients, and none leads to the next. */
+  function roleSteps(entry) {
+    const steps = entry && !entry.logoPerRole ? subRolesInTime(entry).reverse() : [];
+    return steps.length > 1 ? steps : [];
+  }
+
   /* Where an open role lives in the work window: `designation.current` for the one held now,
      else its number, counted from the first one in time. With a logo per sub-role the
      sub-roles are separate clients, so the word is `client`. */
   function experiencePath(entry, role) {
-    const start = (r) => Date.parse(`1 ${parseSubRoleDate(r.date).startedOn}`) || Number.MAX_VALUE; // without a date: last
-    const inTime = (Array.isArray(entry.roles) ? entry.roles : []).filter(Boolean).sort((a, b) => start(a) - start(b));
+    const inTime = subRolesInTime(entry);
     const isCurrent = role ? role === presentSubRole(entry) : !!entry.current;
     const number = role ? inTime.indexOf(role) + 1 : 1;
     const folder = String(entry.short || entry.company || entry.id || '').trim().toLowerCase();
@@ -922,9 +934,8 @@
 
   /* What the site shows for a company while the sub-role `roleId` is open (the first one
      when there is no such ID). `titleFromRole`: the title follows the sub-role.
-     `logoPerRole`: each sub-role has its own logo. `logoFull` is the logo with the company name
-     (`entry.logo` is the short one); an entry with a logo per sub-role has none. A sub-role without its own tech
-     stack or date shows the one of the company. */
+     `logoPerRole`: each sub-role has its own logos. `logo` is the short one, `logoFull` the one
+     with the name. A sub-role without its own tech stack or date shows the one of the company. */
   function experienceView(entry, roleId) {
     const roles = orderSubRoles(entry);
     const role = roles.find((r) => r && r.id === roleId) || roles[0] || null;
@@ -938,7 +949,7 @@
       bullets: list(role ? role.bullets : entry.bullets),
       stack: role && list(role.stack).length ? role.stack : list(entry.stack),
       logo: (role && entry.logoPerRole ? role.logo : entry.logo) || '',
-      logoFull: (!(role && entry.logoPerRole) && entry.logoFull) || '',
+      logoFull: (role && entry.logoPerRole ? role.logoFull : entry.logoFull) || '',
       logoName: (role && entry.logoPerRole ? role.name : entry.short || entry.company) || '',
     };
   }
@@ -1219,7 +1230,7 @@ function aboutPhotos(about) {
   const BOOT_STYLES = ['terminal', 'clean', 'grid', 'accent'];
   /* The menu bar in each theme. accent: a deep shade of the accent. dark: near black. cream: a darker cream. */
   const MENU_BARS = { menuBarLight: ['accent', 'dark', 'cream'], menuBarDark: ['dark', 'accent'] }; // the first is the default
-  const OWN_KEYS = ['bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark', 'workLayout']; // no vibe changes the splash, the menu bar or the work history
+  const OWN_KEYS = ['bootAnim', 'bootStyle', 'menuBarLight', 'menuBarDark', 'workLayout', 'workFullLogo']; // no vibe changes the splash, the menu bar or the work history
   /* All editable cosmetics.leaf keys — used by DEFAULT_COSMETICS + auditCosmeticsSync(). */
   const COSMETICS_ALL_KEYS = COSMETIC_SNAPSHOT_KEYS.concat(OWN_KEYS, ['vibe', 'customVibes']);
 
@@ -1383,6 +1394,7 @@ function aboutPhotos(about) {
       case 'wallpaperUseAccent':
       case 'wallpaperAnimPaused':
       case 'scanlines':
+      case 'workFullLogo':
         if (typeof value !== 'boolean') return { error: 'invalid-cosmetics', message: `cosmetics.${field} must be a boolean` };
         break;
       default:
@@ -1412,6 +1424,7 @@ function aboutPhotos(about) {
         : k === 'botIconColor' ? 'accent'
         : k === 'botLook' ? 'terminal'
         : k === 'workLayout' ? 'timeline'
+        : k === 'workFullLogo' ? false
         : k === 'bootAnim' ? 'click'
         : k === 'bootStyle' ? 'terminal'
         : MENU_BARS[k] ? MENU_BARS[k][0]
@@ -1461,7 +1474,7 @@ function aboutPhotos(about) {
       'Per-pattern: honeycombStyle (outline|fill) · honeycombGlowDensity (0–100 max % of hex cells glowing at once on honeycombGlow) · rainDirection · waveDirection · starSize · moonScale (cosmos crescent scale) · cometDensity · cometDirection · particleSize · particleDensity · particleOpacity · particleDrift · numberFormat · binaryFontSize · fluidSize · fluidMorphSpeed (fluidcore blob scale + morph/flow rate; wallpaperAnimSpeed controls rotation) · cursorInteractStrength · cursorTrailLength (interactive wallpaper trail) · cursorParticleDensity · cursorSweepRadius (snowinteractive)',
       'cursorEffect (none|trail|comet|ripple|spark|glow) — global overlay independent of wallpaper · cursorEffectTrailStyle (glow|line|dotted|particles) · cursorEffectTrailLength · cursorEffectIntensity · cursorEffectRippleCount (ripple burst: 0=1 ring · 100=8 varied) · cursorEffectRippleSpeed (0=slow expansion · 100=fast) · cursorEffectCometDirection (cursor|up|down|random) · cursorEffectCometIntensity · cursorEffectCometSpeed',
       'vignetteIntensity (0=off) · vignetteDirection · glow · radius · scanlines · cursorStyle · cursorColor · cursorRingLag (0=snappy ring follow · 100=floaty trail on ring/trail cursors) · uiGlassOpacity (0=opaque panels · 100=translucent windows/bot/expertise cards with blur)',
-      'botIcon · botIconColor · botLook (amrit-bot chat: terminal|modern) · workLayout (work history: timeline|folders) · bootAnim (how the splash wordmark moves: ' + BOOT_ANIMS.join('|') + ') · bootStyle (splash background: ' + BOOT_STYLES.join('|') + ') · menuBarLight (menu bar in light mode: ' + MENU_BARS.menuBarLight.join('|') + ') · menuBarDark (menu bar in dark mode: ' + MENU_BARS.menuBarDark.join('|') + ') · vibe (built-in preset id or custom-* slot id; segments: dark, light, retro, bold, multi-tone; admin shows ' + getVisibleVibes().length + ' core presets — ' + getExtendedVibes().length + ' extended tier hidden by default; agent applyVibePreset accepts any id) · customVibes (unlimited saved slots). Read: readAppearanceConfig. Write: setContentPath (cosmetics.*), updateAppearance (batch fields), applyVibePreset / applyCustomVibe, saveCustomVibe.',
+      'botIcon · botIconColor · botLook (amrit-bot chat: terminal|modern) · workLayout (work history: timeline|folders) · workFullLogo (true: work history shows the stored full logos beside the details; false: it hides them, they stay stored) · bootAnim (how the splash wordmark moves: ' + BOOT_ANIMS.join('|') + ') · bootStyle (splash background: ' + BOOT_STYLES.join('|') + ') · menuBarLight (menu bar in light mode: ' + MENU_BARS.menuBarLight.join('|') + ') · menuBarDark (menu bar in dark mode: ' + MENU_BARS.menuBarDark.join('|') + ') · vibe (built-in preset id or custom-* slot id; segments: dark, light, retro, bold, multi-tone; admin shows ' + getVisibleVibes().length + ' core presets — ' + getExtendedVibes().length + ' extended tier hidden by default; agent applyVibePreset accepts any id) · customVibes (unlimited saved slots). Read: readAppearanceConfig. Write: setContentPath (cosmetics.*), updateAppearance (batch fields), applyVibePreset / applyCustomVibe, saveCustomVibe.',
       'Multi-tone presets: wallpaperUseAccent false + explicit wallpaperColor for pattern ink; cursorColor often differs from accent and wallpaper tint.',
       'Static honeycomb: honeycombStyle outline (grid lines) · fill (sparse filled cells via wallpaperIntensity). Animated: honeycombGlow (staggered accent hex pulses · honeycombGlowDensity caps simultaneous glow count).',
       'Interactive wallpapers: snowinteractive (continuous snowfall swept by cursor) · ripplepool (cursor disturbs water ripples) · fireflies (motes scatter from cursor).',
@@ -2320,7 +2333,7 @@ function aboutPhotos(about) {
     presentSubRole,
     orderSubRoles,
     setPresentSubRole,
-    experienceView,
+    experienceView, roleSteps,
     careerTimeline, headerLogoChoice, headerLogo, webAddress, aboutPhotos, aboutStats, ABOUT_STATS, isShortBoot,
     cardItem,
     cardView,

@@ -107,20 +107,23 @@ function WorkItemBody({ e, onChange }) {
   // Someone may switch sub-role or type while a logo is still on its way, so it is stored by ID.
   const latest = React.useRef(e);
   latest.current = e;
-  const fullLogoSlot = (
-    <ImageSlot key="logo-full" card="logo" label="Full logo" canRemove hint="The logo with the company name, shown beside the details."
-      findName={e.company || ''} target={TARGETS.logo} storageKey={`work/${e.id || 'company'}-logo-full`} value={e.logoFull || ''}
-      onChange={(url) => onChange({ ...latest.current, logoFull: url })} />
+  // `r` is a sub-role, or null for the company itself; `field` is 'logo' or 'logoFull'.
+  const saveLogo = (r, field, url) => {
+    const now = latest.current;
+    onChange(r ? { ...now, roles: (now.roles || []).map((x) => (x.id === r.id ? { ...x, [field]: url } : x)) } : { ...now, [field]: url });
+  };
+  const fullLogoSlot = (r) => (
+    <ImageSlot key={r ? 'logo-full-' + (r.id || roleTab) : 'logo-full'} card="logo" label="Full logo" canRemove hint="With the name, at the top right. Shown while full logos are on under Appearance."
+      findName={r ? (r.name && r.name !== NEW_ROLE ? r.name : '') : (e.company || '')}
+      target={TARGETS.logo} storageKey={`work/${e.id || 'company'}${r ? '-' + (r.id || roleTab) : ''}-logo-full`} value={(r ? r.logoFull : e.logoFull) || ''}
+      onChange={(url) => saveLogo(r, 'logoFull', url)} />
   );
   const logoSlot = (r) => (
-    <ImageSlot key={r ? 'logo-' + (r.id || roleTab) : 'logo'} card="logo" label={r ? `Logo for ${r.name || 'this sub-role'}` : (hasRoles && e.logoPerRole ? 'My own header picture' : 'Short logo')} canRemove
-      hint={r || (hasRoles && e.logoPerRole) ? 'Shown on a white screen. Drop a file or search.' : 'The symbol alone, shown in the list of companies.'}
+    <ImageSlot key={r ? 'logo-' + (r.id || roleTab) : 'logo'} card="logo" label={!r && hasRoles && e.logoPerRole ? 'My own header picture' : 'Short logo'} canRemove
+      hint={r ? 'The symbol alone, shown in the list while this sub-role is open.' : 'The symbol alone, shown in the list of companies.'}
       findName={r ? (r.name && r.name !== NEW_ROLE ? r.name : '') : (e.company || '')}
       target={TARGETS.logo} storageKey={`work/${e.id || 'company'}${r ? '-' + (r.id || roleTab) : ''}-logo`} value={(r ? r.logo : e.logo) || ''}
-      onChange={(url) => {
-        const now = latest.current;
-        onChange(r ? { ...now, roles: (now.roles || []).map((x) => (x.id === r.id ? { ...x, logo: url } : x)) } : { ...now, logo: url });
-      }} />
+      onChange={(url) => saveLogo(r, 'logo', url)} />
   );
 
   return (
@@ -157,7 +160,7 @@ function WorkItemBody({ e, onChange }) {
       </div>
       <Field label="Description" hint="✨ to refine"><window.ADMIN_REFINER.RefineField label="Work experience description" context="The role description paragraph shown when a work history entry is selected — scope, impact, and what was built at this company." rows={2} value={e.desc} onChange={(v) => set('desc', v)} /></Field>
 
-      {!(hasRoles && e.logoPerRole) && <>{logoSlot(null)}{fullLogoSlot}</>}
+      {!(hasRoles && e.logoPerRole) && <>{logoSlot(null)}{fullLogoSlot(null)}</>}
 
       <div className="divider" />
       <ToggleRow title="Split into sub-roles" sub="for a progression of titles within one company (e.g. Intern → Consultant → Lead)"
@@ -209,7 +212,7 @@ function WorkItemBody({ e, onChange }) {
                   <TagInput reorderable value={role.stack || []} onChange={(v) => setRole('stack', v)} placeholder="Add tech + Enter" />
                   {!(role.stack || []).length && (e.stack || []).length > 0 && <Btn sm kind="ghost" icon="plus" className="subrole-stack" onClick={() => setRole('stack', [...e.stack])}>Start from the shared one</Btn>}
                 </Field>
-                {e.logoPerRole && logoSlot(role)}
+                {e.logoPerRole && <>{logoSlot(role)}{fullLogoSlot(role)}</>}
               </div>
             </div>
           )}

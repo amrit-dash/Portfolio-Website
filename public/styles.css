@@ -1722,8 +1722,27 @@ html .console[data-look="terminal"] { --term-pad: 9px; --term-line: color-mix(in
 .tl__logo img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
 .tl__text { flex: 1; min-width: 0; }
 .tl__name { display: flex; align-items: baseline; gap: 7px; color: var(--accent); font-size: 13px; font-weight: 600; line-height: 1.35; }
-.tl__name .exp-dot { position: relative; top: -1.5px; width: 6px; height: 6px; }
 .tl__role { display: block; margin-top: 3px; color: var(--fg-dim); font-size: 11.5px; line-height: 1.4; }
+/* The way up inside a company, the latest role on top: one line through all of them, with an arrowhead
+   at each step up. The role held now has a ring. */
+.tl__steps { display: block; margin-top: 4px; }
+.tl__step { position: relative; display: block; padding: 1.5px 0 1.5px 14px; color: var(--fg-mute); font-size: 11.5px; line-height: 16px; transition: color .15s; }
+.tl__step::before { content: ''; position: absolute; z-index: 1; left: 1px; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: var(--fg-mute); }
+.tl__step:not(:last-child)::after { /* the line, and the arrowhead on top of it */
+  content: ''; position: absolute; left: 0; top: 15px; bottom: -6px; width: 7px; color: color-mix(in oklab, var(--accent) 70%, var(--fg-mute));
+  background: linear-gradient(currentColor, currentColor) 50% 1px / 1px 100% no-repeat;
+}
+.tl__step-up { position: absolute; z-index: 1; left: 1.5px; top: 16px; width: 4px; height: 4px; border: solid color-mix(in oklab, var(--accent) 70%, var(--fg-mute)); border-width: 1px 0 0 1px; transform: rotate(45deg); }
+.tl__step:first-child { color: var(--fg-dim); }
+.tl__step:first-child::before { background: var(--accent); }
+.tl__step[data-present]::before { left: 0; top: 6px; background: var(--exp-solid); border: 1.5px solid var(--accent); box-sizing: border-box; width: 7px; height: 7px; }
+.tl__step[data-open] { color: var(--fg); }
+/* The job that goes on: its line runs on to "now", with a light on its way up. */
+.tl__row--now:has(+ [data-ongoing])::before { bottom: 0; background: var(--accent); }
+.tl__row[data-ongoing]::before { background: var(--accent); }
+.tl__ongoing { position: absolute; top: -61px; bottom: 8px; right: calc(var(--axis) - 1px); width: 3px; overflow: hidden; pointer-events: none; }
+.tl__ongoing::before { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent, var(--fg) 2px, transparent 26px) no-repeat; background-size: 100% 26px; animation: tlRise 4s linear infinite; }
+@keyframes tlRise { from { transform: translateY(100%); } 70%, to { transform: translateY(-26px); } }
 .tl__open { align-self: center; flex: none; margin: 0 3px 0 auto; width: 6px; height: 6px; border: solid var(--fg-mute); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
 
 .tl__tail { position: relative; height: 26px; }
@@ -1848,25 +1867,27 @@ html[data-theme="light"] .tl__today { color: var(--fg-dim); }
 .tl[data-sidebar]::before { content: ''; position: absolute; top: 0; bottom: 0; right: 12px; width: 1px; background: var(--line); }
 .tl[data-sidebar] .tl__track { padding: 20px 0 16px 16px; }
 .tl[data-sidebar] .tl__row { padding-right: 66px; }
-.tl[data-sidebar] .tl__row--now { padding-right: 24px; justify-content: stretch; text-align: left; }
+.tl[data-sidebar] .tl__row--now { padding-right: 56px; justify-content: stretch; text-align: left; }
 .tl[data-sidebar] .tl__time { display: flex; align-items: center; }
-.tl[data-sidebar] .tl__time::after { content: ''; flex: 1; margin-left: 14px; border-top: 1px dashed var(--rail); } /* from the clock to its dot */
-.tl__clock--glass { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 14px; align-items: start; }
-.tl__glass { grid-row: span 2; width: 30px; height: 40px; margin-top: 2px; color: var(--accent); animation: tlTurn 12s ease-in-out infinite; }
+.tl__clock--glass { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 13px; align-items: start; }
+.tl__glass { grid-row: span 2; width: 34px; height: 52px; margin-top: -3px; color: var(--accent); }
+.tl__glass[data-turning] { animation: tlTurn 1.5s .3s cubic-bezier(.6, 0, .3, 1) both; }
 .tl__glass-line { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.tl__sand { fill: currentColor; opacity: .75; transform: translateY(5px); }
-.tl__sand--top { animation: tlSandTop 12s linear infinite; }
-.tl__sand--low { animation: tlSandLow 12s linear infinite; }
-.tl__stream { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 1.5 1.5; opacity: .75; animation: tlStream 12s linear infinite; }
+.tl__sand, .tl__falling { fill: currentColor; opacity: .8; }
+.tl__falling { animation: tlFall 1s cubic-bezier(.5, 0, .9, .6) infinite backwards; }
+@keyframes tlTurn { to { transform: rotate(180deg); } }
+@keyframes tlFall { from { transform: none; } to { transform: translateY(var(--fall)); } }
+/* The minute: 60 dashes, and `--second` of them are on. */
+.tl__minute { --dash: 2.5px; position: relative; flex: none; width: calc(var(--dash) * 60); height: 2px; margin-left: auto; }
+.tl__minute::before, .tl__minute::after {
+  content: ''; position: absolute; inset: 0;
+  background: repeating-linear-gradient(90deg, currentColor 0 calc(var(--dash) * .6), transparent 0 var(--dash)); color: var(--rail);
+}
+.tl__minute::after { right: auto; width: calc(var(--dash) * var(--second)); color: var(--accent); }
 .tl__clock--glass i { margin-left: 1px; color: var(--accent); font-style: normal; font-size: .68em; }
-/* Turned over, the full lower half is the full upper half, so the round starts again unseen. */
-@keyframes tlTurn { 0%, 91% { transform: none; } 98%, 100% { transform: rotate(180deg); } }
-@keyframes tlSandTop { 0% { transform: none; } 88%, 100% { transform: translateY(10px); } }
-@keyframes tlSandLow { 0% { transform: translateY(10px); } 88%, 100% { transform: none; } }
-@keyframes tlStream { 0%, 86% { stroke-dashoffset: 0; opacity: .75; } 87%, 100% { opacity: 0; } }
 .tl[data-sidebar] .tl__mark { right: 25px; width: 28px; text-align: right; }
 .tl[data-sidebar] .tl__mark::before { left: auto; right: -12px; }
-.tl[data-sidebar] .tl__mark--now { font-size: 0; }
+.tl__clock--glass:not([data-arrived]) + .tl__mark--now::after { content: none; } /* one ring, when the line arrives */
 .tl[data-sidebar] .tl__mark--now::before, .tl[data-sidebar] .tl__mark--now::after { left: auto; right: -16.5px; }
 .tl[data-sidebar] .tl__card { cursor: pointer; }
 .tl[data-sidebar] .tl__card:hover { border-color: color-mix(in oklab, var(--accent) 50%, var(--line-2)); }
@@ -2050,22 +2071,24 @@ html[data-theme="light"] .tl__today { color: var(--fg-dim); }
 }
 .exp-detail__date + .exp-detail__company::before { content: ''; position: absolute; left: -15px; top: .72em; width: 4px; height: 4px; border-radius: 50%; background: var(--fg-mute); }
 button.exp-detail__company:hover { color: var(--accent); }
-/* With room to spare, the dates sit on the title's line, next to the logo. */
+/* The dates are beside the company, below the title. */
 @media (min-width: 981px) {
-  .exp-detail__top { grid-template: "path path tv" auto "role date tv" auto "company company tv" 1fr / minmax(0, max-content) minmax(max-content, 1fr) auto; gap: 0 20px; }
+  .exp-detail__top { grid-template: "path path tv" auto "role role tv" auto "company date tv" 1fr / max-content minmax(0, 1fr) auto; gap: 0 20px; }
   .exp-detail__head, .exp-detail__meta { display: contents; }
   .exp-detail__path { grid-area: path; width: 0; min-width: 100%; } /* a long path leaves the columns alone */
   .exp-detail__role { grid-area: role; align-self: baseline; text-wrap: wrap; } /* a long title fills its first line, up to the dates */
-  .exp-detail__date { grid-area: date; align-self: baseline; font-family: var(--font-mono); font-size: 15px; white-space: nowrap; }
-  .exp-detail__company { grid-area: company; place-self: start; margin-top: 4px; font-family: var(--font-mono); font-size: 16px; line-height: 1.5; }
+  .exp-detail__date { grid-area: date; align-self: baseline; font-family: var(--font-mono); font-size: 13.5px; white-space: nowrap; }
+  .exp-detail__company { grid-area: company; place-self: start; align-self: baseline; margin-top: 4px; font-family: var(--font-mono); font-size: 16px; line-height: 1.5; }
   .exp-detail__meta > * { margin-left: 0; }
   .exp-detail__date + .exp-detail__company::before { content: none; }
   .crt { grid-area: tv; }
 }
-/* Little room: the date goes under the title, so that the title keeps its line. */
-@media (min-width: 981px) and (max-width: 1160px) { .exp-detail__top { grid-template: "path tv" auto "role tv" auto "company tv" auto "date tv" 1fr / minmax(0, 1fr) auto; } .exp-detail__date { margin-top: 4px; font-size: 13px; } }
-/* No logo here: the dates go to the right end. */
-@media (min-width: 1161px) { .exp-detail__top[data-bare] .exp-detail__date { justify-self: end; margin-right: -20px; } }
+/* Without a logo they are at the right end of the title's line. */
+@media (min-width: 981px) {
+  .exp-detail__top[data-bare] { grid-template: "path path" auto "role date" auto "company company" auto / minmax(0, 1fr) auto; }
+  .exp-detail__top[data-bare] .exp-detail__date { font-size: 15px; }
+}
+@media (min-width: 981px) and (max-width: 1160px) { .tl__minute { --dash: 2px; } .exp-detail__top[data-bare] .exp-detail__date { font-size: 13px; } }
 .exp-detail__desc { margin-bottom: 20px; color: var(--fg-dim); font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
 
 /* Sub-roles: folder tabs on one line. On phones a dropdown takes their place, see below. */

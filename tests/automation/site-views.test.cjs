@@ -1,7 +1,7 @@
 // What the site shows for a work history entry and an info card.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { aboutPhotos, aboutStats, ABOUT_STATS, experienceView, cardView, cardItem, isShortBoot, validateCosmeticsWrite } = require('../../public/shared-schema.js');
+const { aboutPhotos, aboutStats, ABOUT_STATS, experienceView, roleSteps, cardView, cardItem, isShortBoot, validateCosmeticsWrite } = require('../../public/shared-schema.js');
 
 const ENTRY = {
   id: 'x', company: 'Acme Corporation', short: 'Acme', role: 'Lead', startedOn: 'Jan 2020', endedOn: 'Feb 2024', stack: ['Shared'], logo: 'https://x.test/acme.png',
@@ -64,10 +64,13 @@ test('each photo of a card line has its own link; a link without a photo stands 
   assert.deepEqual(item.otherLinks.map((link) => link.href), ['https://b.test/4']);
 });
 
-test('a company can have a full logo beside the short one, but not with a logo per sub-role', () => {
+test('a company has a short and a full logo, and with a logo per sub-role each of those has its own', () => {
   const logos = { ...ENTRY, logo: 'short.png', logoFull: 'full.png' };
   assert.deepEqual([experienceView(logos).logo, experienceView(logos).logoFull], ['short.png', 'full.png']);
   assert.equal(experienceView({ ...logos, logoPerRole: true }).logoFull, '');
+  const roles = [ENTRY.roles[0], { ...ENTRY.roles[1], logoFull: 'b-full.png' }];
+  assert.equal(experienceView({ ...logos, logoPerRole: true, roles }, 'b').logoFull, 'b-full.png');
+  assert.equal(experienceView({ ...logos, roles }, 'b').logoFull, 'full.png');
   assert.equal(experienceView({ ...logos, logoPerRole: true, roles: [] }).logoFull, 'full.png');
   assert.equal(experienceView(ENTRY).logoFull, '');
 });
@@ -103,11 +106,21 @@ test('the menu bar has its own choices in light and dark mode', () => {
   assert.equal(validateCosmeticsWrite('cosmetics.menuBarLight', '#ff0000').error, 'invalid-cosmetics');
 });
 
+test('the steps inside a company go from the latest role to the first; clients are no steps', () => {
+  const roles = [{ id: 'now', date: 'Aug 2026 - Present' }, { id: 'first', date: 'Apr 2020 - Jun 2021' }, { id: 'then', date: 'Jul 2021 - Dec 2022' }];
+  assert.deepEqual(roleSteps({ roles }).map((r) => r.id), ['now', 'then', 'first']);
+  assert.deepEqual(roleSteps({ roles, logoPerRole: true }), []);
+  assert.deepEqual(roleSteps({ roles: [roles[0]] }), []);
+  assert.deepEqual(roleSteps({}), []);
+});
+
 test('the chat look takes two values', () => {
   assert.ok(!(validateCosmeticsWrite('cosmetics.botLook', 'modern') || {}).error);
   assert.equal(validateCosmeticsWrite('cosmetics.botLook', 'neon').error, 'invalid-cosmetics');
   for (const layout of ['timeline', 'folders']) assert.ok(!(validateCosmeticsWrite('cosmetics.workLayout', layout) || {}).error);
   assert.equal(validateCosmeticsWrite('cosmetics.workLayout', 'grid').error, 'invalid-cosmetics');
+  assert.ok(!(validateCosmeticsWrite('cosmetics.workFullLogo', true) || {}).error);
+  assert.equal(validateCosmeticsWrite('cosmetics.workFullLogo', 'yes').error, 'invalid-cosmetics');
 });
 
 test('the About photos: the first one, then the others, with a caption that counts up', () => {

@@ -465,6 +465,7 @@ const DEFAULT_COSMETICS = {
   botIcon: 'robot',
   botIconColor: 'accent',
   botLook: 'terminal',    // the chat: 'terminal' or 'modern' (bubbles)
+  workFullLogo: false,   // the work history shows the full logos beside the details
   workLayout: 'timeline', // the work history: 'timeline' or 'folders' (a list of companies)
   bootAnim: 'click',      // how the wordmark on the splash moves (see SHARED_SCHEMA BOOT_ANIMS)
   bootStyle: 'terminal',  // the splash background: 'terminal', 'clean', 'grid' or 'accent'
