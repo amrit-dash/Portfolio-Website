@@ -753,9 +753,9 @@ html .boot[data-style="accent"] {
 .window__lights span:nth-child(3) { background: #28c840; }
 .window__title { flex: 1; text-align: center; opacity: .85; }
 .window__meta { opacity: .55; }
-.window__tool { flex: none; display: grid; place-items: center; width: 30px; height: 26px; margin: -4px -4px -4px 0; border: 1px solid color-mix(in oklab, var(--accent) 38%, transparent); border-radius: 6px; background: color-mix(in oklab, var(--accent) 10%, transparent); color: var(--accent); cursor: pointer; position: relative; transition: border-color .15s, background .15s; }
+.window__tool { flex: none; display: grid; place-items: center; width: 30px; height: 26px; margin: -4px -6px -4px 0; border: 0; border-radius: 6px; background: none; color: var(--accent); cursor: pointer; position: relative; transition: background .15s; }
 .window__tool::after { content: ''; position: absolute; inset: -8px -6px; } /* easier to tap */
-@media (hover: hover) { .window__tool:hover { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 20%, transparent); } }
+@media (hover: hover) { .window__tool:hover { background: color-mix(in oklab, var(--accent) 16%, transparent); } }
 .window__tool:focus-visible { outline: 2px solid var(--accent); }
 .window__body { padding: 28px; position: relative; }
 
@@ -2083,7 +2083,7 @@ html[data-theme="light"] .tl__glass canvas { color: color-mix(in srgb, var(--acc
 .exp-detail { padding: 28px 30px 30px; min-width: 0; }
 .exp-detail__top {
   display: grid;
-  grid-template: "head tv" 1fr "meta tv" auto / minmax(0, 1fr) auto;
+  grid-template: "head tv" auto "meta tv" 1fr / minmax(0, 1fr) auto;
   gap: 8px 28px;
   margin-bottom: 18px;
 }
@@ -2112,7 +2112,8 @@ html[data-theme="light"] .tl__glass canvas { color: color-mix(in srgb, var(--acc
 button.exp-detail__company:hover { color: var(--accent); }
 /* The dates are beside the company, below the title. */
 @media (min-width: 981px) {
-  .exp-detail__top { grid-template: "path path tv" auto "role role tv" auto "company date tv" 1fr / max-content minmax(0, 1fr) auto; gap: 0 20px; }
+  .exp-detail__top { grid-template: "path path tv" auto "role role tv" auto "company date tv" auto "desc desc tv" 1fr / max-content minmax(0, 1fr) auto; gap: 0 20px; }
+  .exp-detail__top .exp-detail__desc { grid-area: desc; margin: 14px 0 0; }
   .exp-detail__head, .exp-detail__meta { display: contents; }
   .exp-detail__path { grid-area: path; width: 0; min-width: 100%; } /* a long path leaves the columns alone */
   .exp-detail__role { grid-area: role; align-self: baseline; text-wrap: wrap; } /* a long title fills its first line, up to the dates */
@@ -2126,6 +2127,10 @@ button.exp-detail__company:hover { color: var(--accent); }
 @media (min-width: 981px) {
   .exp-detail__top[data-bare] { grid-template: "path path" auto "role date" auto "company company" auto / minmax(0, 1fr) auto; }
   .exp-detail__top[data-bare] .exp-detail__date { font-size: 15px; }
+}
+/* A narrow window has no room for company and dates on one line beside the TV. */
+@media (min-width: 981px) and (max-width: 1160px) {
+  .exp-detail__top:not([data-bare]) { grid-template: "path tv" auto "role tv" auto "company tv" auto "date tv" auto "desc tv" 1fr / minmax(0, 1fr) auto; }
 }
 @media (min-width: 981px) and (max-width: 1160px) { .tl__minute { --dash: 2px; --on: 1px; } .exp-detail__top[data-bare] .exp-detail__date { font-size: 13px; } }
 .exp-detail__desc { margin-bottom: 20px; color: var(--fg-dim); font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
@@ -2223,8 +2228,9 @@ button.exp-detail__company:hover { color: var(--accent); }
 }
 [data-theme="light"] .crt { --tv: var(--bg-elev); }
 /* The logo with the company name. A phone keeps the width, for the title beside it. */
-@media (min-width: 541px) { .crt[data-wide] { width: 212px; } }
-.crt[data-wide] .crt__picture { padding: 8px 10px; }
+@media (min-width: 541px) { .crt[data-wide] { width: 200px; height: 136px; } }
+@media (min-width: 981px) and (max-width: 1160px) { .crt[data-wide] { width: 176px; height: 120px; } }
+.crt[data-wide] .crt__picture { padding: 10px; }
 .crt__screen {
   position: relative; isolation: isolate;
   width: 100%; height: 100%;

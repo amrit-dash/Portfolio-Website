@@ -1914,7 +1914,7 @@ function ExpertiseWindow() {
           <div className="window__meta">{EXPERTISE.length.toString().padStart(2, '0')} modules<span className="meta-hint"> · click to filter</span></div>
           {view &&
             <button type="button" className="window__tool" onClick={() => pickView(nextView)} title={nextLabel} aria-label={nextLabel}>
-              <Icon name={`view-${nextView}`} size={16} />
+              <Icon name={`view-${nextView}`} size={18} />
             </button>}
         </div>
         <div className="window__body" data-comment-anchor="fe2f9673c1-div-233-9">
@@ -2807,6 +2807,8 @@ function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
   const isFull = !!fullLogo && (!canSwap || (layout === 'timeline') !== (swapped === place));
   const onLogo = canSwap ? () => { setSwapped(swapped === place ? '' : place); tune(); } : layout === 'folders' ? tune : undefined;
   const following = EXPERIENCE[EXPERIENCE.indexOf(current) + 1];
+  const isBesideTv = hasTv && !isPhone; // the description fills the space beside the TV
+  const desc = current.desc && <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>;
   return (
     <section id="work" className="section">
       <div className="section__label" data-reveal data-reveal-type="left">/WORK.HISTORY</div>
@@ -2824,7 +2826,7 @@ function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
           <div className="window__lights"><span /><span /><span /></div>
           <div className="window__title">~/work/experience - {EXPERIENCE.length} {EXPERIENCE.length === 1 ? 'entry' : 'entries'}</div>
           <button type="button" className="window__tool" onClick={() => pickLayout(otherLayout)} title={`Show as ${otherLayout}`} aria-label={`Show as ${otherLayout}`}>
-            <Icon name={isPhone ? `${otherLayout}-phone` : otherLayout} size={16} />
+            <Icon name={isPhone ? `${otherLayout}-phone` : otherLayout} size={18} />
           </button>
         </div>
         <div className="exp-folder__body" data-layout={layout}>
@@ -2854,8 +2856,9 @@ function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
                   : <span className="exp-detail__company">{current.company}</span>}
               </div>
               {hasTv && <CrtLogo src={isFull ? fullLogo : view.logo} isWide={!!fullLogo} onClick={onLogo} name={view.logoName} channel={EXPERIENCE.indexOf(current) + 1} state={tv.state} run={tv.run} onTuned={settle} />}
+              {isBesideTv && desc}
             </div>
-            {current.desc && <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>}
+            {!isBesideTv && desc}
             {isPhone && view.roles.length > 1 &&
               <RolePick roles={view.roles} current={role} present={presentRole} label={`Roles at ${current.company}`}
                 onPick={(id) => openRole(current.id, id)} />
