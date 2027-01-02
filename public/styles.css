@@ -2084,20 +2084,15 @@ html[data-theme="light"] .tl__glass canvas { color: color-mix(in srgb, var(--acc
 .exp-detail__top {
   display: grid;
   grid-template: "head tv" auto "meta tv" 1fr / minmax(0, 1fr) auto;
-  gap: 8px 28px;
+  gap: 0 24px;
   margin-bottom: 18px;
 }
 .exp-detail__head { grid-area: head; }
 .exp-detail__path { margin-bottom: 12px; color: var(--fg-mute); font-family: var(--font-mono); font-size: 11px; letter-spacing: .06em; overflow-wrap: anywhere; }
 .exp-detail__role { margin: 0; font-family: var(--font-display); font-size: 31px; font-weight: 400; line-height: 1.2; letter-spacing: -.01em; text-wrap: balance; }
-.exp-detail__meta {
-  grid-area: meta;
-  display: flex; flex-wrap: wrap; align-items: baseline; row-gap: 4px;
-  margin-left: -26px; clip-path: inset(-4px -4px -4px 24px); /* cuts the dot off when the company starts a new line */
-  font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5;
-}
-.exp-detail__meta > * { margin-left: 26px; }
-.exp-detail__date { color: var(--fg-dim); }
+/* The dates are beside the company, and below it where the line is too short. */
+.exp-detail__meta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 20px; margin-top: 4px; font-family: var(--font-mono); font-size: 13.5px; line-height: 1.5; }
+.exp-detail__date { color: var(--fg-dim); white-space: nowrap; }
 .exp-detail__date::before, .exp-detail__date::after { color: color-mix(in oklab, var(--accent) 70%, var(--fg-mute)); }
 .exp-detail__date::before { content: '[ ' / ''; }
 .exp-detail__date::after { content: ' ]' / ''; }
@@ -2105,32 +2100,18 @@ html[data-theme="light"] .tl__glass canvas { color: color-mix(in srgb, var(--acc
   position: relative;
   padding: 0; border: 0; background: none;
   /* The accent, taken halfway to the text colour: softer than the accent of links and tabs, in both themes. */
-  color: color-mix(in oklab, var(--accent) 55%, var(--fg)); font: inherit; font-weight: 500; text-align: left;
+  color: color-mix(in oklab, var(--accent) 55%, var(--fg)); font: inherit; font-size: 16px; font-weight: 500; text-align: left;
   transition: color .15s;
 }
-.exp-detail__date + .exp-detail__company::before { content: ''; position: absolute; left: -15px; top: .72em; width: 4px; height: 4px; border-radius: 50%; background: var(--fg-mute); }
 button.exp-detail__company:hover { color: var(--accent); }
-/* The dates are beside the company, below the title. */
-@media (min-width: 981px) {
-  .exp-detail__top { grid-template: "path path tv" auto "role role tv" auto "company date tv" auto "desc desc tv" 1fr / max-content minmax(0, 1fr) auto; gap: 0 20px; }
-  .exp-detail__top .exp-detail__desc { grid-area: desc; margin: 14px 0 0; }
-  .exp-detail__head, .exp-detail__meta { display: contents; }
-  .exp-detail__path { grid-area: path; width: 0; min-width: 100%; } /* a long path leaves the columns alone */
-  .exp-detail__role { grid-area: role; align-self: baseline; text-wrap: wrap; } /* a long title fills its first line, up to the dates */
-  .exp-detail__date { grid-area: date; align-self: baseline; font-family: var(--font-mono); font-size: 13.5px; white-space: nowrap; }
-  .exp-detail__company { grid-area: company; place-self: start; align-self: baseline; margin-top: 4px; font-family: var(--font-mono); font-size: 16px; line-height: 1.5; }
-  .exp-detail__meta > * { margin-left: 0; }
-  .exp-detail__date + .exp-detail__company::before { content: none; }
-  .crt { grid-area: tv; }
-}
 /* Without a logo they are at the right end of the title's line. */
 @media (min-width: 981px) {
   .exp-detail__top[data-bare] { grid-template: "path path" auto "role date" auto "company company" auto / minmax(0, 1fr) auto; }
-  .exp-detail__top[data-bare] .exp-detail__date { font-size: 15px; }
-}
-/* A narrow window has no room for company and dates on one line beside the TV. */
-@media (min-width: 981px) and (max-width: 1160px) {
-  .exp-detail__top:not([data-bare]) { grid-template: "path tv" auto "role tv" auto "company tv" auto "date tv" auto "desc tv" 1fr / minmax(0, 1fr) auto; }
+  .exp-detail__top[data-bare] :is(.exp-detail__head, .exp-detail__meta) { display: contents; }
+  .exp-detail__top[data-bare] .exp-detail__path { grid-area: path; }
+  .exp-detail__top[data-bare] .exp-detail__role { grid-area: role; align-self: baseline; text-wrap: wrap; } /* a long title fills its first line, up to the dates */
+  .exp-detail__top[data-bare] .exp-detail__date { grid-area: date; align-self: baseline; font-family: var(--font-mono); font-size: 13.5px; }
+  .exp-detail__top[data-bare] .exp-detail__company { grid-area: company; place-self: start; margin-top: 4px; font-family: var(--font-mono); font-size: 16px; line-height: 1.5; }
 }
 @media (min-width: 981px) and (max-width: 1160px) { .tl__minute { --dash: 2px; --on: 1px; } .exp-detail__top[data-bare] .exp-detail__date { font-size: 13px; } }
 .exp-detail__desc { margin-bottom: 20px; color: var(--fg-dim); font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
@@ -2226,10 +2207,10 @@ button.exp-detail__company:hover { color: var(--accent); }
   background: linear-gradient(160deg, color-mix(in oklab, var(--tv) 88%, #fff), var(--tv) 45%, color-mix(in oklab, var(--tv) 82%, #000));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 10px 24px -14px rgba(0, 0, 0, .7);
 }
-[data-theme="light"] .crt { --tv: var(--bg-elev); }
-/* The logo with the company name. A phone keeps the width, for the title beside it. */
-@media (min-width: 541px) { .crt[data-wide] { width: 200px; height: 136px; } }
-@media (min-width: 981px) and (max-width: 1160px) { .crt[data-wide] { width: 176px; height: 120px; } }
+[data-theme="light"] .crt { --tv: var(--bg-elev); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 4px 10px -7px rgba(0, 0, 0, .4); }
+/* As high as the lines beside it. Every size has the same shape. */
+@media (min-width: 541px) { .crt[data-wide] { width: 140px; height: 94px; } }
+@media (min-width: 541px) and (max-width: 980px) { .crt { align-self: end; } }
 .crt[data-wide] .crt__picture { padding: 10px; }
 .crt__screen {
   position: relative; isolation: isolate;
@@ -3090,13 +3071,12 @@ html[data-theme="light"] .projects-picks { --folder-tone: oklch(.77 .135 84); --
   .console { height: 520px; }
   /* Title, company and dates beside the logo. */
   .exp-detail__top { grid-template: "path path" auto "role tv" auto "company tv" auto "date tv" 1fr / minmax(0, 1fr) auto; gap: 4px 14px; }
-  .crt { align-self: center; width: clamp(118px, calc(100vw - 242px), 148px); height: 100px; }
+  .crt { align-self: start; margin-top: 3px; width: clamp(100px, calc(100vw - 254px), 132px); height: auto; aspect-ratio: 140 / 94; }
   .exp-detail__head, .exp-detail__meta { display: contents; }
   .exp-detail__path { grid-area: path; margin: 0 0 8px; }
   .exp-detail__role { grid-area: role; align-self: end; }
   .exp-detail__company { grid-area: company; place-self: start; margin: 0; font-family: var(--font-mono); font-size: 14px; line-height: 1.5; }
   .exp-detail__date { grid-area: date; margin: 0; font-family: var(--font-mono); font-size: 11.5px; letter-spacing: -.02em; line-height: 1.5; }
-  .exp-detail__date + .exp-detail__company::before { content: none; }
   /* Every note is on its own line below the text. */
   .info-list li { flex-wrap: wrap; gap: 1px 14px; }
   .info-list li:has(.info-item__note)::after { content: none; }
@@ -3121,7 +3101,7 @@ html[data-theme="light"] .projects-picks { --folder-tone: oklch(.77 .135 84); --
   .window__meta .meta-hint { display: none; }
 }
 @media (max-width: 389px) { .expertise-card { --tile: 38px; column-gap: 7px; padding-inline: 9px 7px; } .expertise-grid .expertise-card__title { font-size: 11.8px; } }
-@media (max-width: 350px) { .tl:not([data-sidebar]) .tl__open { right: 8px; bottom: 7px; } .expertise-card { --tile: 34px; column-gap: 6px; padding-inline: 8px 6px; } .expertise-card__icon :is(svg, .skillicon) { width: 23px !important; height: 23px !important; } .exp-detail__top { grid-template: "path path" auto "role tv" auto "company tv" 1fr "date date" auto / minmax(0, 1fr) auto; } .expertise-grid .expertise-card__title { font-size: 10.8px; letter-spacing: -.02em; } .expertise-reel .expertise-card { gap: 10px; padding-inline: 10px; } .expertise-reel .expertise-card__title { font-size: 15px; } }
+@media (max-width: 350px) { .exp-pick .exp-pick__button { gap: 7px; padding: 0 10px; } .exp-pick__button .exp-pick__name { font-size: 11.5px; letter-spacing: -.03em; } .tl:not([data-sidebar]) .tl__open { right: 8px; bottom: 7px; } .expertise-card { --tile: 34px; column-gap: 6px; padding-inline: 8px 6px; } .expertise-card__icon :is(svg, .skillicon) { width: 23px !important; height: 23px !important; } .exp-detail__top { grid-template: "path path" auto "role tv" auto "company tv" 1fr "date date" auto / minmax(0, 1fr) auto; } .expertise-grid .expertise-card__title { font-size: 10.8px; letter-spacing: -.02em; } .expertise-reel .expertise-card { gap: 10px; padding-inline: 10px; } .expertise-reel .expertise-card__title { font-size: 15px; } }
 
 /* ---------- Selection ---------- */
 ::selection { background: var(--selection-bg); color: var(--selection-fg); }

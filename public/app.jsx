@@ -2807,8 +2807,6 @@ function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
   const isFull = !!fullLogo && (!canSwap || (layout === 'timeline') !== (swapped === place));
   const onLogo = canSwap ? () => { setSwapped(swapped === place ? '' : place); tune(); } : layout === 'folders' ? tune : undefined;
   const following = EXPERIENCE[EXPERIENCE.indexOf(current) + 1];
-  const isBesideTv = hasTv && !isPhone; // the description fills the space beside the TV
-  const desc = current.desc && <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>;
   return (
     <section id="work" className="section">
       <div className="section__label" data-reveal data-reveal-type="left">/WORK.HISTORY</div>
@@ -2850,15 +2848,14 @@ function ExperienceFolder({ layout: ownerLayout, showFullLogo }) {
                 <h3 className="exp-detail__role">{view.title}</h3>
               </div>
               <div className="exp-detail__meta">
-                {view.date && <span className="exp-detail__date">{view.date}</span>}
                 {onLogo
                   ? <button type="button" className="exp-detail__company" onClick={onLogo} title={canSwap ? 'Show the other logo' : 'Replay the logo'}>{current.company}</button>
                   : <span className="exp-detail__company">{current.company}</span>}
+                {view.date && <span className="exp-detail__date">{view.date}</span>}
               </div>
               {hasTv && <CrtLogo src={isFull ? fullLogo : view.logo} isWide={!!fullLogo} onClick={onLogo} name={view.logoName} channel={EXPERIENCE.indexOf(current) + 1} state={tv.state} run={tv.run} onTuned={settle} />}
-              {isBesideTv && desc}
             </div>
-            {!isBesideTv && desc}
+            {current.desc && <div className="exp-detail__desc" data-comment-anchor="f7f62644aa-div-705-13">{current.desc}</div>}
             {isPhone && view.roles.length > 1 &&
               <RolePick roles={view.roles} current={role} present={presentRole} label={`Roles at ${current.company}`}
                 onPick={(id) => openRole(current.id, id)} />
